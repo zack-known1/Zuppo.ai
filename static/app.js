@@ -62,7 +62,6 @@
       const auth = await apiJson('/api/auth/status');
       state.googleOAuthConfigured = Boolean(auth.google_oauth_configured);
       state.redirectUri = auth.redirect_uri || '';
-      $('oauthRedirectUri').textContent = state.redirectUri;
 
       if (auth.authenticated && auth.user) {
         await enterStudioWorkspace(auth.user);
@@ -85,7 +84,6 @@
   async function enterStudioWorkspace(user) {
     state.user = user;
     $('homeAuthView').classList.add('hidden');
-    $('googleModal').classList.add('hidden');
     $('studioView').classList.remove('hidden');
 
     $('userDisplayEmail').textContent = user.email || user.name || 'Google Account';
@@ -99,47 +97,9 @@
     await Promise.all([loadModelCatalog(), loadRunsHistory()]);
   }
 
-  $('googleLoginBtn').onclick = async () => {
+  $('googleLoginBtn').onclick = () => {
     $('homeAuthError').classList.add('hidden');
-    try {
-      const data = await apiJson('/api/auth/google/login');
-      if (data.auth_url) {
-        window.location.href = data.auth_url;
-        return;
-      }
-      $('modalAuthError').classList.add('hidden');
-      $('googleModal').classList.remove('hidden');
-      $('oauthClientIdInput').focus();
-    } catch (err) {
-      $('homeAuthError').textContent = err.message;
-      $('homeAuthError').classList.remove('hidden');
-    }
-  };
-
-  $('closeGoogleModalBtn').onclick = () => $('googleModal').classList.add('hidden');
-
-  $('saveOAuthBtn').onclick = async () => {
-    $('modalAuthError').classList.add('hidden');
-    const client_id = $('oauthClientIdInput').value.trim();
-    const client_secret = $('oauthClientSecretInput').value.trim();
-    const project_id = $('oauthProjectIdInput').value.trim();
-    try {
-      $('saveOAuthBtn').disabled = true;
-      await apiJson('/api/auth/google/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ client_id, client_secret, project_id })
-      });
-      const loginData = await apiJson('/api/auth/google/login');
-      if (loginData.auth_url) {
-        window.location.href = loginData.auth_url;
-      }
-    } catch (err) {
-      $('modalAuthError').textContent = err.message;
-      $('modalAuthError').classList.remove('hidden');
-    } finally {
-      $('saveOAuthBtn').disabled = false;
-    }
+    window.location.href = '/api/auth/google/login?redirect=1';
   };
 
   $('logoutBtn').onclick = async () => {

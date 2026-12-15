@@ -39,37 +39,6 @@
     </div>
   </section>
 
-  <!-- GOOGLE OAUTH SETUP MODAL (ONLY IF SERVER OAUTH CREDENTIALS NOT YET CONFIGURED) -->
-  <div class="modal-backdrop hidden" id="googleModal">
-    <div class="modal-card">
-      <div class="modal-hdr">
-        <h2>Google OAuth 2.0 Setup</h2>
-        <button class="icon-btn" id="closeGoogleModalBtn" title="Close">✕</button>
-      </div>
-      <p style="margin:0; font-size:12.5px; color:#94a3b8; line-height:1.5;">
-        Real Google verification ke liye apna Google Cloud OAuth Client ID aur Secret ek baar configure karein (ya server env vars <code>GOOGLE_CLIENT_ID</code> / <code>GOOGLE_CLIENT_SECRET</code> set karein).
-      </p>
-      <div class="redirect-hint">
-        Authorized Redirect URI (Google Cloud Console mein add karein):<br />
-        <strong id="oauthRedirectUri" style="color:#7dd3fc;"></strong>
-      </div>
-      <div class="field">
-        <label>Google Client ID</label>
-        <input type="text" id="oauthClientIdInput" placeholder="xxxx.apps.googleusercontent.com" />
-      </div>
-      <div class="field">
-        <label>Google Client Secret</label>
-        <input type="password" id="oauthClientSecretInput" placeholder="GOCSPX-..." />
-      </div>
-      <div class="field">
-        <label>Google Cloud Project ID (Optional — Gemini OAuth ke liye)</label>
-        <input type="text" id="oauthProjectIdInput" placeholder="my-gcp-project-id" />
-      </div>
-      <div class="auth-err-box hidden" id="modalAuthError"></div>
-      <button class="btn accent" id="saveOAuthBtn" style="width:100%;">Save &amp; Verify with Google</button>
-    </div>
-  </div>
-
   <!-- MODEL KEY SETTINGS MODAL (OPTIONAL FOR CLAUDE / ARENA / GROK / DEEPSEEK / CUSTOM) -->
   <div class="modal-backdrop hidden" id="modelKeyModal">
     <div class="modal-card">

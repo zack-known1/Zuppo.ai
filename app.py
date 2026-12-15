@@ -54,12 +54,13 @@ PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 SESSION_COOKIE = "zuppo_studio_session"
 OAUTH_STATE_COOKIE = "zuppo_oauth_state"
 
-GOOGLE_SCOPES = " ".join([
-    "openid",
-    "email",
-    "profile",
-    "https://www.googleapis.com/auth/generative-language.retriever",
-])
+GOOGLE_BASE_SCOPES = "openid email profile"
+
+
+def get_google_scopes() -> str:
+    if os.environ.get("GOOGLE_ENABLE_GEMINI_OAUTH", "").strip() in {"1", "true", "yes"}:
+        return f"{GOOGLE_BASE_SCOPES} https://www.googleapis.com/auth/generative-language.retriever"
+    return GOOGLE_BASE_SCOPES
 
 app = FastAPI(title="Zuppo AI Video Studio", version="2.1.0")
 
@@ -302,7 +303,11 @@ def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None
     selected_model = (saved.get("model") or meta["models"][0]).strip()
 
     oauth_tok = get_user_oauth_tokens(user) if provider == "gemini" else None
-    has_google_oauth = bool(oauth_tok and oauth_tok.get("access_token"))
+    has_google_oauth = bool(
+        oauth_tok
+        and oauth_tok.get("access_token")
+        and "generative-language" in (oauth_tok.get("scope") or "")
+    )
 
     connected = bool(api_key) or (provider == "gemini" and has_google_oauth)
     if api_key:
@@ -387,21 +392,27 @@ async def api_save_google_oauth_config(req: GoogleOAuthConfigReq):
 
 
 @app.get("/api/auth/google/login")
-async def api_google_oauth_login(request: Request, redirect: int = 0):
+async def api_google_oauth_login(request: Request, redirect: int = 1):
     cid, csec, _ = get_google_oauth_creds()
+    redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
     if not cid or not csec:
-        return JSONResponse({"needs_setup": True, "google_oauth_configured": False})
+        msg = (
+            f"Server par GOOGLE_CLIENT_ID aur GOOGLE_CLIENT_SECRET set nahi hain. "
+            f"Render Environment Variables me add karein (Redirect URI: {redirect_uri})."
+        )
+        if redirect:
+            return RedirectResponse(url=f"/?auth_error={urllib.parse.quote(msg)}", status_code=302)
+        return JSONResponse({"needs_setup": True, "google_oauth_configured": False, "redirect_uri": redirect_uri})
 
     state = secrets.token_urlsafe(24)
-    redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
     params = urllib.parse.urlencode({
         "client_id": cid,
         "redirect_uri": redirect_uri,
         "response_type": "code",
-        "scope": GOOGLE_SCOPES,
+        "scope": get_google_scopes(),
         "access_type": "offline",
         "include_granted_scopes": "true",
-        "prompt": "consent select_account",
+        "prompt": "select_account",
         "state": state,
     })
     auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
