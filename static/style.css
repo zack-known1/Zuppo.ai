@@ -634,7 +634,9 @@ input:focus, select:focus {
 .right-panel {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
+  overflow: auto;
   background: #06090f;
 }
 

@@ -52,6 +52,7 @@ STATIC_DIR.mkdir(parents=True, exist_ok=True)
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 
 SESSION_COOKIE = "zuppo_studio_session"
+OAUTH_TOKEN_COOKIE = "zuppo_oauth_tok"
 OAUTH_STATE_COOKIE = "zuppo_oauth_state"
 
 GOOGLE_BASE_SCOPES = "openid email profile"
@@ -85,13 +86,46 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 # Secrets, Config, Token Store & Signed Cookie Sessions
 # ---------------------------------------------------------------------------
 def get_secret_key() -> bytes:
+    env_sec = (os.environ.get("SESSION_SECRET") or "").strip()
+    if env_sec:
+        return hashlib.sha256(env_sec.encode("utf-8")).digest()
     if SECRET_FILE.exists():
         raw = SECRET_FILE.read_text(encoding="utf-8").strip()
         if raw:
             return raw.encode("utf-8")
+    gsec = (os.environ.get("GOOGLE_CLIENT_SECRET") or "").strip()
+    if gsec:
+        return hashlib.sha256(f"zuppo-studio:{gsec}".encode("utf-8")).digest()
     gen = secrets.token_hex(32)
     SECRET_FILE.write_text(gen, encoding="utf-8")
     return gen.encode("utf-8")
+
+
+def _xor_bytes(data: bytes, key_material: bytes) -> bytes:
+    stream = bytearray()
+    counter = 0
+    while len(stream) < len(data):
+        stream.extend(hashlib.sha256(key_material + counter.to_bytes(4, "big")).digest())
+        counter += 1
+    return bytes(b ^ s for b, s in zip(data, stream))
+
+
+def seal_oauth_cookie(tok_data: dict[str, Any]) -> str:
+    raw = json.dumps(tok_data, separators=(",", ":")).encode("utf-8")
+    masked = base64.urlsafe_b64encode(_xor_bytes(raw, get_secret_key())).decode("ascii")
+    return sign_token({"d": masked, "exp": int(time.time()) + 7 * 24 * 3600})
+
+
+def unseal_oauth_cookie(cookie_val: str) -> Optional[dict[str, Any]]:
+    outer = verify_token(cookie_val)
+    if not outer or not outer.get("d"):
+        return None
+    try:
+        raw = _xor_bytes(base64.urlsafe_b64decode(outer["d"].encode("ascii")), get_secret_key())
+        data = json.loads(raw.decode("utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
 
 
 def load_config() -> dict[str, Any]:
@@ -150,7 +184,10 @@ def verify_token(token: str) -> Optional[dict[str, Any]]:
 
 def get_current_user(request: Request) -> Optional[dict[str, Any]]:
     token = request.cookies.get(SESSION_COOKIE)
-    return verify_token(token or "")
+    user = verify_token(token or "")
+    if user and request.cookies.get(OAUTH_TOKEN_COOKIE):
+        user["_cookie_tok"] = unseal_oauth_cookie(request.cookies.get(OAUTH_TOKEN_COOKIE) or "")
+    return user
 
 
 def require_user(request: Request) -> dict[str, Any]:
@@ -288,7 +325,10 @@ def get_user_oauth_tokens(user: Optional[dict[str, Any]]) -> Optional[dict[str, 
     if not user or not user.get("sid"):
         return None
     store = load_tokens_store()
-    return store.get(user["sid"])
+    tok = store.get(user["sid"])
+    if tok:
+        return tok
+    return user.get("_cookie_tok")
 
 
 def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -464,7 +504,7 @@ async def api_save_google_oauth_config(req: GoogleOAuthConfigReq):
 
 
 @app.get("/api/auth/google/login")
-async def api_google_oauth_login(request: Request, redirect: int = 1):
+async def api_google_oauth_login(request: Request, redirect: int = 1, reconsent: int = 0):
     cid, csec, _ = get_google_oauth_creds()
     redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
     if not cid or not csec:
@@ -484,7 +524,7 @@ async def api_google_oauth_login(request: Request, redirect: int = 1):
         "scope": get_google_scopes(),
         "access_type": "offline",
         "include_granted_scopes": "true",
-        "prompt": "consent select_account",
+        "prompt": "consent select_account" if reconsent else "select_account",
         "state": state,
     })
     auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
@@ -545,18 +585,27 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
         return RedirectResponse(url="/?auth_error=Google+account+email+not+verified")
 
     sid = secrets.token_urlsafe(24)
-    store = load_tokens_store()
-    store[sid] = {
+    tok_record = {
         "email": profile["email"],
         "access_token": access_token,
         "refresh_token": refresh_token,
         "expires_at": int(time.time()) + expires_in - 60,
         "scope": tok_data.get("scope", ""),
     }
+    store = load_tokens_store()
+    store[sid] = tok_record
     save_tokens_store(store)
 
     resp = RedirectResponse(url="/", status_code=302)
     resp.delete_cookie(OAUTH_STATE_COOKIE)
+    resp.set_cookie(
+        key=OAUTH_TOKEN_COOKIE,
+        value=seal_oauth_cookie(tok_record),
+        httponly=True,
+        samesite="lax",
+        max_age=7 * 24 * 3600,
+        path="/",
+    )
     set_session_cookie(
         resp,
         {
@@ -577,6 +626,7 @@ async def api_logout(request: Request, response: Response):
         if store.pop(user["sid"], None) is not None:
             save_tokens_store(store)
     response.delete_cookie(SESSION_COOKIE, path="/")
+    response.delete_cookie(OAUTH_TOKEN_COOKIE, path="/")
     return {"ok": True}
 
 
@@ -698,12 +748,18 @@ def parse_json_from_llm(raw_text: str) -> dict[str, Any]:
     end = cleaned.rfind("}")
     if start != -1 and end != -1:
         cleaned = cleaned[start : end + 1]
-    return json.loads(cleaned)
+    try:
+        return json.loads(cleaned, strict=False)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Model ne valid JSON script return nahi kiya. Dubara run karein ({exc.msg}).",
+        ) from exc
 
 
-async def refresh_google_access_token(sid: str) -> Optional[str]:
+async def refresh_google_access_token(sid: str, fallback_tok: Optional[dict[str, Any]] = None) -> Optional[str]:
     store = load_tokens_store()
-    tok = store.get(sid)
+    tok = store.get(sid) or (dict(fallback_tok) if fallback_tok else None)
     if not tok or not tok.get("refresh_token"):
         return None
     cid, csec, _ = get_google_oauth_creds()
@@ -745,10 +801,13 @@ async def call_connected_model(
     async with httpx.AsyncClient(timeout=120.0) as client:
         if provider == "gemini":
             endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{use_model}:generateContent"
+            gen_cfg: dict[str, Any] = {"temperature": 0.35, "responseMimeType": "application/json"}
+            if "2.5-flash" in use_model:
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
             payload = {
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
-                "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json"},
+                "generationConfig": gen_cfg,
             }
             if api_key:
                 resp = await client.post(endpoint, params={"key": api_key}, json=payload)
@@ -760,7 +819,7 @@ async def call_connected_model(
                         detail="Aapke Google login mein Gemini permission abhi approved nahi hai. Kripya Logout karke dubara 'Continue with Google' se login karein aur permission Allow karein.",
                     )
                 if tok_rec.get("expires_at", 0) <= time.time():
-                    refreshed = await refresh_google_access_token(user["sid"])
+                    refreshed = await refresh_google_access_token(user["sid"], tok_rec)
                     if refreshed:
                         oauth_token = refreshed
                 _, _, gcp_proj = get_google_oauth_creds()
@@ -769,17 +828,18 @@ async def call_connected_model(
                     headers["x-goog-user-project"] = gcp_proj
                 resp = await client.post(endpoint, headers=headers, json=payload)
                 if resp.status_code == 401:
-                    refreshed = await refresh_google_access_token(user["sid"])
+                    refreshed = await refresh_google_access_token(user["sid"], tok_rec)
                     if refreshed:
                         headers["Authorization"] = f"Bearer {refreshed}"
                         resp = await client.post(endpoint, headers=headers, json=payload)
                 if resp.status_code == 403:
+                    url_match = re.search(r"https://console\.[^\s\"']+", resp.text or "")
+                    enable_url = url_match.group(0) if url_match else "https://console.cloud.google.com/apis/library/generativelanguage.googleapis.com"
                     raise HTTPException(
                         status_code=403,
                         detail=(
-                            "Google account connected hai, lekin aapke Google Cloud Project mein 'Generative Language API' enable nahi hai. "
-                            "Google Cloud Console -> APIs & Services -> Library mein jakar 'Generative Language API' ko Enable karein. "
-                            "Details: " + resp.text[:260]
+                            "Google account connected hai, lekin aapke Google Cloud Project mein 'Generative Language API' off/disabled hai. "
+                            f"Is link ko kholkar 'ENABLE' button dabayein (1 click, 1 minute): {enable_url}"
                         ),
                     )
             else:

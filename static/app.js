@@ -41,7 +41,29 @@
   }
 
   function setStatusLog(el, text, mode = '') {
-    el.textContent = text;
+    el.innerHTML = '';
+    const str = String(text || '');
+    const urlRegex = /(https:\/\/[^\s]+)/g;
+    let lastIdx = 0;
+    let match;
+    while ((match = urlRegex.exec(str)) !== null) {
+      if (match.index > lastIdx) {
+        el.appendChild(document.createTextNode(str.slice(lastIdx, match.index)));
+      }
+      const a = document.createElement('a');
+      a.href = match[1];
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = match[1];
+      a.style.color = '#38bdf8';
+      a.style.textDecoration = 'underline';
+      a.style.wordBreak = 'break-all';
+      el.appendChild(a);
+      lastIdx = match.index + match[1].length;
+    }
+    if (lastIdx < str.length) {
+      el.appendChild(document.createTextNode(str.slice(lastIdx)));
+    }
     el.classList.remove('ok', 'error', 'hidden');
     if (mode) el.classList.add(mode);
   }
