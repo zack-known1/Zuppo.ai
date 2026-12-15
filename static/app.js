@@ -1,6 +1,6 @@
 /**
  * Zuppo AI Video Studio — Frontend Controller
- * Home Google Auth Gate -> Split Studio (Left: Model Connect + Prompt, Right: Live Video Preview & MP4 Download Only)
+ * Real Google OAuth Login -> Unified Prompt & Model Dropdown Composer -> Live Preview & MP4 Only
  */
 (function () {
   'use strict';
@@ -12,7 +12,8 @@
     googleOAuthConfigured: false,
     redirectUri: '',
     providers: [],
-    activeProviderId: 'gemini',
+    selectedProvider: 'gemini',
+    selectedModel: 'gemini-2.5-flash',
     attachedAudioFile: null,
     activeRunId: null,
     runs: []
@@ -46,7 +47,7 @@
   }
 
   // =========================================================================
-  // 1. GOOGLE ACCOUNT AUTH FLOW
+  // 1. REAL GOOGLE OAUTH AUTH FLOW (NO FAKE LOGIN)
   // =========================================================================
   async function checkAuthAndBoot() {
     const params = new URLSearchParams(window.location.search);
@@ -64,7 +65,7 @@
       $('oauthRedirectUri').textContent = state.redirectUri;
 
       if (auth.authenticated && auth.user) {
-        enterStudioWorkspace(auth.user);
+        await enterStudioWorkspace(auth.user);
       } else {
         showHomeAuthView();
       }
@@ -87,7 +88,7 @@
     $('googleModal').classList.add('hidden');
     $('studioView').classList.remove('hidden');
 
-    $('userDisplayEmail').textContent = user.email || user.name || 'Google User';
+    $('userDisplayEmail').textContent = user.email || user.name || 'Google Account';
     const avatarEl = $('userAvatar');
     if (user.picture) {
       avatarEl.innerHTML = `<img src="${user.picture}" alt="Avatar" />`;
@@ -108,7 +109,7 @@
       }
       $('modalAuthError').classList.add('hidden');
       $('googleModal').classList.remove('hidden');
-      $('localGoogleEmail').focus();
+      $('oauthClientIdInput').focus();
     } catch (err) {
       $('homeAuthError').textContent = err.message;
       $('homeAuthError').classList.remove('hidden');
@@ -117,38 +118,17 @@
 
   $('closeGoogleModalBtn').onclick = () => $('googleModal').classList.add('hidden');
 
-  $('localGoogleSubmitBtn').onclick = async () => {
-    $('modalAuthError').classList.add('hidden');
-    const email = $('localGoogleEmail').value.trim();
-    const name = $('localGoogleName').value.trim();
-    try {
-      $('localGoogleSubmitBtn').disabled = true;
-      const res = await apiJson('/api/auth/google/local-connect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, name })
-      });
-      if (res.authenticated && res.user) {
-        await enterStudioWorkspace(res.user);
-      }
-    } catch (err) {
-      $('modalAuthError').textContent = err.message;
-      $('modalAuthError').classList.remove('hidden');
-    } finally {
-      $('localGoogleSubmitBtn').disabled = false;
-    }
-  };
-
   $('saveOAuthBtn').onclick = async () => {
     $('modalAuthError').classList.add('hidden');
     const client_id = $('oauthClientIdInput').value.trim();
     const client_secret = $('oauthClientSecretInput').value.trim();
+    const project_id = $('oauthProjectIdInput').value.trim();
     try {
       $('saveOAuthBtn').disabled = true;
       await apiJson('/api/auth/google/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ client_id, client_secret })
+        body: JSON.stringify({ client_id, client_secret, project_id })
       });
       const loginData = await apiJson('/api/auth/google/login');
       if (loginData.auth_url) {
@@ -171,166 +151,193 @@
   };
 
   // =========================================================================
-  // 2. CONNECT TO MODEL (GEMINI, CLAUDE, ARENA.AI, GROK, DEEPSEEK, OPENAI)
+  // 2. SINGLE UNIFIED MODEL DROPDOWN + OPTIONAL KEY MODAL
   // =========================================================================
   async function loadModelCatalog() {
     const data = await apiJson('/api/models/catalog');
     state.providers = data.providers || [];
-    if (!state.providers.some(p => p.id === state.activeProviderId) && state.providers.length) {
-      state.activeProviderId = state.providers[0].id;
-    }
-    const connectedFirst = state.providers.find(p => p.connected);
-    if (connectedFirst && !state.providers.find(p => p.id === state.activeProviderId)?.connected) {
-      state.activeProviderId = connectedFirst.id;
-    }
-    renderProviderGrid();
-    renderSelectedProviderDetails();
+    renderUnifiedModelDropdown();
+    populateModalProviders();
   }
 
-  function renderProviderGrid() {
-    const grid = $('providerGrid');
-    grid.innerHTML = '';
-    state.providers.forEach(p => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `prov-chip${p.id === state.activeProviderId ? ' active' : ''}`;
-      btn.innerHTML = `<span class="dot${p.connected ? ' connected' : ''}"></span><span>${p.badge}</span>`;
-      btn.onclick = () => {
-        state.activeProviderId = p.id;
-        $('modelStatusLog').classList.add('hidden');
-        renderProviderGrid();
-        renderSelectedProviderDetails();
-      };
-      grid.appendChild(btn);
-    });
-  }
-
-  function renderSelectedProviderDetails() {
-    const p = state.providers.find(x => x.id === state.activeProviderId);
-    if (!p) return;
-
-    const badge = $('modelConnBadge');
-    if (p.connected) {
-      badge.textContent = 'Connected ✓';
-      badge.className = 'status-badge ok';
-      $('keyHintLabel').textContent = p.key_hint ? `Key: ${p.key_hint}` : 'Connected';
-      $('disconnectModelBtn').classList.remove('hidden');
-    } else {
-      badge.textContent = 'Not Connected';
-      badge.className = 'status-badge warn';
-      $('keyHintLabel').textContent = '';
-      $('disconnectModelBtn').classList.add('hidden');
-    }
-
-    const sel = $('modelSelect');
+  function renderUnifiedModelDropdown() {
+    const sel = $('unifiedModelSelect');
+    const prevVal = sel.value || `${state.selectedProvider}::${state.selectedModel}`;
     sel.innerHTML = '';
-    p.models.forEach(m => {
+
+    let matchedPrev = false;
+    state.providers.forEach(p => {
+      const grp = document.createElement('optgroup');
+      const statusTxt = p.connected ? (p.source === 'google_oauth' ? 'Google OAuth ✓' : 'Connected ✓') : 'Key Needed';
+      grp.label = `${p.name} (${statusTxt})`;
+
+      p.models.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = `${p.id}::${m}`;
+        opt.textContent = `${p.connected ? '✦ ' : '🔒 '}${p.badge}: ${m}`;
+        if (opt.value === prevVal) matchedPrev = true;
+        grp.appendChild(opt);
+      });
+
+      if (p.id === 'arena') {
+        const cust = document.createElement('option');
+        cust.value = 'arena::__custom__';
+        cust.textContent = `${p.connected ? '✦ ' : '🔒 '}Arena.ai: Custom Model ID...`;
+        if (cust.value === prevVal) matchedPrev = true;
+        grp.appendChild(cust);
+      }
+
+      sel.appendChild(grp);
+    });
+
+    if (matchedPrev) {
+      sel.value = prevVal;
+    } else {
+      const firstReady = state.providers.find(p => p.connected) || state.providers[0];
+      if (firstReady) {
+        sel.value = `${firstReady.id}::${firstReady.selected_model || firstReady.models[0]}`;
+      }
+    }
+    syncSelectedModelState();
+  }
+
+  function syncSelectedModelState() {
+    const val = $('unifiedModelSelect').value || 'gemini::gemini-2.5-flash';
+    const [prov, mod] = val.split('::');
+    state.selectedProvider = prov || 'gemini';
+    state.selectedModel = mod || '';
+    $('arenaCustomWrap').classList.toggle('hidden', !(prov === 'arena' && mod === '__custom__'));
+  }
+
+  $('unifiedModelSelect').onchange = syncSelectedModelState;
+
+  function getActiveModelPayload() {
+    const prov = state.selectedProvider;
+    const mod = state.selectedModel === '__custom__'
+      ? ($('arenaCustomModelInput').value.trim() || 'google/gemini-2.5-pro')
+      : state.selectedModel;
+    return { provider: prov, model: mod };
+  }
+
+  // Optional ⚙ Model Connection Modal
+  function populateModalProviders() {
+    const sel = $('modalProviderSelect');
+    sel.innerHTML = '';
+    state.providers.forEach(p => {
       const opt = document.createElement('option');
-      opt.value = m;
-      opt.textContent = m;
-      if (m === p.selected_model) opt.selected = true;
+      opt.value = p.id;
+      opt.textContent = `${p.name} (${p.connected ? 'Connected' : 'Not Connected'})`;
       sel.appendChild(opt);
     });
-    if (p.id === 'arena') {
-      const cust = document.createElement('option');
-      cust.value = '__custom__';
-      cust.textContent = 'Custom Model ID...';
-      if (!p.models.includes(p.selected_model) && p.selected_model) {
-        cust.selected = true;
-        $('customModelInput').value = p.selected_model;
-      }
-      sel.appendChild(cust);
-    }
-
-    $('customModelWrap').classList.toggle('hidden', sel.value !== '__custom__');
-    $('baseUrlWrap').classList.toggle('hidden', !p.supports_custom_base_url);
-    $('baseUrlInput').value = p.base_url || p.default_base_url || '';
-    $('modelApiKeyInput').value = '';
-    $('modelApiKeyInput').placeholder = p.connected
-      ? `Saved (${p.key_hint}) — paste new key to replace`
-      : p.key_placeholder;
+    sel.value = state.selectedProvider || 'gemini';
+    syncModalProviderFields();
   }
 
-  $('modelSelect').onchange = () => {
-    $('customModelWrap').classList.toggle('hidden', $('modelSelect').value !== '__custom__');
-  };
-
-  function getChosenModelName() {
-    const val = $('modelSelect').value;
-    if (val === '__custom__') {
-      return $('customModelInput').value.trim();
-    }
-    return val;
-  }
-
-  $('connectModelBtn').onclick = async () => {
-    const p = state.providers.find(x => x.id === state.activeProviderId);
+  function syncModalProviderFields() {
+    const pid = $('modalProviderSelect').value;
+    const p = state.providers.find(x => x.id === pid);
     if (!p) return;
-    const api_key = $('modelApiKeyInput').value.trim();
-    const model = getChosenModelName();
-    const base_url = $('baseUrlInput').value.trim();
 
-    $('connectModelBtn').disabled = true;
-    setStatusLog($('modelStatusLog'), `Testing connection to ${p.name}...`);
+    $('modelModalTitle').textContent = `${p.name} Settings`;
+    $('modelModalSub').textContent = p.id === 'gemini'
+      ? 'Google OAuth se Gemini direct connect hota hai. Agar aapke Google Cloud project mein Generative Language API on nahi hai toh optional Gemini API key bhi daal sakte hain.'
+      : `${p.name} connect karne ke liye API key daalein (agar server par pehle se set nahi hai).`;
+
+    $('modalBaseUrlWrap').classList.toggle('hidden', !p.supports_custom_base_url);
+    $('modalBaseUrlInput').value = p.base_url || p.default_base_url || '';
+    $('modalKeyHint').textContent = p.key_hint ? `(${p.key_hint})` : '';
+    $('modalApiKeyInput').value = '';
+    $('modalApiKeyInput').placeholder = p.key_placeholder || 'Paste API key...';
+    $('modalDisconnectBtn').classList.toggle('hidden', !(p.connected && p.source === 'saved'));
+    $('modalModelStatus').classList.add('hidden');
+  }
+
+  $('openModelSettingsBtn').onclick = () => {
+    populateModalProviders();
+    $('modelKeyModal').classList.remove('hidden');
+  };
+  $('closeModelModalBtn').onclick = () => $('modelKeyModal').classList.add('hidden');
+  $('modalProviderSelect').onchange = syncModalProviderFields;
+
+  $('modalConnectBtn').onclick = async () => {
+    const pid = $('modalProviderSelect').value;
+    const api_key = $('modalApiKeyInput').value.trim();
+    const base_url = $('modalBaseUrlInput').value.trim();
+    const p = state.providers.find(x => x.id === pid);
+    const model = pid === state.selectedProvider ? getActiveModelPayload().model : (p?.models[0] || '');
+
+    $('modalConnectBtn').disabled = true;
+    setStatusLog($('modalModelStatus'), `Verifying ${p?.name || pid}...`);
     try {
       const res = await apiJson('/api/models/connect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: p.id, model, api_key: api_key || null, base_url: base_url || null })
+        body: JSON.stringify({ provider: pid, model, api_key: api_key || null, base_url: base_url || null })
       });
-      setStatusLog($('modelStatusLog'), `✓ ${res.message}`, 'ok');
+      setStatusLog($('modalModelStatus'), `✓ ${res.message}`, 'ok');
       await loadModelCatalog();
+      syncModalProviderFields();
     } catch (err) {
-      setStatusLog($('modelStatusLog'), `Error: ${err.message}`, 'error');
+      setStatusLog($('modalModelStatus'), `Error: ${err.message}`, 'error');
     } finally {
-      $('connectModelBtn').disabled = false;
+      $('modalConnectBtn').disabled = false;
     }
   };
 
-  $('disconnectModelBtn').onclick = async () => {
+  $('modalDisconnectBtn').onclick = async () => {
+    const pid = $('modalProviderSelect').value;
     await apiJson('/api/models/disconnect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: state.activeProviderId })
+      body: JSON.stringify({ provider: pid })
     });
-    setStatusLog($('modelStatusLog'), 'Disconnected.', '');
     await loadModelCatalog();
+    syncModalProviderFields();
+    setStatusLog($('modalModelStatus'), 'Saved key removed.', '');
   };
 
   // =========================================================================
   // 3. STORY PROMPT -> VIDEO GENERATION & HIDDEN ENGINE EXECUTION
   // =========================================================================
-  document.querySelectorAll('.sample-chip').forEach(btn => {
-    btn.onclick = () => {
-      const key = btn.dataset.sample;
-      if (SAMPLE_PROMPTS[key]) {
-        $('storyPromptInput').value = SAMPLE_PROMPTS[key];
-      }
-    };
-  });
+  $('samplePromptSelect').onchange = () => {
+    const key = $('samplePromptSelect').value;
+    if (key && SAMPLE_PROMPTS[key]) {
+      $('storyPromptInput').value = SAMPLE_PROMPTS[key];
+    }
+    $('samplePromptSelect').value = '';
+  };
+
+  $('historySelect').onchange = () => {
+    const rid = $('historySelect').value;
+    if (!rid) return;
+    const found = state.runs.find(r => r.run_id === rid);
+    if (found) loadPreviewRun(found);
+  };
 
   $('attachAudioBtn').onclick = () => $('attachAudioInput').click();
   $('attachAudioInput').onchange = e => {
     const f = e.target.files && e.target.files[0];
     if (f) {
       state.attachedAudioFile = f;
-      $('attachAudioBtn').textContent = `✓ ${f.name.slice(0, 14)}`;
+      $('attachAudioBtn').textContent = '🎵 ✓';
+      $('attachAudioBtn').title = `Attached: ${f.name}`;
     }
   };
 
   async function runGeneration(useBaseTemplate = false) {
     const prompt = $('storyPromptInput').value.trim();
     if (!useBaseTemplate && prompt.length < 4) {
-      setStatusLog($('promptStatusLog'), 'Pehle left box mein apni story ya video prompt likhein.', 'error');
+      setStatusLog($('promptStatusLog'), 'Pehle apni story ya video prompt likhein.', 'error');
       $('storyPromptInput').focus();
       return;
     }
 
-    const activeProv = state.providers.find(x => x.id === state.activeProviderId);
+    const { provider, model } = getActiveModelPayload();
+    const activeProv = state.providers.find(x => x.id === provider);
     if (!useBaseTemplate && (!activeProv || !activeProv.connected)) {
       setStatusLog(
         $('promptStatusLog'),
-        `${activeProv ? activeProv.name : 'Model'} connected nahi hai. Upar API key daalkar 'Connect & Test' karein.`,
+        `${activeProv ? activeProv.name : provider} key set nahi hai — model dropdown ke paas ⚙ click karke connect karein (ya Gemini use karein).`,
         'error'
       );
       return;
@@ -339,8 +346,8 @@
     const durVal = $('storyDurationSelect').value;
     const payload = {
       prompt,
-      provider: state.activeProviderId,
-      model: getChosenModelName(),
+      provider,
+      model,
       lang: $('storyLangSelect').value,
       target_duration: durVal ? parseFloat(durVal) : null,
       handle: $('storyHandleInput').value.trim() || '@zuppo.ai4',
@@ -352,8 +359,8 @@
     setStatusLog(
       $('promptStatusLog'),
       useBaseTemplate
-        ? 'Loading base Tampermonkey video preview...'
-        : `1/2 ${activeProv.name} (${payload.model}) se story script & scenes ban rahe hain...`
+        ? 'Loading base story video preview...'
+        : `Generating video script via ${activeProv.badge} (${model})...`
     );
 
     try {
@@ -364,7 +371,7 @@
       });
 
       if (state.attachedAudioFile) {
-        setStatusLog($('promptStatusLog'), '2/2 Attached audio sync ho raha hai...');
+        setStatusLog($('promptStatusLog'), 'Syncing attached audio...');
         const fd = new FormData();
         fd.append('file', state.attachedAudioFile);
         await apiJson(`/api/studio/runs/${res.run_id}/audio`, { method: 'POST', body: fd });
@@ -372,7 +379,7 @@
 
       setStatusLog(
         $('promptStatusLog'),
-        `✓ Video Ready (${res.duration}s • ${res.clips_count} scenes). Right side mein preview aur download karein!`,
+        `✓ Ready (${res.duration}s • ${res.clips_count} scenes). Right side mein preview aur MP4 download karein!`,
         'ok'
       );
       loadPreviewRun(res);
@@ -399,32 +406,16 @@
     try {
       const data = await apiJson('/api/studio/runs');
       state.runs = data.runs || [];
-      $('runsCountLabel').textContent = `${state.runs.length} videos`;
-      const list = $('runsList');
-      if (!state.runs.length) {
-        list.innerHTML = '<span style="font-size:11.5px; color:#64748b;">No generated videos yet.</span>';
-        return;
-      }
-      list.innerHTML = '';
+      const sel = $('historySelect');
+      sel.innerHTML = `<option value="">History (${state.runs.length}) ▾</option>`;
       state.runs.forEach(r => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `run-item${r.run_id === state.activeRunId ? ' active' : ''}`;
-        btn.innerHTML = `
-          <span class="run-item-title">${escapeText(r.title)}</span>
-          <span class="run-item-meta">${r.duration}s • ${escapeText(r.provider)}</span>
-        `;
-        btn.onclick = () => loadPreviewRun(r);
-        list.appendChild(btn);
+        const opt = document.createElement('option');
+        opt.value = r.run_id;
+        opt.textContent = `${r.title.slice(0, 28)} (${r.duration}s)`;
+        if (r.run_id === state.activeRunId) opt.selected = true;
+        sel.appendChild(opt);
       });
     } catch {}
-  }
-
-  function escapeText(str) {
-    return String(str || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
   }
 
   // =========================================================================
@@ -449,12 +440,7 @@
     frame.classList.remove('hidden');
     frame.src = run.preview_url || `/preview/${run.run_id}`;
     setPreviewToolbarEnabled(true);
-
-    document.querySelectorAll('.run-item').forEach((el, idx) => {
-      if (state.runs[idx]) {
-        el.classList.toggle('active', state.runs[idx].run_id === run.run_id);
-      }
-    });
+    if ($('historySelect')) $('historySelect').value = run.run_id;
   }
 
   function sendToPreview(msg) {

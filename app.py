@@ -1,12 +1,14 @@
-"""AI Story-to-Video Studio Backend.
+"""Zuppo AI Video Studio Backend.
 
-Flow:
-1. Home page Google Account authentication (real Google OAuth 2.0 when configured,
-   or local Google account connect on localhost) gating all studio & preview routes.
-2. Left panel model connections: Gemini, Claude, Arena.ai, Grok, DeepSeek, OpenAI.
-3. Google AI Studio-style prompt -> edits ONLY according to the Tampermonkey v38
-   cartoon video engine -> compiles & runs inside the Right Preview iframe so the
-   user previews and downloads the final 1080p/4K MP4 video without seeing/getting raw code.
+Features:
+1. Real Google OAuth 2.0 authentication (no fake/local email bypass).
+   Requests Google profile + Gemini Generative Language OAuth scope so signed-in
+   users can authenticate Gemini via Google OAuth token without entering an API key
+   (or via server env keys).
+2. Unified model catalog (Gemini, Claude, Arena.ai, Grok, DeepSeek, OpenAI).
+3. Prompt -> edits ONLY according to the Tampermonkey v38 video engine ->
+   runs inside the isolated Right Preview iframe so the user previews & downloads
+   1080p/4K MP4 videos without seeing raw JS code.
 """
 
 from __future__ import annotations
@@ -18,7 +20,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import time
 import urllib.parse
 import uuid
@@ -45,6 +46,7 @@ STATIC_DIR = BASE_DIR / "static"
 PROJECTS_DIR = BASE_DIR / "projects"
 SECRET_FILE = BASE_DIR / ".studio_secret"
 CONFIG_FILE = BASE_DIR / ".studio_config.json"
+TOKENS_FILE = BASE_DIR / ".studio_tokens.json"
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -52,7 +54,14 @@ PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 SESSION_COOKIE = "zuppo_studio_session"
 OAUTH_STATE_COOKIE = "zuppo_oauth_state"
 
-app = FastAPI(title="Zuppo AI Video Studio", version="2.0.0")
+GOOGLE_SCOPES = " ".join([
+    "openid",
+    "email",
+    "profile",
+    "https://www.googleapis.com/auth/generative-language.retriever",
+])
+
+app = FastAPI(title="Zuppo AI Video Studio", version="2.1.0")
 
 
 @app.exception_handler(Exception)
@@ -70,7 +79,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 # ---------------------------------------------------------------------------
-# Secrets, Config & Signed Cookie Sessions
+# Secrets, Config, Token Store & Signed Cookie Sessions
 # ---------------------------------------------------------------------------
 def get_secret_key() -> bytes:
     if SECRET_FILE.exists():
@@ -98,6 +107,20 @@ def load_config() -> dict[str, Any]:
 
 def save_config(cfg: dict[str, Any]) -> None:
     CONFIG_FILE.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_tokens_store() -> dict[str, Any]:
+    if not TOKENS_FILE.exists():
+        return {}
+    try:
+        data = json.loads(TOKENS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_tokens_store(store: dict[str, Any]) -> None:
+    TOKENS_FILE.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def sign_token(payload: dict[str, Any]) -> str:
@@ -130,16 +153,17 @@ def get_current_user(request: Request) -> Optional[dict[str, Any]]:
 def require_user(request: Request) -> dict[str, Any]:
     user = get_current_user(request)
     if not user:
-        raise HTTPException(status_code=401, detail="Please sign in with your Google account first.")
+        raise HTTPException(status_code=401, detail="Please sign in with your verified Google account first.")
     return user
 
 
 def set_session_cookie(resp: Response, user: dict[str, Any]) -> None:
     payload = {
+        "sid": user["sid"],
         "email": user["email"],
         "name": user["name"],
         "picture": user.get("picture", ""),
-        "auth_mode": user.get("auth_mode", "google"),
+        "auth_mode": "google_oauth",
         "exp": int(time.time()) + 7 * 24 * 3600,
     }
     resp.set_cookie(
@@ -158,11 +182,12 @@ def get_public_base_url(request: Request) -> str:
     return f"{proto}://{host}"
 
 
-def get_google_oauth_creds() -> tuple[str, str]:
+def get_google_oauth_creds() -> tuple[str, str, str]:
     cfg = load_config().get("oauth", {})
     cid = (os.environ.get("GOOGLE_CLIENT_ID") or cfg.get("client_id") or "").strip()
     csec = (os.environ.get("GOOGLE_CLIENT_SECRET") or cfg.get("client_secret") or "").strip()
-    return cid, csec
+    gcp_proj = (os.environ.get("GOOGLE_CLOUD_PROJECT") or cfg.get("project_id") or "").strip()
+    return cid, csec, gcp_proj
 
 
 def safe_run_dir(run_id: str) -> Path:
@@ -176,7 +201,7 @@ def safe_run_dir(run_id: str) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Model Catalog & Provider Resolution
+# Unified Model Catalog
 # ---------------------------------------------------------------------------
 MODEL_CATALOG: dict[str, dict[str, Any]] = {
     "gemini": {
@@ -186,7 +211,7 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "env_var": "GEMINI_API_KEY",
         "default_base_url": "https://generativelanguage.googleapis.com/v1beta",
         "models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
-        "key_placeholder": "AIzaSy...",
+        "key_placeholder": "AIzaSy... (optional if Google OAuth has Gemini API enabled)",
         "supports_custom_base_url": False,
     },
     "claude": {
@@ -256,7 +281,14 @@ def mask_key(key: str) -> str:
     return f"{key[:4]}••••{key[-4:]}"
 
 
-def get_provider_connection(provider: str) -> dict[str, Any]:
+def get_user_oauth_tokens(user: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    if not user or not user.get("sid"):
+        return None
+    store = load_tokens_store()
+    return store.get(user["sid"])
+
+
+def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     if provider not in MODEL_CATALOG:
         raise HTTPException(status_code=400, detail=f"Unsupported model provider: {provider}")
     meta = MODEL_CATALOG[provider]
@@ -268,12 +300,25 @@ def get_provider_connection(provider: str) -> dict[str, Any]:
     api_key = (saved.get("api_key") or env_key or "").strip()
     base_url = (saved.get("base_url") or meta["default_base_url"]).strip()
     selected_model = (saved.get("model") or meta["models"][0]).strip()
+
+    oauth_tok = get_user_oauth_tokens(user) if provider == "gemini" else None
+    has_google_oauth = bool(oauth_tok and oauth_tok.get("access_token"))
+
+    connected = bool(api_key) or (provider == "gemini" and has_google_oauth)
+    if api_key:
+        source = "saved" if saved.get("api_key") else "env"
+    elif provider == "gemini" and has_google_oauth:
+        source = "google_oauth"
+    else:
+        source = "none"
+
     return {
         "api_key": api_key,
+        "google_oauth_token": oauth_tok.get("access_token", "") if oauth_tok else "",
         "base_url": base_url,
         "model": selected_model,
-        "connected": bool(api_key),
-        "source": "saved" if saved.get("api_key") else ("env" if env_key else "none"),
+        "connected": connected,
+        "source": source,
     }
 
 
@@ -283,11 +328,7 @@ def get_provider_connection(provider: str) -> dict[str, Any]:
 class GoogleOAuthConfigReq(BaseModel):
     client_id: str = Field(..., min_length=8)
     client_secret: str = Field(..., min_length=4)
-
-
-class LocalGoogleConnectReq(BaseModel):
-    email: str = Field(..., min_length=5)
-    name: str = Field("", max_length=80)
+    project_id: str = Field("", max_length=120)
 
 
 class ConnectModelReq(BaseModel):
@@ -312,7 +353,7 @@ class GenerateVideoReq(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Routes: Home & Authentication
+# Routes: Home & Real Google OAuth 2.0 Authentication
 # ---------------------------------------------------------------------------
 @app.get("/")
 async def index():
@@ -322,12 +363,13 @@ async def index():
 @app.get("/api/auth/status")
 async def api_auth_status(request: Request):
     user = get_current_user(request)
-    cid, csec = get_google_oauth_creds()
+    cid, csec, gcp_proj = get_google_oauth_creds()
     redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
     return {
         "authenticated": user is not None,
         "user": user,
         "google_oauth_configured": bool(cid and csec),
+        "google_project_configured": bool(gcp_proj),
         "redirect_uri": redirect_uri,
     }
 
@@ -338,6 +380,7 @@ async def api_save_google_oauth_config(req: GoogleOAuthConfigReq):
     cfg["oauth"] = {
         "client_id": req.client_id.strip(),
         "client_secret": req.client_secret.strip(),
+        "project_id": req.project_id.strip(),
     }
     save_config(cfg)
     return {"ok": True, "google_oauth_configured": True}
@@ -345,7 +388,7 @@ async def api_save_google_oauth_config(req: GoogleOAuthConfigReq):
 
 @app.get("/api/auth/google/login")
 async def api_google_oauth_login(request: Request, redirect: int = 0):
-    cid, csec = get_google_oauth_creds()
+    cid, csec, _ = get_google_oauth_creds()
     if not cid or not csec:
         return JSONResponse({"needs_setup": True, "google_oauth_configured": False})
 
@@ -355,9 +398,10 @@ async def api_google_oauth_login(request: Request, redirect: int = 0):
         "client_id": cid,
         "redirect_uri": redirect_uri,
         "response_type": "code",
-        "scope": "openid email profile",
+        "scope": GOOGLE_SCOPES,
         "access_type": "offline",
-        "prompt": "select_account",
+        "include_granted_scopes": "true",
+        "prompt": "consent select_account",
         "state": state,
     })
     auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
@@ -365,7 +409,13 @@ async def api_google_oauth_login(request: Request, redirect: int = 0):
         resp = RedirectResponse(url=auth_url, status_code=302)
     else:
         resp = JSONResponse({"auth_url": auth_url, "google_oauth_configured": True})
-    resp.set_cookie(OAUTH_STATE_COOKIE, sign_token({"state": state, "exp": int(time.time()) + 600}), httponly=True, samesite="lax", max_age=600)
+    resp.set_cookie(
+        OAUTH_STATE_COOKIE,
+        sign_token({"state": state, "exp": int(time.time()) + 600}),
+        httponly=True,
+        samesite="lax",
+        max_age=600,
+    )
     return resp
 
 
@@ -377,9 +427,9 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
     if not state_cookie or state_cookie.get("state") != state:
         return RedirectResponse(url="/?auth_error=Invalid+OAuth+state")
 
-    cid, csec = get_google_oauth_creds()
+    cid, csec, _ = get_google_oauth_creds()
     if not cid or not csec:
-        return RedirectResponse(url="/?auth_error=OAuth+credentials+missing")
+        return RedirectResponse(url="/?auth_error=Google+OAuth+credentials+missing")
 
     redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
     async with httpx.AsyncClient(timeout=20.0) as client:
@@ -395,59 +445,66 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
         )
         if tok_resp.status_code != 200:
             return RedirectResponse(url="/?auth_error=Google+token+exchange+failed")
-        access_token = tok_resp.json().get("access_token")
+        tok_data = tok_resp.json()
+        access_token = tok_data.get("access_token", "")
+        refresh_token = tok_data.get("refresh_token", "")
+        expires_in = int(tok_data.get("expires_in") or 3500)
+
         info_resp = await client.get(
             "https://www.googleapis.com/oauth2/v2/userinfo",
             headers={"Authorization": f"Bearer {access_token}"},
         )
         if info_resp.status_code != 200:
-            return RedirectResponse(url="/?auth_error=Failed+to+load+Google+profile")
+            return RedirectResponse(url="/?auth_error=Failed+to+verify+Google+profile")
         profile = info_resp.json()
+
+    if not profile.get("email") or not profile.get("verified_email", True):
+        return RedirectResponse(url="/?auth_error=Google+account+email+not+verified")
+
+    sid = secrets.token_urlsafe(24)
+    store = load_tokens_store()
+    store[sid] = {
+        "email": profile["email"],
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "expires_at": int(time.time()) + expires_in - 60,
+        "scope": tok_data.get("scope", ""),
+    }
+    save_tokens_store(store)
 
     resp = RedirectResponse(url="/", status_code=302)
     resp.delete_cookie(OAUTH_STATE_COOKIE)
     set_session_cookie(
         resp,
         {
-            "email": profile.get("email", ""),
-            "name": profile.get("name") or profile.get("email", "Google User"),
+            "sid": sid,
+            "email": profile["email"],
+            "name": profile.get("name") or profile["email"],
             "picture": profile.get("picture", ""),
-            "auth_mode": "google_oauth",
         },
     )
     return resp
 
 
-@app.post("/api/auth/google/local-connect")
-async def api_local_google_connect(req: LocalGoogleConnectReq, response: Response):
-    email = req.email.strip().lower()
-    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
-        raise HTTPException(status_code=400, detail="Valid Google email address daalein (e.g. name@gmail.com).")
-    display_name = req.name.strip() or email.split("@")[0].replace(".", " ").title()
-    user = {
-        "email": email,
-        "name": display_name,
-        "picture": "",
-        "auth_mode": "google_account",
-    }
-    set_session_cookie(response, user)
-    return {"authenticated": True, "user": user}
-
-
 @app.post("/api/auth/logout")
-async def api_logout(response: Response):
+async def api_logout(request: Request, response: Response):
+    user = get_current_user(request)
+    if user and user.get("sid"):
+        store = load_tokens_store()
+        if store.pop(user["sid"], None) is not None:
+            save_tokens_store(store)
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"ok": True}
 
 
 # ---------------------------------------------------------------------------
-# Routes: Model Connections (Gemini, Claude, Arena.ai, Grok, DeepSeek, OpenAI)
+# Routes: Unified Model Catalog & Optional Key Connections
 # ---------------------------------------------------------------------------
 @app.get("/api/models/catalog")
-async def api_models_catalog(_user: dict = Depends(require_user)):
+async def api_models_catalog(user: dict = Depends(require_user)):
     items = []
     for pid, meta in MODEL_CATALOG.items():
-        conn = get_provider_connection(pid)
+        conn = get_provider_connection(pid, user)
         items.append({
             "id": pid,
             "name": meta["name"],
@@ -459,18 +516,17 @@ async def api_models_catalog(_user: dict = Depends(require_user)):
             "base_url": conn["base_url"],
             "selected_model": conn["model"],
             "connected": conn["connected"],
-            "key_hint": mask_key(conn["api_key"]),
+            "key_hint": "Google OAuth Verified" if conn["source"] == "google_oauth" else mask_key(conn["api_key"]),
             "source": conn["source"],
         })
     return {"providers": items}
 
 
 async def verify_provider_connection(provider: str, api_key: str, model: str, base_url: str) -> str:
-    """Verify API connectivity for the selected provider; returns status message or raises HTTPException."""
     async with httpx.AsyncClient(timeout=20.0) as client:
         if provider == "gemini":
             resp = await client.get(
-                f"https://generativelanguage.googleapis.com/v1beta/models",
+                "https://generativelanguage.googleapis.com/v1beta/models",
                 params={"key": api_key},
             )
             if resp.status_code != 200:
@@ -486,17 +542,15 @@ async def verify_provider_connection(provider: str, api_key: str, model: str, ba
                 raise HTTPException(status_code=400, detail=f"Claude connection failed ({resp.status_code}): {resp.text[:250]}")
             return f"Connected to Claude ({model})"
 
-        # OpenAI-compatible: arena, grok, deepseek, openai
         url = f"{base_url.rstrip('/')}/models"
         headers = {"Authorization": f"Bearer {api_key}"}
         if provider == "arena":
-            headers["HTTP-Referer"] = "http://127.0.0.1:8765"
+            headers["HTTP-Referer"] = "https://zuppo.studio"
             headers["X-Title"] = "Zuppo AI Studio"
         resp = await client.get(url, headers=headers)
         if resp.status_code in (401, 403):
             raise HTTPException(status_code=400, detail=f"{MODEL_CATALOG[provider]['name']} auth failed ({resp.status_code}): {resp.text[:250]}")
         if resp.status_code >= 400:
-            # Fallback tiny completion check if gateway doesn't expose /models
             comp = await client.post(
                 f"{base_url.rstrip('/')}/chat/completions",
                 headers=headers,
@@ -508,11 +562,11 @@ async def verify_provider_connection(provider: str, api_key: str, model: str, ba
 
 
 @app.post("/api/models/connect")
-async def api_connect_model(req: ConnectModelReq, _user: dict = Depends(require_user)):
+async def api_connect_model(req: ConnectModelReq, user: dict = Depends(require_user)):
     if req.provider not in MODEL_CATALOG:
         raise HTTPException(status_code=400, detail="Invalid model provider.")
     meta = MODEL_CATALOG[req.provider]
-    existing = get_provider_connection(req.provider)
+    existing = get_provider_connection(req.provider, user)
     api_key = (req.api_key or "").strip() or existing["api_key"]
     if not api_key:
         raise HTTPException(status_code=400, detail=f"Please enter an API key for {meta['name']}.")
@@ -550,7 +604,7 @@ async def api_disconnect_model(req: DisconnectModelReq, _user: dict = Depends(re
 
 
 # ---------------------------------------------------------------------------
-# LLM Invocation Layer
+# LLM Invocation Layer (Supports Google OAuth Bearer Token for Gemini!)
 # ---------------------------------------------------------------------------
 def parse_json_from_llm(raw_text: str) -> dict[str, Any]:
     cleaned = raw_text.strip()
@@ -564,15 +618,44 @@ def parse_json_from_llm(raw_text: str) -> dict[str, Any]:
     return json.loads(cleaned)
 
 
-async def call_connected_model(provider: str, model: str, system_prompt: str, user_msg: str) -> dict[str, Any]:
-    conn = get_provider_connection(provider)
-    api_key = conn["api_key"]
-    if not api_key:
-        raise HTTPException(
-            status_code=400,
-            detail=f"{MODEL_CATALOG[provider]['name']} is not connected. Left panel me API Key daalkar 'Connect & Test' karein.",
+async def refresh_google_access_token(sid: str) -> Optional[str]:
+    store = load_tokens_store()
+    tok = store.get(sid)
+    if not tok or not tok.get("refresh_token"):
+        return None
+    cid, csec, _ = get_google_oauth_creds()
+    if not cid or not csec:
+        return None
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "client_id": cid,
+                "client_secret": csec,
+                "refresh_token": tok["refresh_token"],
+                "grant_type": "refresh_token",
+            },
         )
+        if resp.status_code != 200:
+            return None
+        data = resp.json()
+        tok["access_token"] = data["access_token"]
+        tok["expires_at"] = int(time.time()) + int(data.get("expires_in") or 3500) - 60
+        store[sid] = tok
+        save_tokens_store(store)
+        return tok["access_token"]
 
+
+async def call_connected_model(
+    provider: str,
+    model: str,
+    system_prompt: str,
+    user_msg: str,
+    user: dict[str, Any],
+) -> dict[str, Any]:
+    conn = get_provider_connection(provider, user)
+    api_key = conn["api_key"]
+    oauth_token = conn.get("google_oauth_token", "")
     use_model = (model or conn["model"]).strip()
     base_url = conn["base_url"].rstrip("/")
 
@@ -584,12 +667,50 @@ async def call_connected_model(provider: str, model: str, system_prompt: str, us
                 "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
                 "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json"},
             }
-            resp = await client.post(endpoint, params={"key": api_key}, json=payload)
+            if api_key:
+                resp = await client.post(endpoint, params={"key": api_key}, json=payload)
+            elif oauth_token:
+                tok_rec = get_user_oauth_tokens(user) or {}
+                if tok_rec.get("expires_at", 0) <= time.time():
+                    refreshed = await refresh_google_access_token(user["sid"])
+                    if refreshed:
+                        oauth_token = refreshed
+                _, _, gcp_proj = get_google_oauth_creds()
+                headers = {"Authorization": f"Bearer {oauth_token}"}
+                if gcp_proj:
+                    headers["x-goog-user-project"] = gcp_proj
+                resp = await client.post(endpoint, headers=headers, json=payload)
+                if resp.status_code == 401:
+                    refreshed = await refresh_google_access_token(user["sid"])
+                    if refreshed:
+                        headers["Authorization"] = f"Bearer {refreshed}"
+                        resp = await client.post(endpoint, headers=headers, json=payload)
+                if resp.status_code == 403:
+                    raise HTTPException(
+                        status_code=403,
+                        detail=(
+                            "Google OAuth verified, but Generative Language API needs to be enabled on your Google Cloud project "
+                            "(or set GEMINI_API_KEY / optional Project ID in OAuth setup). Details: "
+                            + resp.text[:300]
+                        ),
+                    )
+            else:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Gemini is not connected yet. Sign in with Google OAuth or add a Gemini key in ⚙ Model Settings.",
+                )
+
             if resp.status_code != 200:
                 raise HTTPException(status_code=resp.status_code, detail=f"Gemini error: {resp.text[:400]}")
             data = resp.json()
             text = data["candidates"][0]["content"]["parts"][0]["text"]
             return parse_json_from_llm(text)
+
+        if not api_key:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{MODEL_CATALOG[provider]['name']} server key configured nahi hai. Model dropdown ke paas ⚙ icon se API key connect karein.",
+            )
 
         if provider == "claude":
             resp = await client.post(
@@ -613,16 +734,15 @@ async def call_connected_model(provider: str, model: str, system_prompt: str, us
             text = "".join(block.get("text", "") for block in data.get("content", []) if block.get("type") == "text")
             return parse_json_from_llm(text)
 
-        # OpenAI-compatible (arena, grok, deepseek, openai)
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
         if provider == "arena":
-            headers["HTTP-Referer"] = "http://127.0.0.1:8765"
+            headers["HTTP-Referer"] = "https://zuppo.studio"
             headers["X-Title"] = "Zuppo AI Studio"
 
-        payload: dict[str, Any] = {
+        payload = {
             "model": use_model,
             "temperature": 0.35,
             "messages": [
@@ -662,14 +782,14 @@ async def api_studio_generate(req: GenerateVideoReq, user: dict = Depends(requir
     else:
         prompt_txt = req.prompt.strip()
         if len(prompt_txt) < 4:
-            raise HTTPException(status_code=400, detail="Please enter a story or video prompt on the left.")
+            raise HTTPException(status_code=400, detail="Please enter a story or video prompt.")
         if req.provider not in MODEL_CATALOG:
-            raise HTTPException(status_code=400, detail="Select a supported model provider.")
+            raise HTTPException(status_code=400, detail="Select a supported model.")
         sys_prompt, user_msg = build_llm_story_prompt(prompt_txt, lang, req.target_duration, handle)
-        ai_raw = await call_connected_model(req.provider, req.model or "", sys_prompt, user_msg)
+        ai_raw = await call_connected_model(req.provider, req.model or "", sys_prompt, user_msg, user)
         spec = normalize_and_validate_spec(ai_raw, lang=lang, handle=handle, run_id=run_id)
         provider_used = req.provider
-        model_used = (req.model or get_provider_connection(req.provider)["model"]).strip()
+        model_used = (req.model or get_provider_connection(req.provider, user)["model"]).strip()
 
     compiled_js = compile_runner_js(spec)
 
@@ -694,7 +814,6 @@ async def api_studio_generate(req: GenerateVideoReq, user: dict = Depends(requir
     }
     (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # Never return source code to the client — only metadata & preview URL
     return {
         "run_id": run_id,
         "title": meta["title"],
@@ -769,7 +888,7 @@ async def api_list_runs(_user: dict = Depends(require_user)):
 async def preview_run_html(run_id: str, request: Request):
     user = get_current_user(request)
     if not user:
-        return HTMLResponse("<h3>Please sign in on the home page to view this video preview.</h3>", status_code=401)
+        return HTMLResponse("<h3>Please sign in with Google on the home page to view this video preview.</h3>", status_code=401)
     rdir = safe_run_dir(run_id)
     if not (rdir / "runner.js").exists():
         raise HTTPException(status_code=404, detail="Preview not found.")

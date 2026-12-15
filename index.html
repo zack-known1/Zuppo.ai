@@ -8,15 +8,15 @@
 </head>
 <body>
   <!-- =====================================================================
-       VIEW 1: HOME PAGE (GOOGLE ACCOUNT LOGIN GATE)
+       VIEW 1: HOME PAGE (REAL GOOGLE OAUTH LOGIN ONLY)
        ===================================================================== -->
   <section class="home-auth-view" id="homeAuthView">
     <div class="auth-hero-card">
       <div class="hero-logo">🎬</div>
-      <div class="hero-badge">AI Story-to-Video Studio • 9:16 MP4</div>
-      <h1>Sign in to Zuppo Video Studio</h1>
+      <div class="hero-badge">Verified Google Sign-In • 9:16 Video Studio</div>
+      <h1>Sign in with Google</h1>
       <p>
-        Connect your Google Account to access the studio workspace, link Gemini, Claude, Arena.ai, Grok, or DeepSeek, and generate &amp; download 1080p/4K story videos directly.
+        Apne verified Google Account se connect karein. Login ke baad Gemini aapki Google ID se connect hoga aur aap direct story prompt se 1080p/4K video preview aur download kar sakte hain.
       </p>
 
       <div class="auth-err-box hidden" id="homeAuthError"></div>
@@ -32,63 +32,81 @@
       </button>
 
       <div class="feature-pills">
-        <span>Gemini • Claude • Arena.ai</span>
-        <span>Grok • DeepSeek • OpenAI</span>
-        <span>Live Preview &amp; MP4 Export</span>
+        <span>Real Google Verification</span>
+        <span>Gemini • Claude • Arena.ai • Grok • DeepSeek</span>
+        <span>Live Preview &amp; MP4 Only</span>
       </div>
     </div>
   </section>
 
-  <!-- GOOGLE ACCOUNT CONNECT MODAL (Shown when OAuth Client ID is not preconfigured on localhost) -->
+  <!-- GOOGLE OAUTH SETUP MODAL (ONLY IF SERVER OAUTH CREDENTIALS NOT YET CONFIGURED) -->
   <div class="modal-backdrop hidden" id="googleModal">
     <div class="modal-card">
       <div class="modal-hdr">
-        <h2>Connect Google Account</h2>
+        <h2>Google OAuth 2.0 Setup</h2>
         <button class="icon-btn" id="closeGoogleModalBtn" title="Close">✕</button>
       </div>
-      <p style="margin:0; font-size:12.5px; color:#94a3b8;">
-        Enter your Google account email to connect locally and unlock the studio, or configure Google OAuth 2.0 credentials below.
+      <p style="margin:0; font-size:12.5px; color:#94a3b8; line-height:1.5;">
+        Real Google verification ke liye apna Google Cloud OAuth Client ID aur Secret ek baar configure karein (ya server env vars <code>GOOGLE_CLIENT_ID</code> / <code>GOOGLE_CLIENT_SECRET</code> set karein).
       </p>
-      <div class="field">
-        <label>Google Email</label>
-        <input type="email" id="localGoogleEmail" placeholder="yourname@gmail.com" />
+      <div class="redirect-hint">
+        Authorized Redirect URI (Google Cloud Console mein add karein):<br />
+        <strong id="oauthRedirectUri" style="color:#7dd3fc;"></strong>
       </div>
       <div class="field">
-        <label>Display Name</label>
-        <input type="text" id="localGoogleName" placeholder="Your Name" />
+        <label>Google Client ID</label>
+        <input type="text" id="oauthClientIdInput" placeholder="xxxx.apps.googleusercontent.com" />
+      </div>
+      <div class="field">
+        <label>Google Client Secret</label>
+        <input type="password" id="oauthClientSecretInput" placeholder="GOCSPX-..." />
+      </div>
+      <div class="field">
+        <label>Google Cloud Project ID (Optional — Gemini OAuth ke liye)</label>
+        <input type="text" id="oauthProjectIdInput" placeholder="my-gcp-project-id" />
       </div>
       <div class="auth-err-box hidden" id="modalAuthError"></div>
-      <button class="btn accent" id="localGoogleSubmitBtn" style="width:100%;">Connect Google Account &amp; Open Tool</button>
+      <button class="btn accent" id="saveOAuthBtn" style="width:100%;">Save &amp; Verify with Google</button>
+    </div>
+  </div>
 
-      <details class="oauth-setup">
-        <summary>Use Official Google OAuth 2.0 Client ID (Optional)</summary>
-        <div class="redirect-hint">
-          Authorized Redirect URI: <strong id="oauthRedirectUri" style="color:#f8fafc;"></strong>
-        </div>
-        <div class="field" style="margin-bottom:8px;">
-          <label>Google Client ID</label>
-          <input type="text" id="oauthClientIdInput" placeholder="xxxx.apps.googleusercontent.com" />
-        </div>
-        <div class="field" style="margin-bottom:8px;">
-          <label>Google Client Secret</label>
-          <input type="password" id="oauthClientSecretInput" placeholder="GOCSPX-..." />
-        </div>
-        <button class="btn sm" id="saveOAuthBtn" style="width:100%;">Save &amp; Continue with Google OAuth</button>
-      </details>
+  <!-- MODEL KEY SETTINGS MODAL (OPTIONAL FOR CLAUDE / ARENA / GROK / DEEPSEEK / CUSTOM) -->
+  <div class="modal-backdrop hidden" id="modelKeyModal">
+    <div class="modal-card">
+      <div class="modal-hdr">
+        <h2 id="modelModalTitle">Model Connection Settings</h2>
+        <button class="icon-btn" id="closeModelModalBtn" title="Close">✕</button>
+      </div>
+      <p id="modelModalSub" style="margin:0; font-size:12px; color:#94a3b8; line-height:1.45;"></p>
+      <div class="field">
+        <label>Provider</label>
+        <select id="modalProviderSelect"></select>
+      </div>
+      <div class="field hidden" id="modalBaseUrlWrap">
+        <label>Endpoint Base URL</label>
+        <input type="text" id="modalBaseUrlInput" placeholder="https://openrouter.ai/api/v1" />
+      </div>
+      <div class="field">
+        <label>API Key <span id="modalKeyHint" style="color:#4ade80;"></span></label>
+        <input type="password" id="modalApiKeyInput" placeholder="Paste API key..." />
+      </div>
+      <div class="status-log hidden" id="modalModelStatus"></div>
+      <div class="row-actions">
+        <button class="btn" id="modalConnectBtn" style="flex:1;">Connect &amp; Verify</button>
+        <button class="btn danger sm hidden" id="modalDisconnectBtn">Disconnect</button>
+      </div>
     </div>
   </div>
 
   <!-- =====================================================================
-       VIEW 2: AUTHENTICATED STUDIO WORKSPACE (GOOGLE AI STUDIO SPLIT PANEL)
+       VIEW 2: AUTHENTICATED STUDIO WORKSPACE
        ===================================================================== -->
   <section class="studio-view hidden" id="studioView">
     <header class="topbar">
       <div class="brand">
         <div class="brand-logo">🎬</div>
-        <div>
-          <div class="brand-title">Zuppo AI Story Studio</div>
-        </div>
-        <span class="mode-pill">Video Script Engine • Preview &amp; MP4 Only</span>
+        <div class="brand-title">Zuppo AI Story Studio</div>
+        <span class="mode-pill">Google Verified • Video Only</span>
       </div>
 
       <div class="user-bar">
@@ -101,120 +119,69 @@
     </header>
 
     <div class="studio-split">
-      <!-- LEFT PANEL: CONNECT TO MODEL + PROMPT -->
+      <!-- LEFT PANEL: SINGLE UNIFIED STORY PROMPT + MODEL DROPDOWN BAR -->
       <aside class="left-panel">
-        <!-- 1. CONNECT TO MODEL -->
-        <div class="panel-card">
-          <div class="card-hdr">
-            <h2>1. Connect to Model</h2>
-            <span class="status-badge warn" id="modelConnBadge">Not Connected</span>
-          </div>
-
-          <div class="provider-grid" id="providerGrid"></div>
-
-          <div class="field">
-            <label>
-              <span>Selected Model</span>
-              <span id="keyHintLabel" style="color:#4ade80;"></span>
-            </label>
-            <select id="modelSelect"></select>
-          </div>
-
-          <div class="field hidden" id="customModelWrap">
-            <label>Custom Model ID (optional)</label>
-            <input type="text" id="customModelInput" placeholder="e.g. anthropic/claude-sonnet-4" />
-          </div>
-
-          <div class="field hidden" id="baseUrlWrap">
-            <label>Endpoint Base URL</label>
-            <input type="text" id="baseUrlInput" placeholder="https://openrouter.ai/api/v1" />
-          </div>
-
-          <div class="field">
-            <label>API Key</label>
-            <input type="password" id="modelApiKeyInput" placeholder="Paste provider API key..." />
-          </div>
-
-          <div class="row-actions">
-            <button class="btn" id="connectModelBtn" style="flex:1;">Connect &amp; Test</button>
-            <button class="btn secondary sm hidden" id="disconnectModelBtn">Disconnect</button>
-          </div>
-
-          <div class="status-log hidden" id="modelStatusLog"></div>
-        </div>
-
-        <!-- 2. PROMPT / STORY COMPOSER (GOOGLE AI STUDIO STYLE) -->
-        <div class="panel-card">
-          <div class="card-hdr">
-            <h2>2. Story Prompt</h2>
-            <span class="status-badge" style="color:#7dd3fc; border-color:rgba(56,189,248,0.35);">9:16 Video Only</span>
-          </div>
-
-          <div class="sample-chips">
-            <button class="sample-chip" data-sample="kisan">✨ Sample: Garib Kisan</button>
-            <button class="sample-chip" data-sample="chai">✨ Sample: Chai Comedy</button>
-            <button class="sample-chip" data-sample="dosti">✨ Sample: Dost &amp; Bhalu</button>
-          </div>
-
-          <div class="field">
-            <label>
-              <span>Apni Story ya Video Prompt Likhein</span>
-              <span style="font-size:10px; color:#64748b;">Ctrl + Enter to Run</span>
-            </label>
-            <textarea id="storyPromptInput" placeholder="Example: Ek garib lakadhara jungle mein lakdi kaat raha tha, uski kulhadi nadi mein gir gayi... (Ya koi bhi funny/emotional story likhein)"></textarea>
-          </div>
-
-          <div class="params-grid">
-            <div class="field">
-              <label>Subtitle Language</label>
-              <select id="storyLangSelect">
-                <option value="hinglish" selected>Hinglish (Roman)</option>
-                <option value="hindi">Hindi (हिंदी)</option>
-                <option value="english">English</option>
+        <div class="composer-shell">
+          <div class="composer-top">
+            <span class="composer-label">✨ Story Prompt</span>
+            <div class="composer-dropdowns">
+              <select id="samplePromptSelect" class="mini-select" title="Load sample story">
+                <option value="">Samples ▾</option>
+                <option value="kisan">Garib Kisan &amp; Jadui Kulhadi</option>
+                <option value="chai">Motu &amp; Pappu Chai Comedy</option>
+                <option value="dosti">Dost aur Bhalu</option>
+              </select>
+              <select id="historySelect" class="mini-select" title="Previous videos">
+                <option value="">History (0) ▾</option>
               </select>
             </div>
-            <div class="field">
-              <label>Target Duration</label>
-              <select id="storyDurationSelect">
-                <option value="">Auto (~18s)</option>
-                <option value="15">15 Seconds</option>
-                <option value="20">20 Seconds</option>
-                <option value="30">30 Seconds</option>
-                <option value="45">45 Seconds</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>Watermark Handle</label>
-              <input type="text" id="storyHandleInput" value="@zuppo.ai4" />
-            </div>
-            <div class="field">
-              <label>Optional Audio/Voice</label>
-              <button class="btn secondary sm" id="attachAudioBtn" type="button" style="height:34px;">🎵 Attach Audio</button>
-              <input type="file" id="attachAudioInput" accept="audio/*,video/*" style="display:none;" />
-            </div>
           </div>
 
-          <div class="row-actions">
-            <button class="btn accent" id="generateVideoBtn" style="flex:1; padding:10px 14px;">▶ Generate &amp; Run Video</button>
-          </div>
-          <button class="btn secondary sm" id="runBaseTemplateBtn" style="width:100%;">▶ Preview Base Story (No API Key Needed)</button>
+          <textarea
+            id="storyPromptInput"
+            placeholder="Yahan apni story ya video prompt likhein... (e.g. Ek dost apne ghar ja raha tha, raste mein dusre ladke se ladai ho gayi...)"
+          ></textarea>
 
-          <div class="status-log" id="promptStatusLog">Ready. Connect a model above, enter your story, and run.</div>
+          <!-- COMPACT DROPDOWN SETTINGS ROW -->
+          <div class="composer-options">
+            <select id="storyLangSelect" class="opt-select" title="Subtitle Language">
+              <option value="hinglish" selected>Lang: Hinglish</option>
+              <option value="hindi">Lang: Hindi (हिंदी)</option>
+              <option value="english">Lang: English</option>
+            </select>
+            <select id="storyDurationSelect" class="opt-select" title="Target Duration">
+              <option value="">Dur: Auto</option>
+              <option value="15">Dur: 15s</option>
+              <option value="20">Dur: 20s</option>
+              <option value="30">Dur: 30s</option>
+              <option value="45">Dur: 45s</option>
+            </select>
+            <input type="text" id="storyHandleInput" class="opt-handle" value="@zuppo.ai4" title="Watermark Handle" />
+            <button class="btn secondary sm" id="attachAudioBtn" type="button" title="Attach optional audio/voiceover">🎵</button>
+            <input type="file" id="attachAudioInput" accept="audio/*,video/*" style="display:none;" />
+          </div>
+
+          <!-- UNIFIED BOTTOM BAR (EXACT SINGLE MODEL DROPDOWN + SEND/RUN BUTTON) -->
+          <div class="composer-bottom-bar">
+            <div class="model-picker-wrap">
+              <select id="unifiedModelSelect" class="unified-model-select" title="Select AI Model"></select>
+              <button class="gear-btn" id="openModelSettingsBtn" type="button" title="Model API Key Settings (if needed)">⚙</button>
+            </div>
+            <button class="run-arrow-btn" id="generateVideoBtn" title="Generate &amp; Run Video (Ctrl+Enter)">→</button>
+          </div>
+
+          <div class="custom-model-row hidden" id="arenaCustomWrap">
+            <input type="text" id="arenaCustomModelInput" placeholder="Arena.ai custom model ID (e.g. anthropic/claude-sonnet-4)" />
+          </div>
         </div>
 
-        <!-- 3. GENERATED VIDEOS HISTORY -->
-        <div class="panel-card">
-          <div class="card-hdr">
-            <h2>Generated Videos</h2>
-            <span style="font-size:11px; color:#94a3b8;" id="runsCountLabel">0 videos</span>
-          </div>
-          <div class="runs-list" id="runsList">
-            <span style="font-size:11.5px; color:#64748b;">No generated videos yet.</span>
-          </div>
+        <div class="composer-footer">
+          <button class="btn secondary sm" id="runBaseTemplateBtn" style="width:100%;">▶ Preview Base Story (Chaku vs Kulhadi)</button>
+          <div class="status-log" id="promptStatusLog">Ready. Model chunein, story likhein, aur → dabayein.</div>
         </div>
       </aside>
 
-      <!-- RIGHT PANEL: LIVE VIDEO PREVIEW & DOWNLOAD ONLY -->
+      <!-- RIGHT PANEL: LIVE VIDEO PREVIEW & MP4 DOWNLOAD ONLY -->
       <main class="right-panel">
         <div class="preview-toolbar">
           <div class="preview-info">
@@ -240,7 +207,7 @@
             <div class="empty-icon">🎥</div>
             <h3>Right-Side Live Video Preview</h3>
             <p>
-              Left panel mein apna model connect karein aur story prompt likhkar <strong>Generate &amp; Run Video</strong> dabayein. Video yahin render hokar chalega aur aap yahin se direct <strong>1080p / 4K MP4</strong> download kar sakte hain.
+              Left panel mein apni story likhein, niche dropdown se model select karein, aur <strong>→</strong> button dabayein. Video yahin render hokar chalega aur aap direct <strong>1080p / 4K MP4</strong> download kar sakte hain.
             </p>
           </div>
           <iframe id="previewFrame" class="hidden" title="Video Preview Player"></iframe>

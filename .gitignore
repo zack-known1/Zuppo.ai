@@ -2,5 +2,6 @@ __pycache__/
 *.pyc
 .studio_secret
 .studio_config.json
+.studio_tokens.json
 projects/
 .env
