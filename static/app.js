@@ -13,7 +13,7 @@
     redirectUri: '',
     providers: [],
     selectedProvider: 'gemini',
-    selectedModel: 'gemini-2.5-flash',
+    selectedModel: 'gemini-3.5-flash-lite',
     attachedAudioFile: null,
     activeRunId: null,
     runs: []
@@ -138,6 +138,10 @@
   $('logoutBtn').onclick = async () => {
     $('userDropdown').classList.add('hidden');
     await apiJson('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    state.runs = [];
+    state.activeRunId = null;
+    if ($('historySelect')) $('historySelect').innerHTML = '<option value="">History (0) ▾</option>';
+    setPreviewToolbarEnabled(false);
     $('previewFrame').src = 'about:blank';
     $('previewFrame').classList.add('hidden');
     $('emptyPreviewState').classList.remove('hidden');
@@ -196,7 +200,7 @@
   }
 
   function syncSelectedModelState() {
-    const val = $('unifiedModelSelect').value || 'gemini::gemini-2.5-flash';
+    const val = $('unifiedModelSelect').value || 'gemini::gemini-3.5-flash-lite';
     const [prov, mod] = val.split('::');
     state.selectedProvider = prov || 'gemini';
     state.selectedModel = mod || '';
@@ -318,9 +322,23 @@
     }
   };
 
-  async function runGeneration(useBaseTemplate = false) {
+  function parseDurationInput(raw) {
+    const txt = String(raw || '').trim().toLowerCase();
+    if (!txt || txt === 'auto') return null;
+    const minMatch = txt.match(/^(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes)$/);
+    if (minMatch) {
+      return Math.max(5, Math.min(300, Math.round(parseFloat(minMatch[1]) * 60 * 10) / 10));
+    }
+    const secMatch = txt.match(/^(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds)?$/);
+    if (secMatch) {
+      return Math.max(5, Math.min(300, Math.round(parseFloat(secMatch[1]) * 10) / 10));
+    }
+    return null;
+  }
+
+  async function runGeneration() {
     const prompt = $('storyPromptInput').value.trim();
-    if (!useBaseTemplate && prompt.length < 4) {
+    if (prompt.length < 4) {
       setStatusLog($('promptStatusLog'), 'Pehle apni story ya video prompt likhein.', 'error');
       $('storyPromptInput').focus();
       return;
@@ -328,7 +346,7 @@
 
     const { provider, model } = getActiveModelPayload();
     const activeProv = state.providers.find(x => x.id === provider);
-    if (!useBaseTemplate && (!activeProv || !activeProv.connected)) {
+    if (!activeProv || !activeProv.connected) {
       if (provider === 'gemini') {
         setStatusLog(
           $('promptStatusLog'),
@@ -345,25 +363,22 @@
       return;
     }
 
-    const durVal = $('storyDurationSelect').value;
+    const parsedDur = parseDurationInput($('storyDurationInput').value);
     const payload = {
       prompt,
       provider,
       model,
       lang: $('storyLangSelect').value,
       aspect_ratio: $('storyAspectSelect').value,
-      target_duration: durVal ? parseFloat(durVal) : null,
+      target_duration: parsedDur,
       handle: $('storyHandleInput').value.trim() || '@zuppo.ai4',
-      use_base_template: useBaseTemplate
+      use_base_template: false
     };
 
     $('generateVideoBtn').disabled = true;
-    $('runBaseTemplateBtn').disabled = true;
     setStatusLog(
       $('promptStatusLog'),
-      useBaseTemplate
-        ? 'Loading base story video preview...'
-        : `Generating video script via ${activeProv.badge} (${model})...`
+      `Generating video script via ${activeProv.badge} (${model})...`
     );
 
     try {
@@ -391,17 +406,15 @@
       setStatusLog($('promptStatusLog'), `Error: ${err.message}`, 'error');
     } finally {
       $('generateVideoBtn').disabled = false;
-      $('runBaseTemplateBtn').disabled = false;
     }
   }
 
-  $('generateVideoBtn').onclick = () => runGeneration(false);
-  $('runBaseTemplateBtn').onclick = () => runGeneration(true);
+  $('generateVideoBtn').onclick = () => runGeneration();
 
   $('storyPromptInput').addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
-      runGeneration(false);
+      runGeneration();
     }
   });
 
@@ -425,9 +438,6 @@
   // 4. RIGHT PREVIEW PANEL & MP4 DOWNLOAD CONTROLS
   // =========================================================================
   function setPreviewToolbarEnabled(enabled) {
-    $('previewAspectSelect').disabled = !enabled;
-    $('previewReplayBtn').disabled = !enabled;
-    $('previewPlayPauseBtn').disabled = !enabled;
     $('previewEditorBtn').disabled = !enabled;
     $('previewDownload1080Btn').disabled = !enabled;
     $('previewDownload4kBtn').disabled = !enabled;
@@ -436,11 +446,7 @@
   function loadPreviewRun(run) {
     state.activeRunId = run.run_id;
     const ratio = run.aspect_ratio || $('storyAspectSelect').value || '9:16';
-    $('previewTitle').textContent = run.title || 'Video';
-    $('previewTitle').classList.remove('hidden');
-    $('previewMeta').textContent = `${run.duration || 0}s`;
-    $('previewMeta').classList.remove('hidden');
-    $('previewAspectSelect').value = ratio;
+    $('storyAspectSelect').value = ratio;
     $('emptyPreviewState').classList.add('hidden');
     $('exportBar').classList.add('hidden');
 
@@ -458,13 +464,12 @@
     }
   }
 
-  $('previewAspectSelect').onchange = () => {
-    const ratio = $('previewAspectSelect').value;
-    sendToPreview({ type: 'SET_ASPECT', aspectRatio: ratio });
+  $('storyAspectSelect').onchange = () => {
+    if (state.activeRunId) {
+      sendToPreview({ type: 'SET_ASPECT', aspectRatio: $('storyAspectSelect').value });
+    }
   };
 
-  $('previewReplayBtn').onclick = () => sendToPreview({ type: 'REPLAY' });
-  $('previewPlayPauseBtn').onclick = () => sendToPreview({ type: 'TOGGLE_PAUSE' });
   $('previewEditorBtn').onclick = () => sendToPreview({ type: 'TOGGLE_EDITOR' });
   $('previewDownload1080Btn').onclick = () => {
     $('exportBar').classList.remove('hidden');
@@ -483,7 +488,7 @@
     const msg = e.data;
     if (!msg || msg.source !== 'zuppo-studio-preview') return;
     if (msg.type === 'ASPECT_CHANGED' && msg.aspectRatio) {
-      $('previewAspectSelect').value = msg.aspectRatio;
+      $('storyAspectSelect').value = msg.aspectRatio;
     } else if (msg.type === 'EXPORT_PROGRESS') {
       $('exportBar').classList.remove('hidden');
       $('exportBarText').textContent = msg.text || `Encoding: ${msg.pct || 0}%`;

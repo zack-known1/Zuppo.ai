@@ -13,6 +13,7 @@ Features:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -245,6 +246,21 @@ def safe_run_dir(run_id: str) -> Path:
     return pdir
 
 
+def verify_dir_owner(rdir: Path, meta_filename: str, user: dict[str, Any]) -> dict[str, Any]:
+    meta_file = rdir / meta_filename
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Item not found.")
+    try:
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    except Exception:
+        raise HTTPException(status_code=404, detail="Metadata corrupted.")
+    owner = str(meta.get("owner") or "").strip().lower()
+    caller = str(user.get("email") or "").strip().lower()
+    if not owner or not caller or owner != caller:
+        raise HTTPException(status_code=403, detail="Access denied: yeh story/video kisi aur account ki hai.")
+    return meta
+
+
 # ---------------------------------------------------------------------------
 # Unified Model Catalog
 # ---------------------------------------------------------------------------
@@ -255,7 +271,7 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "badge": "Gemini",
         "env_var": "GEMINI_API_KEY",
         "default_base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "models": ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+        "models": ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"],
         "key_placeholder": "AIzaSy... (optional if Google OAuth has Gemini API enabled)",
         "supports_custom_base_url": False,
     },
@@ -797,11 +813,11 @@ async def refresh_google_access_token(sid: str, fallback_tok: Optional[dict[str,
         return tok["access_token"]
 
 
-async def _pick_available_gemini_model(
+async def _list_available_gemini_models(
     client: httpx.AsyncClient,
     api_key: str,
     headers: dict[str, str],
-) -> Optional[str]:
+) -> list[str]:
     try:
         r = await client.get(
             "https://generativelanguage.googleapis.com/v1beta/models",
@@ -809,7 +825,7 @@ async def _pick_available_gemini_model(
             headers=None if api_key else headers,
         )
         if r.status_code != 200:
-            return None
+            return []
         models = r.json().get("models", [])
         usable = [
             m.get("name", "").replace("models/", "")
@@ -817,15 +833,24 @@ async def _pick_available_gemini_model(
             if "generateContent" in (m.get("supportedGenerationMethods") or [])
             and "gemini" in (m.get("name") or "").lower()
         ]
-        for pref in ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-2.0-flash"]:
-            if pref in usable:
-                return pref
+        preferred = [
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-2.0-flash",
+            "gemini-2.5-pro",
+            "gemini-1.5-flash",
+        ]
+        ordered = [p for p in preferred if p in usable]
         for u in usable:
-            if "flash" in u:
-                return u
-        return usable[0] if usable else None
+            if "flash" in u and u not in ordered:
+                ordered.append(u)
+        for u in usable:
+            if u not in ordered:
+                ordered.append(u)
+        return ordered
     except Exception:
-        return None
+        return []
 
 
 async def _call_gemini_raw(
@@ -859,6 +884,19 @@ async def _call_gemini_raw(
         if gcp_proj:
             headers["x-goog-user-project"] = gcp_proj
 
+    static_fallbacks = [
+        use_model,
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-2.0-flash",
+        "gemini-2.5-pro",
+    ]
+    candidates: list[str] = []
+    for m in static_fallbacks:
+        if m and m not in candidates:
+            candidates.append(m)
+
     async with httpx.AsyncClient(timeout=120.0) as client:
         async def _post(mname: str) -> httpx.Response:
             ep = f"https://generativelanguage.googleapis.com/v1beta/models/{mname}:generateContent"
@@ -872,26 +910,58 @@ async def _call_gemini_raw(
                     r = await client.post(ep, headers=headers, json=payload)
             return r
 
-        resp = await _post(use_model)
-        if resp.status_code == 404:
-            fallback_model = await _pick_available_gemini_model(client, api_key, headers)
-            if fallback_model and fallback_model != use_model:
-                use_model = fallback_model
-                resp = await _post(use_model)
+        resp: Optional[httpx.Response] = None
+        used_model = use_model
+        discovered_added = False
 
-        if resp.status_code == 403 and not api_key:
-            url_match = re.search(r"https://console\.[^\s\"']+", resp.text or "")
-            enable_url = url_match.group(0) if url_match else "https://console.cloud.google.com/apis/library/generativelanguage.googleapis.com"
+        idx = 0
+        while idx < len(candidates):
+            candidate = candidates[idx]
+            idx += 1
+            used_model = candidate
+            resp = await _post(candidate)
+            if resp.status_code == 200:
+                return resp.json(), used_model
+
+            if resp.status_code == 403 and not api_key:
+                url_match = re.search(r"https://console\.[^\s\"']+", resp.text or "")
+                enable_url = url_match.group(0) if url_match else "https://console.cloud.google.com/apis/library/generativelanguage.googleapis.com"
+                raise HTTPException(
+                    status_code=403,
+                    detail=(
+                        "Google account connected hai, lekin aapke Google Cloud Project mein 'Generative Language API' off/disabled hai. "
+                        f"Is link ko kholkar 'ENABLE' button dabayein (1 click): {enable_url}"
+                    ),
+                )
+
+            if resp.status_code in {404, 429, 500, 503}:
+                if not discovered_added:
+                    discovered_added = True
+                    live_models = await _list_available_gemini_models(client, api_key, headers)
+                    for lm in live_models:
+                        if lm not in candidates:
+                            candidates.append(lm)
+                if idx < len(candidates):
+                    await asyncio.sleep(0.35 if resp.status_code != 404 else 0.0)
+                    continue
+
+            break
+
+        # Final short retry on top transient-failed model before giving up
+        if resp is not None and resp.status_code in {429, 500, 503}:
+            await asyncio.sleep(1.0)
+            used_model = candidates[0]
+            resp = await _post(used_model)
+            if resp.status_code == 200:
+                return resp.json(), used_model
             raise HTTPException(
-                status_code=403,
-                detail=(
-                    "Google account connected hai, lekin aapke Google Cloud Project mein 'Generative Language API' off/disabled hai. "
-                    f"Is link ko kholkar 'ENABLE' button dabayein (1 click): {enable_url}"
-                ),
+                status_code=resp.status_code,
+                detail="Gemini servers par abhi temporary heavy load (503) hai. Model dropdown se koi aur Gemini model chunein ya 5 second baad dubara → dabayein.",
             )
-        if resp.status_code != 200:
-            raise HTTPException(status_code=resp.status_code, detail=f"Gemini error: {resp.text[:400]}")
-        return resp.json(), use_model
+
+        err_txt = resp.text[:400] if resp is not None else "No response"
+        err_code = resp.status_code if resp is not None else 502
+        raise HTTPException(status_code=err_code, detail=f"Gemini error: {err_txt}")
 
 
 async def call_connected_model(
@@ -1045,27 +1115,21 @@ async def api_studio_generate(req: GenerateVideoReq, user: dict = Depends(requir
 @app.post("/api/studio/runs/{run_id}/audio")
 async def api_attach_audio(run_id: str, file: UploadFile = File(...), _user: dict = Depends(require_user)):
     rdir = safe_run_dir(run_id)
-    meta_file = rdir / "meta.json"
-    if not meta_file.exists():
-        raise HTTPException(status_code=404, detail="Video run not found.")
+    meta = verify_dir_owner(rdir, "meta.json", _user)
     ext = Path(file.filename or "audio.mp3").suffix.lower()
     if ext not in {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".mp4", ".webm"}:
         raise HTTPException(status_code=400, detail=f"Unsupported audio/video format: {ext}")
     target_name = f"custom_audio{ext}"
     (rdir / target_name).write_bytes(await file.read())
-    meta = json.loads(meta_file.read_text(encoding="utf-8"))
     meta["audio_file"] = target_name
-    meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"ok": True, "audio_url": f"/api/studio/runs/{run_id}/audio-file"}
 
 
 @app.get("/api/studio/runs/{run_id}/audio-file")
 async def api_get_attached_audio(run_id: str, _user: dict = Depends(require_user)):
     rdir = safe_run_dir(run_id)
-    meta_file = rdir / "meta.json"
-    if not meta_file.exists():
-        raise HTTPException(status_code=404, detail="Run not found.")
-    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    meta = verify_dir_owner(rdir, "meta.json", _user)
     audio_name = meta.get("audio_file")
     if not audio_name or not (rdir / audio_name).exists():
         raise HTTPException(status_code=404, detail="No custom audio attached.")
@@ -1074,16 +1138,21 @@ async def api_get_attached_audio(run_id: str, _user: dict = Depends(require_user
 
 @app.get("/api/studio/runs")
 async def api_list_runs(_user: dict = Depends(require_user)):
+    caller = (_user.get("email") or "").strip().lower()
     runs = []
     for p in sorted(PROJECTS_DIR.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
         mfile = p / "meta.json"
         if p.is_dir() and mfile.exists() and (p / "runner.js").exists():
             try:
                 m = json.loads(mfile.read_text(encoding="utf-8"))
+                owner = str(m.get("owner") or "").strip().lower()
+                if not owner or owner != caller:
+                    continue
                 runs.append({
                     "run_id": m["run_id"],
                     "title": m["title"],
                     "duration": m["duration"],
+                    "aspect_ratio": m.get("aspect_ratio", "9:16"),
                     "clips_count": m.get("clips_count", 0),
                     "beats_count": m.get("beats_count", 0),
                     "provider": m.get("provider", ""),
@@ -1108,13 +1177,11 @@ async def preview_run_html(run_id: str, request: Request):
     rdir = safe_run_dir(run_id)
     if not (rdir / "runner.js").exists():
         raise HTTPException(status_code=404, detail="Preview not found.")
+    meta = verify_dir_owner(rdir, "meta.json", user)
 
     audio_script = ""
-    meta_file = rdir / "meta.json"
-    if meta_file.exists():
-        meta = json.loads(meta_file.read_text(encoding="utf-8"))
-        if meta.get("audio_file"):
-            audio_script = f'window.__AUTO_AUDIO_URL__ = "/api/studio/runs/{run_id}/audio-file";'
+    if meta.get("audio_file"):
+        audio_script = f'window.__AUTO_AUDIO_URL__ = "/api/studio/runs/{run_id}/audio-file";'
 
     html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -1146,6 +1213,7 @@ async def preview_run_engine_js(run_id: str, request: Request):
     rfile = rdir / "runner.js"
     if not rfile.exists():
         raise HTTPException(status_code=404, detail="Engine runner not found.")
+    verify_dir_owner(rdir, "meta.json", user)
     return FileResponse(
         str(rfile),
         media_type="application/javascript; charset=utf-8",
@@ -1204,6 +1272,10 @@ async def api_extract_from_url(req: ExtractUrlReq, user: dict = Depends(require_
     job_id = f"ext_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
     jdir = PROJECTS_DIR / job_id
     jdir.mkdir(parents=True, exist_ok=True)
+    (jdir / "ext_meta.json").write_text(
+        json.dumps({"job_id": job_id, "owner": user["email"], "created_at": datetime.now().isoformat(timespec="seconds")}, indent=2),
+        encoding="utf-8",
+    )
 
     # 1. Download video
     out_tpl = str(jdir / "video.%(ext)s")
@@ -1337,6 +1409,7 @@ async def api_extract_from_url(req: ExtractUrlReq, user: dict = Depends(require_
 @app.get("/api/extract/{job_id}/file/{filename}")
 async def api_extract_get_file(job_id: str, filename: str, download: int = 0, _user: dict = Depends(require_user)):
     jdir = safe_run_dir(job_id)
+    verify_dir_owner(jdir, "ext_meta.json", _user)
     clean_name = Path(filename).name
     target = (jdir / clean_name).resolve()
     if target.parent != jdir or not target.exists():

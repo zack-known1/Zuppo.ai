@@ -80,20 +80,10 @@
       <div class="brand">
         <div class="brand-logo">🎬</div>
         <div class="brand-title">Zuppo AI</div>
-        <button class="btn secondary sm" id="openUrlExtractorBtn" type="button" title="URL se Video, Audio &amp; Story nikalein">🔗 URL</button>
       </div>
 
       <div class="header-video-controls">
-        <span class="header-run-title hidden" id="previewTitle">Video Preview</span>
-        <span class="header-run-meta hidden" id="previewMeta"></span>
-        <select id="previewAspectSelect" class="hdr-select" disabled title="Switch Video Format">
-          <option value="9:16">9:16</option>
-          <option value="16:9">16:9</option>
-          <option value="1:1">1:1</option>
-          <option value="4:5">4:5</option>
-        </select>
-        <button class="btn secondary sm" id="previewReplayBtn" disabled>↻ Replay</button>
-        <button class="btn secondary sm" id="previewPlayPauseBtn" disabled>▶ / ⏸</button>
+        <button class="btn secondary sm" id="openUrlExtractorBtn" type="button" title="URL se Video, Audio &amp; Story nikalein">🔗 URL</button>
         <button class="btn secondary sm" id="previewEditorBtn" disabled>✂ Edit</button>
         <button class="btn accent sm" id="previewDownload1080Btn" disabled>⬇ 1080p MP4</button>
         <button class="btn green sm" id="previewDownload4kBtn" disabled>⬇ 4K MP4</button>
@@ -189,28 +179,29 @@
             placeholder="Yahan apni story ya video prompt likhein... (e.g. Ek dost apne ghar ja raha tha, raste mein dusre ladke se ladai ho gayi...)"
           ></textarea>
 
-          <!-- COMPACT DROPDOWN SETTINGS ROW -->
+          <!-- SINGLE-LINE COMPACT SETTINGS ROW -->
           <div class="composer-options">
-            <select id="storyAspectSelect" class="opt-select" title="Video Aspect Ratio">
-              <option value="9:16" selected>9:16 Reels</option>
-              <option value="16:9">16:9 YouTube</option>
-              <option value="1:1">1:1 Square</option>
-              <option value="4:5">4:5 Portrait</option>
+            <select id="storyAspectSelect" class="opt-select opt-ratio" title="Video Aspect Ratio">
+              <option value="9:16" selected>9:16</option>
+              <option value="16:9">16:9</option>
+              <option value="1:1">1:1</option>
+              <option value="4:5">4:5</option>
             </select>
-            <select id="storyLangSelect" class="opt-select" title="Subtitle Language">
-              <option value="hinglish" selected>Lang: Hinglish</option>
-              <option value="hindi">Lang: Hindi (हिंदी)</option>
-              <option value="english">Lang: English</option>
+            <select id="storyLangSelect" class="opt-select opt-lang" title="Subtitle Language">
+              <option value="hinglish" selected>Hinglish</option>
+              <option value="hindi">Hindi</option>
+              <option value="english">English</option>
             </select>
-            <select id="storyDurationSelect" class="opt-select" title="Target Duration">
-              <option value="">Dur: Auto</option>
-              <option value="15">Dur: 15s</option>
-              <option value="20">Dur: 20s</option>
-              <option value="30">Dur: 30s</option>
-              <option value="45">Dur: 45s</option>
-            </select>
+            <input type="text" id="storyDurationInput" list="durationPresets" class="opt-dur" placeholder="Auto sec" title="Duration likhein: jaise 30 sec, 1 min, 45" />
+            <datalist id="durationPresets">
+              <option value="15 sec"></option>
+              <option value="30 sec"></option>
+              <option value="45 sec"></option>
+              <option value="1 min"></option>
+              <option value="90 sec"></option>
+            </datalist>
             <input type="text" id="storyHandleInput" class="opt-handle" value="@zuppo.ai4" title="Watermark Handle" />
-            <button class="btn secondary sm" id="attachAudioBtn" type="button" title="Attach optional audio/voiceover">🎵</button>
+            <button class="btn secondary sm opt-audio-btn" id="attachAudioBtn" type="button" title="Attach optional audio/voiceover">🎵</button>
             <input type="file" id="attachAudioInput" accept="audio/*,video/*" style="display:none;" />
           </div>
 
@@ -229,7 +220,6 @@
         </div>
 
         <div class="composer-footer">
-          <button class="btn secondary sm" id="runBaseTemplateBtn" style="width:100%;">▶ Preview Base Story (Chaku vs Kulhadi)</button>
           <div class="status-log" id="promptStatusLog">Ready. Model chunein, story likhein, aur → dabayein.</div>
         </div>
       </aside>
@@ -246,7 +236,7 @@
             <div class="empty-icon">🎥</div>
             <h3>Live Video Preview</h3>
             <p>
-              Left side mein apni story likhein aur <strong>→</strong> dabayein. Video yahin chalega aur upar header se <strong>Replay</strong>, <strong>Edit</strong> aur <strong>1080p / 4K MP4 Download</strong> karein.
+              Left side mein apni story likhein aur <strong>→</strong> dabayein. Video yahin chalega aur upar header se <strong>Edit</strong> aur <strong>1080p / 4K MP4 Download</strong> karein.
             </p>
           </div>
           <iframe id="previewFrame" class="hidden" title="Video Preview Player"></iframe>

@@ -508,31 +508,63 @@ textarea#storyPromptInput:focus {
 .composer-options {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 4px;
+  flex-wrap: nowrap;
+  width: 100%;
 }
 
 .opt-select {
-  flex: 1;
-  min-width: 84px;
+  min-width: 0;
   background: #0a0e18;
   border: 1px solid var(--border);
   color: #cbd5e1;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
-  padding: 6px 8px;
+  padding: 6px 4px;
+  border-radius: 8px;
+}
+
+.opt-ratio {
+  width: 56px;
+  flex: 0 0 56px;
+}
+
+.opt-lang {
+  flex: 1 1 68px;
+  min-width: 62px;
+}
+
+.opt-dur {
+  width: 66px;
+  flex: 0 0 66px;
+  min-width: 0;
+  background: #0a0e18;
+  border: 1px solid var(--border);
+  color: #38bdf8;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 6px 5px;
   border-radius: 8px;
 }
 
 .opt-handle {
-  width: 96px;
+  width: 74px;
+  flex: 0 0 74px;
+  min-width: 0;
   background: #0a0e18;
   border: 1px solid var(--border);
   color: #fbbf24;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 700;
-  padding: 6px 8px;
+  padding: 6px 5px;
   border-radius: 8px;
+}
+
+.opt-audio-btn {
+  flex: 0 0 32px;
+  width: 32px;
+  padding: 6px 0 !important;
+  justify-content: center;
 }
 
 /* Unified bottom bar (like Antigravity screenshot) */

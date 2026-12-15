@@ -1374,6 +1374,47 @@ __RENDER_SCENES_JS__
         ctx.restore();
     }
 
+    const featherCanvas = document.createElement('canvas');
+    featherCanvas.width = 360;
+    featherCanvas.height = 640;
+    const featherCtx = featherCanvas.getContext('2d');
+
+    function sampleRowBackgroundRgb(data, y, rowStride) {
+        const sampleXs = [6, 36, 82, 134, 180, 226, 278, 324, 353];
+        const counts = Object.create(null);
+        let bestKey = '';
+        let bestCount = -1;
+        let bestRgb = [135, 206, 235];
+        for (let i = 0; i < sampleXs.length; i++) {
+            const idx = (y * 360 + sampleXs[i]) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            const qKey = `${r >> 3},${g >> 3},${b >> 3}`;
+            const c = (counts[qKey] || 0) + 1;
+            counts[qKey] = c;
+            if (c > bestCount) {
+                bestCount = c;
+                bestKey = qKey;
+                bestRgb = [r, g, b];
+            }
+        }
+        return bestRgb;
+    }
+
+    function paintCleanWideBackdrop(ctx, srcH, fmt) {
+        const imgData = stageCtx.getImageData(0, 0, 360, srcH).data;
+        const step = 4;
+        const fitScale = fmt.vH / srcH;
+        for (let y = 0; y < srcH; y += step) {
+            const [r, g, b] = sampleRowBackgroundRgb(imgData, y, 360);
+            ctx.fillStyle = `rgb(${r},${g},${b})`;
+            const dy = Math.floor(y * fitScale);
+            const dh = Math.ceil((y + step) * fitScale) - dy + 1;
+            ctx.fillRect(0, dy, fmt.vW, dh);
+        }
+    }
+
     function renderCompositeFrame(ctx, targetW, targetH, videoElapsedSec, cueState) {
         if (cueState) triggerLiveAudioCues(videoElapsedSec, cueState);
         const fmt = getCurrentFormat();
@@ -1387,15 +1428,28 @@ __RENDER_SCENES_JS__
         } else {
             stageCtx.clearRect(0, 0, 360, 640);
             renderActiveClipAtVideoTime(stageCtx, videoElapsedSec);
-            const srcH = fmt.vW > fmt.vH ? 465 : 590;
+            const srcH = fmt.vW > fmt.vH ? 510 : (fmt.vW === fmt.vH ? 580 : 600);
             const fitScale = fmt.vH / srcH;
             const dstW = 360 * fitScale;
             const dstX = (fmt.vW - dstW) * 0.5;
-            if (dstX > 0) {
-                ctx.drawImage(stageCanvas, 0, 0, 4, srcH, 0, 0, dstX + 2, fmt.vH);
-                ctx.drawImage(stageCanvas, 356, 0, 4, srcH, dstX + dstW - 2, 0, dstX + 2, fmt.vH);
-            }
-            ctx.drawImage(stageCanvas, 0, 0, 360, srcH, dstX, 0, dstW, fmt.vH);
+
+            paintCleanWideBackdrop(ctx, srcH, fmt);
+
+            // Softly feather left/right edges of centered 360px stage so objects or curved hills blend cleanly
+            featherCtx.globalCompositeOperation = 'source-over';
+            featherCtx.clearRect(0, 0, 360, srcH);
+            featherCtx.drawImage(stageCanvas, 0, 0, 360, srcH, 0, 0, 360, srcH);
+            featherCtx.globalCompositeOperation = 'destination-in';
+            const edgeFade = featherCtx.createLinearGradient(0, 0, 360, 0);
+            edgeFade.addColorStop(0.0, 'rgba(0,0,0,0)');
+            edgeFade.addColorStop(0.04, 'rgba(0,0,0,1)');
+            edgeFade.addColorStop(0.96, 'rgba(0,0,0,1)');
+            edgeFade.addColorStop(1.0, 'rgba(0,0,0,0)');
+            featherCtx.fillStyle = edgeFade;
+            featherCtx.fillRect(0, 0, 360, srcH);
+            featherCtx.globalCompositeOperation = 'source-over';
+
+            ctx.drawImage(featherCanvas, 0, 0, 360, srcH, dstX, 0, dstW, fmt.vH);
             drawZuppoWatermark(ctx, fmt.vW * 0.5, fmt.vH - 18);
         }
 
