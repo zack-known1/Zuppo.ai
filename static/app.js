@@ -108,16 +108,27 @@
     $('homeAuthView').classList.add('hidden');
     $('studioView').classList.remove('hidden');
 
+    if ($('userDisplayName')) $('userDisplayName').textContent = user.name || 'Google User';
     $('userDisplayEmail').textContent = user.email || user.name || 'Google Account';
     const avatarEl = $('userAvatar');
     if (user.picture) {
       avatarEl.innerHTML = `<img src="${user.picture}" alt="Avatar" />`;
     } else {
-      avatarEl.textContent = (user.name || user.email || 'G').trim().charAt(0).toUpperCase();
+      avatarEl.textContent = (user.name || user.email || 'M').trim().charAt(0).toUpperCase();
     }
 
     await Promise.all([loadModelCatalog(), loadRunsHistory()]);
   }
+
+  $('userAvatarBtn').onclick = e => {
+    e.stopPropagation();
+    $('userDropdown').classList.toggle('hidden');
+  };
+  document.addEventListener('click', e => {
+    if ($('userDropdown') && !e.target.closest('.user-menu-wrap')) {
+      $('userDropdown').classList.add('hidden');
+    }
+  });
 
   $('googleLoginBtn').onclick = () => {
     $('homeAuthError').classList.add('hidden');
@@ -125,6 +136,7 @@
   };
 
   $('logoutBtn').onclick = async () => {
+    $('userDropdown').classList.add('hidden');
     await apiJson('/api/auth/logout', { method: 'POST' }).catch(() => {});
     $('previewFrame').src = 'about:blank';
     $('previewFrame').classList.add('hidden');
@@ -424,8 +436,10 @@
   function loadPreviewRun(run) {
     state.activeRunId = run.run_id;
     const ratio = run.aspect_ratio || $('storyAspectSelect').value || '9:16';
-    $('previewTitle').textContent = run.title || 'Generated Story Video';
-    $('previewMeta').textContent = `${run.duration || 0}s • ${ratio} • ${run.model || run.provider || 'Studio'}`;
+    $('previewTitle').textContent = run.title || 'Video';
+    $('previewTitle').classList.remove('hidden');
+    $('previewMeta').textContent = `${run.duration || 0}s`;
+    $('previewMeta').classList.remove('hidden');
     $('previewAspectSelect').value = ratio;
     $('emptyPreviewState').classList.add('hidden');
     $('exportBar').classList.add('hidden');

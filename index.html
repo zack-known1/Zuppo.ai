@@ -79,17 +79,35 @@
     <header class="topbar">
       <div class="brand">
         <div class="brand-logo">🎬</div>
-        <div class="brand-title">Zuppo AI Story Studio</div>
-        <span class="mode-pill">Google Verified • Video Only</span>
+        <div class="brand-title">Zuppo AI</div>
+        <button class="btn secondary sm" id="openUrlExtractorBtn" type="button" title="URL se Video, Audio &amp; Story nikalein">🔗 URL</button>
       </div>
 
-      <div class="user-bar">
-        <button class="btn accent sm" id="openUrlExtractorBtn" type="button">🔗 URL → Video / Audio / Story</button>
-        <div class="user-chip">
-          <div class="user-avatar" id="userAvatar">G</div>
-          <span id="userDisplayEmail">user@gmail.com</span>
+      <div class="header-video-controls">
+        <span class="header-run-title hidden" id="previewTitle">Video Preview</span>
+        <span class="header-run-meta hidden" id="previewMeta"></span>
+        <select id="previewAspectSelect" class="hdr-select" disabled title="Switch Video Format">
+          <option value="9:16">9:16</option>
+          <option value="16:9">16:9</option>
+          <option value="1:1">1:1</option>
+          <option value="4:5">4:5</option>
+        </select>
+        <button class="btn secondary sm" id="previewReplayBtn" disabled>↻ Replay</button>
+        <button class="btn secondary sm" id="previewPlayPauseBtn" disabled>▶ / ⏸</button>
+        <button class="btn secondary sm" id="previewEditorBtn" disabled>✂ Edit</button>
+        <button class="btn accent sm" id="previewDownload1080Btn" disabled>⬇ 1080p MP4</button>
+        <button class="btn green sm" id="previewDownload4kBtn" disabled>⬇ 4K MP4</button>
+      </div>
+
+      <div class="user-menu-wrap">
+        <button class="user-avatar-btn" id="userAvatarBtn" type="button" title="Account">
+          <span id="userAvatar">M</span>
+        </button>
+        <div class="user-dropdown hidden" id="userDropdown">
+          <div class="user-dd-name" id="userDisplayName">Account</div>
+          <div class="user-dd-email" id="userDisplayEmail">user@gmail.com</div>
+          <button class="btn danger sm" id="logoutBtn" style="width:100%; margin-top:6px;">Logout</button>
         </div>
-        <button class="btn secondary sm" id="logoutBtn">Logout</button>
       </div>
     </header>
 
@@ -216,28 +234,8 @@
         </div>
       </aside>
 
-      <!-- RIGHT PANEL: LIVE VIDEO PREVIEW & MP4 DOWNLOAD ONLY -->
+      <!-- RIGHT PANEL: FULL-HEIGHT LIVE VIDEO PREVIEW -->
       <main class="right-panel">
-        <div class="preview-toolbar">
-          <div class="preview-info">
-            <span class="preview-title" id="previewTitle">Video Preview</span>
-            <span class="preview-meta" id="previewMeta">Waiting for prompt</span>
-          </div>
-          <div class="row-actions">
-            <select id="previewAspectSelect" class="opt-select" style="max-width:118px; height:30px;" disabled title="Switch Video Format">
-              <option value="9:16">9:16 Reels</option>
-              <option value="16:9">16:9 YouTube</option>
-              <option value="1:1">1:1 Square</option>
-              <option value="4:5">4:5 Portrait</option>
-            </select>
-            <button class="btn secondary sm" id="previewReplayBtn" disabled>↻ Replay</button>
-            <button class="btn secondary sm" id="previewPlayPauseBtn" disabled>▶ / ⏸</button>
-            <button class="btn secondary sm" id="previewEditorBtn" disabled>✂ Right Editor</button>
-            <button class="btn accent sm" id="previewDownload1080Btn" disabled>⬇ Download 1080p MP4</button>
-            <button class="btn green sm" id="previewDownload4kBtn" disabled>⬇ 4K MP4</button>
-          </div>
-        </div>
-
         <div class="export-bar hidden" id="exportBar">
           <span id="exportBarText">Encoding MP4...</span>
           <div class="export-track"><div class="export-fill" id="exportBarFill"></div></div>
@@ -246,9 +244,9 @@
         <div class="preview-stage">
           <div class="empty-preview" id="emptyPreviewState">
             <div class="empty-icon">🎥</div>
-            <h3>Right-Side Live Video Preview</h3>
+            <h3>Live Video Preview</h3>
             <p>
-              Left panel mein apni story likhein, niche dropdown se model select karein, aur <strong>→</strong> button dabayein. Video yahin render hokar chalega aur aap direct <strong>1080p / 4K MP4</strong> download kar sakte hain.
+              Left side mein apni story likhein aur <strong>→</strong> dabayein. Video yahin chalega aur upar header se <strong>Replay</strong>, <strong>Edit</strong> aur <strong>1080p / 4K MP4 Download</strong> karein.
             </p>
           </div>
           <iframe id="previewFrame" class="hidden" title="Video Preview Player"></iframe>

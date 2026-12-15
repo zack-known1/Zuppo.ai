@@ -283,21 +283,24 @@ html, body {
 }
 
 .topbar {
-  height: 52px;
+  min-height: 52px;
   flex-shrink: 0;
-  background: rgba(10, 14, 24, 0.96);
+  background: rgba(10, 14, 24, 0.98);
   border-bottom: 1px solid var(--border);
-  padding: 0 18px;
+  padding: 6px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
+  flex-wrap: wrap;
+  position: relative;
+  z-index: 30;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
 }
 
 .brand-logo {
@@ -311,60 +314,107 @@ html, body {
 }
 
 .brand-title {
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 800;
+  letter-spacing: -0.01em;
 }
 
-.mode-pill {
-  font-size: 10.5px;
+.header-video-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.header-run-title {
+  font-size: 12px;
   font-weight: 700;
-  color: #4ade80;
-  background: rgba(34, 197, 94, 0.12);
-  border: 1px solid rgba(34, 197, 94, 0.35);
-  padding: 3px 9px;
-  border-radius: 99px;
+  color: #e2e8f0;
+  max-width: 140px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.user-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.user-chip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.header-run-meta {
+  font-size: 10.5px;
+  color: var(--muted);
   background: var(--surface-2);
   border: 1px solid var(--border);
-  padding: 4px 10px 4px 5px;
+  padding: 2px 7px;
   border-radius: 99px;
-  font-size: 12px;
 }
 
-.user-avatar {
-  width: 24px;
-  height: 24px;
+.hdr-select {
+  background: #0a0e18;
+  border: 1px solid var(--border);
+  color: #e2e8f0;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 8px;
+  border-radius: 8px;
+  height: 28px;
+  cursor: pointer;
+}
+
+.user-menu-wrap {
+  position: relative;
+}
+
+.user-avatar-btn {
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  background: #2563eb;
+  border: 2px solid rgba(56, 189, 248, 0.55);
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
   color: #fff;
   font-weight: 800;
-  font-size: 11px;
+  font-size: 14px;
   display: grid;
   place-items: center;
+  cursor: pointer;
   overflow: hidden;
+  padding: 0;
 }
 
-.user-avatar img {
+.user-avatar-btn img {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 
+.user-dropdown {
+  position: absolute;
+  top: 42px;
+  right: 0;
+  width: 230px;
+  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.85);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.user-dd-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.user-dd-email {
+  font-size: 11.5px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
 .studio-split {
   flex: 1;
   display: grid;
-  grid-template-columns: 420px 1fr;
+  grid-template-columns: 380px 1fr;
   min-height: 0;
 }
 
@@ -704,45 +754,8 @@ input:focus, select:focus {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
-  background: #06090f;
-}
-
-.preview-toolbar {
-  height: 52px;
-  flex-shrink: 0;
-  background: rgba(14, 19, 32, 0.92);
-  border-bottom: 1px solid var(--border);
-  padding: 0 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.preview-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.preview-title {
-  font-size: 13.5px;
-  font-weight: 800;
-  white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.preview-meta {
-  font-size: 11px;
-  color: var(--muted);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  padding: 3px 8px;
-  border-radius: 99px;
+  background: #06090f;
 }
 
 .export-bar {
@@ -754,6 +767,7 @@ input:focus, select:focus {
   gap: 12px;
   font-size: 12px;
   color: #bae6fd;
+  flex-shrink: 0;
 }
 
 .export-track {
@@ -774,7 +788,8 @@ input:focus, select:focus {
 .preview-stage {
   position: relative;
   flex: 1;
-  min-height: 560px;
+  min-height: 0;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;

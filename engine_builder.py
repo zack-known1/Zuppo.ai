@@ -347,9 +347,9 @@ def build_llm_story_prompt(user_prompt: str, lang: str, target_duration: float |
     dur_hint = f"Target total video duration: approximately {target_duration:.1f} seconds." if target_duration else "Target total video duration: 15 to 28 seconds (natural pacing for the story)."
     lang_label = {"hinglish": "Hinglish (Roman Hindi)", "hindi": "Hindi (Devanagari)", "english": "English"}.get(lang, "Hinglish")
 
-    system_prompt = """You are a strict Video Script Compiler for a 9:16 animated Canvas 2D video studio engine (Tampermonkey v38 InShot Studio).
-Your ONLY job is to adapt the Tampermonkey v38 script's CHARACTERS, SCENE_TEMPLATES, CLIPS, SUBTITLE BEATS, SFX, and renderSceneByType Canvas 2D code to match the user's story/prompt.
-Do NOT output markdown explanations, tutorials, or unrelated chat. Return ONLY valid JSON matching the exact schema below.
+    system_prompt = """You are a strict Video Script & Cartoon Animation Compiler for an animated Canvas 2D studio engine (Tampermonkey v38 InShot Studio).
+Your ONLY job is to adapt the Tampermonkey v38 script's CHARACTERS, SCENE_TEMPLATES, CLIPS, SUBTITLE BEATS, SFX, and renderSceneByType Canvas 2D code to faithfully and richly animate the user's story/prompt.
+Do NOT output markdown explanations or tutorials. Return ONLY valid JSON matching the exact schema below.
 
 Engine Contract (virtual canvas size is 360 x 640):
 1. Available built-in JS helpers inside renderSceneByType(ctx, sceneType, lt, clipSrcDur, zoom):
@@ -357,27 +357,50 @@ Engine Contract (virtual canvas size is 360 x 640):
    - `lt`: local time in seconds inside the current clip (0 to clipSrcDur)
    - `clipSrcDur`: clip source duration in seconds
    - `CHARACTERS`: object containing your defined character objects
-   - `drawTopBadgePill(ctx, text, bgCol, txtCol)`
+   - `drawTopBadgePill(ctx, text, bgCol, txtCol)`  (draws rounded pill badge at y=56)
    - `drawZuppoWatermark(ctx, 180, 584)`
-   - `drawCartoonTree(ctx, x, groundY, scale)`
+   - `drawCartoonTree(ctx, x, groundY, scale)`  (cartoon tree with brown trunk + 3 green crown circles)
    - `drawFluffyCloud(ctx, x, y, scale)`
    - `drawChakuKnife(ctx, x, y, angle, scale)`
    - `drawKulhadiAxe(ctx, x, y, angle, scale)`
    - `drawCharacterActor(ctx, CHARACTERS.someId, { x, y, facing, scale, pose, emotion, isSleeping, holdBag, holdRose, holdProp, activeAction }, lt)`
+     - `x`: horizontal position (typically 95–265), `y`: ground feet position (typically 385–415 so character stands naturally on the hill/ground!)
+     - `facing`: 1 (right) or -1 (left), `scale`: 0.95 to 1.15
      - `pose`: 'idle' | 'walk' | 'chakuSaw' | 'kulhadiChop' | 'bothWeapons' | 'waveBye' | 'cheer' | 'point' | 'think' | 'sleepWave'
      - `emotion`: 'happy' | 'sad' | 'crying'
      - `holdProp`: null | 'lamp' | 'coin' | 'book' | 'stick'
    - `lerp(a, b, f)`
-2. Character schema fields:
+2. Visual Quality & Character Location Guidelines (CRITICAL):
+   - Always build rich, crisp 2D cartoon environments matching the story's exact locations (village huts with roofs & windows, curved rolling green hills via `quadraticCurveTo`, roads with white dashes, rivers with water ripples, sun radial glow or starry night moon, flowers, buckets, water drops, coins, etc.).
+   - Place characters cleanly on the ground (`y` around `385–412`) with clear separation (`x` around `115` and `235` for two characters, or `138` next to a big tree at `x: 268, y: 412, scale: 1.28`, or `180` for solo focus).
+   - Animate objects and characters smoothly using `lt` (walking `x` with `lt`, falling water drops, growing tree/plant, rising sun, swaying, cheering, crying tears, etc.).
+   - Gold-standard style example for one branch of `renderScenesJs`:
+     ```
+     if (sceneType === 'sc1_intro') {
+       const sky = ctx.createLinearGradient(0, 0, 0, 340);
+       sky.addColorStop(0, '#38bdf8'); sky.addColorStop(1, '#bae6fd');
+       ctx.fillStyle = sky; ctx.fillRect(0, 0, 360, 340);
+       drawFluffyCloud(ctx, 68 + (lt * 4) % 30, 92, 1.0);
+       drawFluffyCloud(ctx, 275, 118, 0.85);
+       ctx.fillStyle = '#4ca638';
+       ctx.beginPath(); ctx.moveTo(0, 340); ctx.quadraticCurveTo(95, 305, 195, 330);
+       ctx.quadraticCurveTo(285, 350, 360, 315); ctx.lineTo(360, 640); ctx.lineTo(0, 640); ctx.closePath(); ctx.fill();
+       drawTopBadgePill(ctx, 'SCENE 1', '#facc15', '#090d16');
+       drawCartoonTree(ctx, 52, 348, 0.72);
+       drawCartoonTree(ctx, 268, 412, 1.28);
+       drawCharacterActor(ctx, CHARACTERS.hero, { x: 138, y: 388, facing: 1, scale: 1.05, pose: 'walk', emotion: 'happy', activeAction: true }, lt);
+       drawZuppoWatermark(ctx, 180, 584);
+     }
+     ```
+3. Character schema fields:
    `id, name, skin, skinShade, hair, top, topShade, apron, hem, sandal, outline, bodyW (16-24), headR (20-25), moustache (bool), apronWear (bool), hasBun (bool), hasGlasses (bool), hasCrown (bool), hasHat (bool), hasBeard (bool), voiceHz (140-250)`
-3. Available `sfx` types:
+4. Available `sfx` types:
    `'knifeScrape' | 'ting' | 'axeChop' | 'heartBreak' | 'nightChime' | 'sparkle' | 'splash' | 'cheer' | 'whoosh'`
-4. `renderScenesJs` rules:
+5. `renderScenesJs` rules:
    - Must be ONLY the `if (sceneType === '...') { ... } else if (...) { ... } else { ... }` body inside `renderSceneByType`.
-   - Must handle every `sceneType` defined in `clips`.
+   - Must handle EVERY `sceneType` defined in `clips`.
    - Must ALWAYS call `drawZuppoWatermark(ctx, 180, 584)` at the end of each scene branch.
    - NEVER use `window`, `document`, `fetch`, `eval`, `Function`, `import`, `require`, or DOM APIs — ONLY `ctx`, `lt`, `clipSrcDur`, `CHARACTERS`, and the helper drawing functions listed above!
-   - Animate positions/props smoothly using `lt` and `clipSrcDur`!
 
 Exact JSON output schema:
 {
@@ -408,7 +431,7 @@ Requirements:
 - Watermark handle: {handle or '@zuppo.ai4'}
 - {dur_hint}
 - Sum of clip `srcDuration` values MUST equal the end time of the final beat in `beats` (non-overlapping sequential timestamps from 0.0).
-- Create 4 to 6 rich visual scenes with expressive Canvas 2D scenery, props, top badge pills, and animated characters telling this exact story.
+- The richer and more detailed the user's prompt is, the more detailed your scenes, custom props, character positions, poses, and animations must be. Create 4 to 6 distinct visual scenes telling every part of this story clearly.
 Return ONLY the JSON object."""
 
     return system_prompt, user_msg
@@ -475,13 +498,21 @@ def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: di
             sky.addColorStop(0, {json.dumps(sky_top)});
             sky.addColorStop(1, {json.dumps(sky_bot)});
             ctx.fillStyle = sky; ctx.fillRect(0, 0, 360, 345);
+            const sunG = ctx.createRadialGradient(285, 130, 8, 285, 130, 58);
+            sunG.addColorStop(0, '#fef08a');
+            sunG.addColorStop(1, 'rgba(254, 240, 138, 0)');
+            ctx.fillStyle = sunG; ctx.beginPath(); ctx.arc(285, 130, 58, 0, Math.PI * 2); ctx.fill();
             drawFluffyCloud(ctx, 68 + (lt * 8) % 50, 92, 0.95);
             drawFluffyCloud(ctx, 258, 118, 0.85);
-            ctx.fillStyle = {json.dumps(gnd)}; ctx.fillRect(0, 335, 360, 305);
-            drawCartoonTree(ctx, 52, 370, 0.82);
-            drawCartoonTree(ctx, 308, 380, 0.95);
+            ctx.fillStyle = {json.dumps(gnd)};
+            ctx.beginPath();
+            ctx.moveTo(0, 340); ctx.quadraticCurveTo(95, 308, 195, 330);
+            ctx.quadraticCurveTo(285, 350, 360, 318); ctx.lineTo(360, 640); ctx.lineTo(0, 640);
+            ctx.closePath(); ctx.fill();
+            drawCartoonTree(ctx, 52, 352, 0.74);
+            drawCartoonTree(ctx, 272, 412, 1.24);
             drawTopBadgePill(ctx, {label}, {json.dumps(pill_bg)}, '#090d16');
-            drawCharacterActor(ctx, CHARACTERS[{json.dumps(c1)}], {{ x: {132 if c2 else 180}, y: 398, facing: 1, scale: 1.06, pose: {json.dumps(pose)}, emotion: 'happy' }}, lt);
+            drawCharacterActor(ctx, CHARACTERS[{json.dumps(c1)}], {{ x: {136 if c2 else 142}, y: 390, facing: 1, scale: 1.05, pose: {json.dumps(pose)}, emotion: 'happy' }}, lt);
             {char2_draw}
             drawZuppoWatermark(ctx, 180, 584);
         }}"""

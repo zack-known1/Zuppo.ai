@@ -175,10 +175,10 @@
         <style>
             * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif; }
             .ad-backdrop { position: fixed; inset: 0; background: #06090f; display: flex; align-items: stretch; justify-content: space-between; padding: 0; z-index: 2147483646; overflow: hidden; }
-            .preview-stage-wrap { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 14px; overflow: auto; }
-            .ad-card { position: relative; width: min(350px, 92%); aspect-ratio: 9 / 16; max-height: 92vh; background: #0f172a; border: 1px solid rgba(255,255,255,0.22); border-radius: 18px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,0.88); color: #f8fafc; user-select: none; flex-shrink: 0; transition: width 0.2s ease; }
-            .ad-card.is-wide { width: min(560px, 96%); max-height: 82vh; }
-            .ad-card.is-square { width: min(440px, 92%); max-height: 86vh; }
+            .preview-stage-wrap { flex: 1; min-width: 0; height: 100vh; display: flex; align-items: center; justify-content: center; padding: 12px; overflow: hidden; }
+            .ad-card { position: relative; height: min(92vh, 640px); width: auto; max-width: 96%; aspect-ratio: 9 / 16; background: #0f172a; border: 1px solid rgba(255,255,255,0.22); border-radius: 18px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,0.88); color: #f8fafc; user-select: none; flex-shrink: 0; }
+            .ad-card.is-wide { height: auto; width: min(94%, 620px); max-height: 86vh; }
+            .ad-card.is-square { height: min(86vh, 500px); width: auto; max-width: 94%; }
             .ad-card.drag-over { outline: 3px dashed #22c55e; outline-offset: -6px; }
             canvas#previewCanvas { width: 100%; height: 100%; display: block; cursor: pointer; }
             .hover-hud { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; opacity: 0; pointer-events: none; transition: opacity 0.2s ease; z-index: 4; }
@@ -303,12 +303,14 @@
             .sub-line-txt { width: 100%; background: #1e293b; border: 1px solid rgba(255,255,255,0.18); color: #f8fafc; font-size: 11px; font-weight: 600; padding: 5px 7px; border-radius: 6px; resize: none; line-height: 1.3; }
             .sub-line-txt:focus { outline: none; border-color: #4ade80; }
 
-            .end-screen { position: absolute; inset: 0; background: rgba(9,13,22,0.78); backdrop-filter: blur(6px); display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 22px; gap: 11px; z-index: 6; }
+            .end-screen { position: absolute; inset: 0; background: rgba(9,13,22,0.52); backdrop-filter: blur(4px); display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 20px; gap: 10px; z-index: 6; }
             .ad-card.is-ended .end-screen { display: flex; }
-            .end-badge { background: rgba(34,197,94,0.18); border: 1px solid rgba(34,197,94,0.45); color: #4ade80; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 99px; }
-            .end-title { font-size: 15px; font-weight: 800; color: #f8fafc; }
-            .end-sub { font-size: 11px; color: #cbd5e1; }
-            .replay-btn { width: 100%; max-width: 210px; background: linear-gradient(135deg, #2563eb, #1d4ed8); border: none; color: #fff; font-size: 13px; font-weight: 800; padding: 10px 16px; border-radius: 12px; cursor: pointer; }
+            .end-close-x { position: absolute; top: 12px; right: 12px; background: rgba(15,23,42,0.92); border: 1px solid rgba(255,255,255,0.28); color: #f8fafc; width: 32px; height: 32px; border-radius: 50%; font-size: 14px; font-weight: 800; cursor: pointer; display: grid; place-items: center; }
+            .end-close-x:hover { background: #ef4444; border-color: #ef4444; }
+            .replay-btn { background: linear-gradient(135deg, #2563eb, #1d4ed8); border: 1px solid rgba(255,255,255,0.2); color: #fff; font-size: 13px; font-weight: 800; padding: 10px 22px; border-radius: 99px; cursor: pointer; box-shadow: 0 8px 24px rgba(37,99,235,0.45); }
+            .drawer-actions { display: flex; align-items: center; gap: 5px; }
+            .drawer-mini-btn { background: rgba(30,41,59,0.9); border: 1px solid rgba(255,255,255,0.18); color: #f8fafc; height: 24px; padding: 0 7px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; }
+            .drawer-mini-btn:hover { border-color: #38bdf8; }
         </style>
         <div class="ad-backdrop" id="adBackdrop">
             <div class="preview-stage-wrap">
@@ -341,10 +343,8 @@
                     </div>
                 </div>
                 <div class="end-screen">
-                    <span class="end-badge" id="endBadgeText">✓ Full Video Complete • ${safeHandleHtml}</span>
-                    <div class="end-title">${safeTitleHtml}</div>
-                    <div class="end-sub" id="endResInfo">Use top bar to export MP4</div>
-                    <button class="replay-btn" id="replayBtn">↻ Watch Again</button>
+                    <button class="end-close-x" id="endCloseBtn" title="Close overlay">✕</button>
+                    <button class="replay-btn" id="replayBtn">↻ Replay</button>
                 </div>
               </div>
             </div>
@@ -352,10 +352,14 @@
             <div class="studio-drawer is-open" id="studioDrawer">
                 <div class="drawer-hdr" id="drawerDragHeader">
                     <div>
-                        <span>✂ InShot Studio</span>
-                        <span class="hdr-meta" id="hdrDurationPill">Total: 17.5s</span>
+                        <span>✂ Editor</span>
+                        <span class="hdr-meta" id="hdrDurationPill">17.5s</span>
                     </div>
-                    <button class="drawer-close" id="drawerCloseBtn" title="Hide editor sidebar">✕</button>
+                    <div class="drawer-actions">
+                        <button class="drawer-mini-btn" id="drawerPlayPauseBtn" title="Play / Pause">▶/⏸</button>
+                        <button class="drawer-mini-btn" id="drawerReplayBtn" title="Replay">↻</button>
+                        <button class="drawer-close" id="drawerCloseBtn" title="Hide editor sidebar">✕</button>
+                    </div>
                 </div>
 
                 <div class="col-tabs">
@@ -365,16 +369,14 @@
                 </div>
 
                 <div class="tab-pane active" id="pane_video">
-                    <div class="section-card">
-                        <div class="card-title"><span>📐 Video Aspect Ratio / Format</span></div>
-                        <div class="field">
-                            <select id="aspectRatioSel">${aspectSelHtml}</select>
-                        </div>
-                    </div>
                     <div class="inshot-box">
                         <div class="inshot-top-bar">
-                            <span>Multi-Track Timeline (Tap to Scrub / Select Clip)</span>
-                            <span class="inshot-time-readout" id="inshotPlayheadTime">00:00.0</span>
+                            <span>Timeline (Click to Scrub / Drag Handles)</span>
+                            <div style="display:flex; align-items:center; gap:4px;">
+                                <button class="sm-btn" id="tlZoomOutBtn" title="Zoom Out">-</button>
+                                <button class="sm-btn" id="tlZoomInBtn" title="Zoom In">+</button>
+                                <span class="inshot-time-readout" id="inshotPlayheadTime">00:00.0</span>
+                            </div>
                         </div>
                         <div class="inshot-scroll" id="inshotScroll">
                             <div class="inshot-canvas-tracks" id="inshotTracksInner">
@@ -414,32 +416,58 @@
 
                     <div class="section-card">
                         <div class="card-title">
-                            <span id="selClipHeaderLbl">Selected Clip #1 Speed</span>
+                            <span id="selClipHeaderLbl">Clip #1 Inspector</span>
                             <span id="selClipSpdVal" style="color:#38bdf8;">1.00x (Normal)</span>
                         </div>
+                        <div class="ctrl-grid">
+                            <div class="field">
+                                <label>Clip Label</label>
+                                <input type="text" id="clipTitleInput" style="background:#0f172a; border:1px solid rgba(255,255,255,0.2); color:#f8fafc; font-size:11px; padding:5px 7px; border-radius:7px;" />
+                            </div>
+                            <div class="field">
+                                <label>Scene Visual</label>
+                                <select id="clipSceneTypeSel">${sceneTypeOptionsHTML}</select>
+                            </div>
+                            <div class="field">
+                                <label>Duration <span id="clipDurLbl">4.0s</span></label>
+                                <input type="range" id="clipDurRange" min="0.5" max="15.0" step="0.1" value="4.0" />
+                            </div>
+                            <div class="field">
+                                <label>Camera Zoom <span id="clipZoomLbl">1.00x</span></label>
+                                <input type="range" id="clipZoomRange" min="1.0" max="1.45" step="0.05" value="1.0" />
+                            </div>
+                        </div>
                         <div class="field">
+                            <label>Speed <span style="color:#94a3b8;">0.5x – 2.0x</span></label>
                             <input type="range" id="clipSpeedRange" min="0.5" max="2.0" step="0.05" value="1.0" />
                         </div>
                         <div class="pill-bar" id="clipSpeedPresets">
-                            <button class="spd-pill" data-spd="0.5">0.5x Slow</button>
+                            <button class="spd-pill" data-spd="0.5">0.5x</button>
                             <button class="spd-pill" data-spd="0.75">0.75x</button>
                             <button class="spd-pill active" data-spd="1.0">1.0x</button>
                             <button class="spd-pill" data-spd="1.25">1.25x</button>
-                            <button class="spd-pill" data-spd="1.5">1.5x Fast</button>
+                            <button class="spd-pill" data-spd="1.5">1.5x</button>
                             <button class="spd-pill" data-spd="2.0">2.0x</button>
                         </div>
                         <div class="btn-row">
-                            <button class="mini-btn" id="applySpeedAllBtn">Apply Speed to All Clips</button>
+                            <button class="mini-btn" id="applySpeedAllBtn">Apply Speed to All</button>
                         </div>
                     </div>
 
                     <div class="section-card">
-                        <div class="card-title"><span>➕ Add Extra Scene Part</span></div>
+                        <div class="card-title"><span>📐 Format &amp; Add Scene</span></div>
                         <div class="ctrl-grid">
                             <div class="field">
-                                <select id="addSceneTypeSel">${sceneTypeOptionsHTML}</select>
+                                <label>Aspect Ratio</label>
+                                <select id="aspectRatioSel">${aspectSelHtml}</select>
                             </div>
-                            <button class="mini-btn sec" id="addClipBtn">+ Insert Scene</button>
+                            <div class="field">
+                                <label>Insert Scene</label>
+                                <div class="btn-row">
+                                    <select id="addSceneTypeSel" style="flex:1;">${sceneTypeOptionsHTML}</select>
+                                    <button class="sm-btn" style="background:#15803d; padding:5px 9px;" id="addClipBtn">+</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -506,7 +534,8 @@
                             </div>
                         </div>
                         <div class="btn-row">
-                            <button class="mini-btn" id="addLineNowBtn">+ Add Line at Playhead</button>
+                            <button class="mini-btn" id="addLineNowBtn">+ Add Line</button>
+                            <button class="mini-btn warn" id="autoSyncBeatsBtn" title="Auto-distribute lines evenly across video">⚡ Auto-Sync</button>
                             <button class="mini-btn sec" id="downloadSrtDrawerBtn">⬇ .SRT</button>
                         </div>
                         <div class="toggle-row">
@@ -1579,9 +1608,20 @@ __RENDER_SCENES_JS__
         const spd = clip.speed || 1.0;
         const labelTag = spd > 1.02 ? 'FAST' : (spd < 0.98 ? 'SLOW' : 'Normal');
 
-        $('selClipHeaderLbl').textContent = `Selected Clip #${idx} (${clip.title}) Speed`;
+        $('selClipHeaderLbl').textContent = `Clip #${idx} Inspector`;
         $('selClipSpdVal').textContent = `${spd.toFixed(2)}x (${labelTag})`;
         $('clipSpeedRange').value = spd;
+        if ($('clipTitleInput')) $('clipTitleInput').value = clip.title || '';
+        if ($('clipSceneTypeSel')) $('clipSceneTypeSel').value = clip.sceneType;
+        if ($('clipDurRange')) {
+            $('clipDurRange').value = clip.srcDuration;
+            $('clipDurLbl').textContent = `${Number(clip.srcDuration).toFixed(1)}s`;
+        }
+        if ($('clipZoomRange')) {
+            const z = clip.zoom || 1.0;
+            $('clipZoomRange').value = z;
+            $('clipZoomLbl').textContent = `${z.toFixed(2)}x`;
+        }
 
         $('clipSpeedPresets').querySelectorAll('.spd-pill').forEach(p => {
             p.classList.toggle('active', Math.abs(parseFloat(p.dataset.spd) - spd) < 0.01);
@@ -2173,26 +2213,18 @@ __RENDER_SCENES_JS__
     function setQuality(q) {
         if (isExporting) return;
         selectedQuality = q;
-        const totalDur = getTotalVideoDuration();
-        const totalFrames = Math.round(totalDur * STORY.fps);
-        const cfg = getQualityConfig(q);
         $('hudQualityBtn').textContent = q.toUpperCase();
-        $('endResInfo').textContent = `${studioState.aspectRatio} • ${totalFrames} Frames • 30 FPS • ${cfg.width}×${cfg.height}`;
         updateDownloadLabel();
     }
 
     function updateDownloadLabel() {
-        // Export triggered from parent top bar
+        // Export triggered from parent header
     }
 
     function syncAllDurationLabels() {
         const totalDur = getTotalVideoDuration();
-        const cfg = getQualityConfig(selectedQuality);
         $('topBadgePill').textContent = `${STORY.handle} • ${studioState.aspectRatio} • ${totalDur.toFixed(1)}s`;
         $('hdrDurationPill').textContent = `${studioState.aspectRatio} • ${totalDur.toFixed(1)}s`;
-        $('endBadgeText').textContent = `✓ Full ${totalDur.toFixed(1)}s Video Complete • ${STORY.handle}`;
-        const totalFrames = Math.round(totalDur * STORY.fps);
-        $('endResInfo').textContent = `${studioState.aspectRatio} • ${totalFrames} Frames • 30 FPS • ${cfg.width}×${cfg.height}`;
     }
 
     function refreshNow() {
@@ -2247,6 +2279,48 @@ __RENDER_SCENES_JS__
 
     $('studioToggleBtn').onclick = e => { e.stopPropagation(); toggleSettingsPanel(); };
     $('drawerCloseBtn').onclick = e => { e.stopPropagation(); toggleSettingsPanel(false); };
+    $('drawerPlayPauseBtn').onclick = () => {
+        if (isEnded) replayVideo();
+        else togglePause();
+    };
+    $('drawerReplayBtn').onclick = () => replayVideo();
+    $('tlZoomOutBtn').onclick = () => {
+        studioState.timelineZoomPx = Math.max(16, studioState.timelineZoomPx - 10);
+        renderInShotTimeline();
+    };
+    $('tlZoomInBtn').onclick = () => {
+        studioState.timelineZoomPx = Math.min(120, studioState.timelineZoomPx + 10);
+        renderInShotTimeline();
+    };
+
+    $('clipTitleInput').oninput = e => {
+        const clip = getSelectedClip();
+        if (!clip) return;
+        clip.title = e.target.value;
+        renderInShotTimeline();
+    };
+    $('clipSceneTypeSel').onchange = e => {
+        const clip = getSelectedClip();
+        if (!clip) return;
+        clip.sceneType = e.target.value;
+        renderInShotTimeline();
+        refreshNow();
+    };
+    $('clipDurRange').oninput = e => {
+        const clip = getSelectedClip();
+        if (!clip) return;
+        clip.srcDuration = Math.max(0.5, Math.min(20.0, roundTenth(parseFloat(e.target.value))));
+        $('clipDurLbl').textContent = `${clip.srcDuration.toFixed(1)}s`;
+        renderInShotTimeline();
+        refreshNow();
+    };
+    $('clipZoomRange').oninput = e => {
+        const clip = getSelectedClip();
+        if (!clip) return;
+        clip.zoom = Math.max(1.0, Math.min(1.45, parseFloat(e.target.value)));
+        $('clipZoomLbl').textContent = `${clip.zoom.toFixed(2)}x`;
+        refreshNow();
+    };
 
     $('toolSplitBtn').onclick = () => {
         const info = getClipAtVideoTime(elapsed);
@@ -2440,6 +2514,18 @@ __RENDER_SCENES_JS__
     $('bgPillChk').onchange = e => { studioState.subtitleBgPill = e.target.checked; refreshNow(); };
     $('subEnableChk').onchange = e => { studioState.subtitleEnabled = e.target.checked; refreshNow(); };
     $('downloadSrtDrawerBtn').onclick = downloadSRTFile;
+    $('autoSyncBeatsBtn').onclick = () => {
+        if (!STORY.beats.length) return;
+        const totalDur = getTotalVideoDuration();
+        const step = totalDur / STORY.beats.length;
+        STORY.beats.forEach((b, i) => {
+            b.start = roundTenth(i * step);
+            b.end = Math.max(roundTenth(b.start + 0.3), roundTenth(Math.min(totalDur, (i + 1) * step)));
+        });
+        renderSubtitleLinesEditor();
+        renderInShotTimeline();
+        refreshNow();
+    };
 
     $('addLineNowBtn').onclick = () => {
         const totalDur = getTotalVideoDuration();
@@ -2532,6 +2618,15 @@ __RENDER_SCENES_JS__
         notifyParent('PLAY_STATE', { isPaused: false, isEnded: false });
     }
     $('replayBtn').onclick = replayVideo;
+    $('endCloseBtn').onclick = e => {
+        e.stopPropagation();
+        isEnded = false;
+        isPaused = true;
+        adCard.classList.remove('is-ended');
+        adCard.classList.add('is-paused');
+        $('pauseBtn').textContent = '▶';
+        notifyParent('PLAY_STATE', { isPaused: true, isEnded: false });
+    };
 
     window.addEventListener('message', e => {
         const msg = e.data;
