@@ -413,9 +413,27 @@ html, body {
 
 .studio-split {
   flex: 1;
-  display: grid;
-  grid-template-columns: 380px 1fr;
+  display: flex;
+  align-items: stretch;
   min-height: 0;
+  overflow: hidden;
+}
+
+.split-resizer {
+  width: 6px;
+  cursor: col-resize;
+  background: rgba(148, 163, 184, 0.14);
+  flex-shrink: 0;
+  transition: background 0.15s ease;
+}
+
+.split-resizer:hover,
+.split-resizer.dragging {
+  background: var(--accent);
+}
+
+.split-resizer.hidden {
+  display: none !important;
 }
 
 @media (max-width: 980px) {
@@ -424,22 +442,89 @@ html, body {
     overflow: auto;
   }
   .studio-split {
-    grid-template-columns: 1fr;
+    flex-direction: column;
+    overflow: visible;
+  }
+  .left-panel {
+    width: 100% !important;
+    max-width: none !important;
+  }
+  .split-resizer {
+    display: none !important;
   }
 }
 
 /* =========================================================================
-   LEFT PANEL: UNIFIED COMPACT PROMPT + MODEL DROPDOWN BAR
+   LEFT PANEL: RESIZABLE & COLLAPSIBLE PROMPT + MEDIA COMPOSER
    ========================================================================= */
 .left-panel {
+  width: 380px;
+  min-width: 260px;
+  max-width: 680px;
+  flex-shrink: 0;
   background: var(--surface);
   border-right: 1px solid var(--border);
-  padding: 14px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   min-height: 0;
+}
+
+.left-panel.collapsed {
+  display: none !important;
+}
+
+.composer-shell.drag-over {
+  border-color: #22c55e;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.35);
+}
+
+.ref-media-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-height: 82px;
+  overflow-y: auto;
+}
+
+.ref-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #0a0e18;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 8px;
+  padding: 3px 6px;
+  font-size: 11px;
+  color: #e2e8f0;
+  max-width: 170px;
+}
+
+.ref-chip img {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.ref-chip-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ref-chip-del {
+  background: none;
+  border: none;
+  color: #fca5a5;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 0 2px;
 }
 
 .composer-shell {
@@ -781,7 +866,44 @@ input:focus, select:focus {
 /* =========================================================================
    RIGHT PREVIEW PANEL
    ========================================================================= */
+.floating-toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 950;
+  max-width: min(560px, 92vw);
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #f8fafc;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  text-align: center;
+  animation: toastSlideUp 0.18s ease-out;
+}
+
+.floating-toast.ok {
+  border-color: rgba(34, 197, 94, 0.65);
+  color: #86efac;
+}
+
+.floating-toast.error {
+  border-color: rgba(239, 68, 68, 0.65);
+  color: #fca5a5;
+}
+
+@keyframes toastSlideUp {
+  from { opacity: 0; transform: translate(-50%, 10px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
 .right-panel {
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;

@@ -15,9 +15,11 @@
     selectedProvider: 'gemini',
     selectedModel: 'gemini-3.5-flash-lite',
     attachedAudioFile: null,
+    attachedMediaRefs: [],
     activeRunId: null,
     runs: []
   };
+  let toastTimerId = null;
 
   const SAMPLE_PROMPTS = {
     kisan: 'Ek garib lakadhara jungle mein ped kaat raha tha. Achanak uski kulhadi paas ki nadi mein gir gayi aur woh rone laga. Tab jalpari aayi aur uski imaandari dekh kar usko sone ki kulhadi inaam mein di. Khush hokar woh ghar gaya.',
@@ -40,7 +42,14 @@
     return data;
   }
 
-  function setStatusLog(el, text, mode = '') {
+  function setStatusLog(el, text, mode = '', autoHideMs = 0) {
+    if (!el) return;
+    const isToast = el.id === 'promptStatusLog';
+    if (isToast && toastTimerId) {
+      clearTimeout(toastTimerId);
+      toastTimerId = null;
+    }
+
     el.innerHTML = '';
     const str = String(text || '');
     const urlRegex = /(https:\/\/[^\s]+)/g;
@@ -66,6 +75,21 @@
     }
     el.classList.remove('ok', 'error', 'hidden');
     if (mode) el.classList.add(mode);
+
+    const effectiveAutoMs = autoHideMs > 0
+      ? autoHideMs
+      : (isToast && (mode === 'ok' || mode === 'error') ? (mode === 'error' ? 6500 : 4200) : 0);
+    if (isToast && effectiveAutoMs > 0) {
+      toastTimerId = setTimeout(() => {
+        el.classList.add('hidden');
+      }, effectiveAutoMs);
+    }
+  }
+
+  if ($('promptStatusLog')) {
+    $('promptStatusLog').onclick = e => {
+      if (e.target.tagName !== 'A') $('promptStatusLog').classList.add('hidden');
+    };
   }
 
   // =========================================================================
@@ -140,6 +164,8 @@
     await apiJson('/api/auth/logout', { method: 'POST' }).catch(() => {});
     state.runs = [];
     state.activeRunId = null;
+    state.attachedMediaRefs = [];
+    renderRefMediaStrip();
     if ($('historySelect')) $('historySelect').innerHTML = '<option value="">History (0) ▾</option>';
     setPreviewToolbarEnabled(false);
     $('previewFrame').src = 'about:blank';
@@ -251,6 +277,7 @@
   }
 
   $('openModelSettingsBtn').onclick = () => {
+    $('userDropdown').classList.add('hidden');
     populateModalProviders();
     $('modelKeyModal').classList.remove('hidden');
   };
@@ -293,6 +320,154 @@
     syncModalProviderFields();
     setStatusLog($('modalModelStatus'), 'Saved key removed.', '');
   };
+
+  // =========================================================================
+  // 2B. COLLAPSIBLE & RESIZABLE LEFT PROMPT SIDEBAR
+  // =========================================================================
+  function togglePromptSidebar(forceOpen = null) {
+    const sb = $('leftPromptSidebar');
+    const rz = $('leftResizer');
+    if (!sb) return;
+    const willCollapse = forceOpen !== null ? !forceOpen : !sb.classList.contains('collapsed');
+    sb.classList.toggle('collapsed', willCollapse);
+    if (rz) rz.classList.toggle('hidden', willCollapse);
+  }
+
+  if ($('togglePromptSidebarBtn')) {
+    $('togglePromptSidebarBtn').onclick = () => togglePromptSidebar();
+  }
+  if ($('closePromptSidebarBtn')) {
+    $('closePromptSidebarBtn').onclick = () => togglePromptSidebar(false);
+  }
+
+  if ($('leftResizer') && $('leftPromptSidebar')) {
+    const rz = $('leftResizer');
+    const sb = $('leftPromptSidebar');
+    rz.addEventListener('mousedown', e => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = sb.getBoundingClientRect().width;
+      rz.classList.add('dragging');
+      const frame = $('previewFrame');
+      if (frame) frame.style.pointerEvents = 'none';
+
+      const onMove = mv => {
+        const nextW = Math.max(260, Math.min(680, Math.round(startW + (mv.clientX - startX))));
+        sb.style.width = `${nextW}px`;
+      };
+      const onUp = () => {
+        rz.classList.remove('dragging');
+        if (frame) frame.style.pointerEvents = '';
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    });
+  }
+
+  // =========================================================================
+  // 2C. REFERENCE VIDEO / IMAGE / SCREENSHOT ATTACHMENT (FOR EXACT CLONING)
+  // =========================================================================
+  function renderRefMediaStrip() {
+    const strip = $('refMediaStrip');
+    if (!strip) return;
+    strip.innerHTML = '';
+    if (!state.attachedMediaRefs.length) {
+      strip.classList.add('hidden');
+      return;
+    }
+    strip.classList.remove('hidden');
+    state.attachedMediaRefs.forEach((item, idx) => {
+      const chip = document.createElement('div');
+      chip.className = 'ref-chip';
+      if (item.thumbUrl) {
+        const img = document.createElement('img');
+        img.src = item.thumbUrl;
+        img.alt = item.name;
+        chip.appendChild(img);
+      } else {
+        const ico = document.createElement('span');
+        ico.textContent = item.kind === 'video' ? '🎞' : '🖼';
+        chip.appendChild(ico);
+      }
+      const nm = document.createElement('span');
+      nm.className = 'ref-chip-name';
+      nm.textContent = item.name;
+      nm.title = item.name;
+      chip.appendChild(nm);
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'ref-chip-del';
+      del.textContent = '×';
+      del.title = 'Remove';
+      del.onclick = () => {
+        if (item.thumbUrl) URL.revokeObjectURL(item.thumbUrl);
+        state.attachedMediaRefs.splice(idx, 1);
+        renderRefMediaStrip();
+      };
+      chip.appendChild(del);
+      strip.appendChild(chip);
+    });
+  }
+
+  async function addReferenceFiles(fileList) {
+    const files = Array.from(fileList || []).filter(f => f && (f.type.startsWith('image/') || f.type.startsWith('video/')));
+    if (!files.length) return;
+    for (const file of files) {
+      if (state.attachedMediaRefs.length >= 6) break;
+      try {
+        setStatusLog($('promptStatusLog'), `Uploading ${file.name || 'media'}...`);
+        const fd = new FormData();
+        fd.append('file', file, file.name || `screenshot_${Date.now()}.png`);
+        const uploaded = await apiJson('/api/studio/references', { method: 'POST', body: fd });
+        state.attachedMediaRefs.push({
+          ref_id: uploaded.ref_id,
+          kind: uploaded.kind,
+          name: uploaded.display_name || file.name || 'media',
+          thumbUrl: uploaded.kind === 'image' ? URL.createObjectURL(file) : ''
+        });
+        renderRefMediaStrip();
+        setStatusLog($('promptStatusLog'), `✓ Attached: ${uploaded.display_name} — ab clone prompt likhkar → dabayein!`, 'ok', 3500);
+      } catch (err) {
+        setStatusLog($('promptStatusLog'), `Attach Error: ${err.message}`, 'error');
+      }
+    }
+  }
+
+  if ($('attachRefMediaBtn') && $('attachRefMediaInput')) {
+    $('attachRefMediaBtn').onclick = () => $('attachRefMediaInput').click();
+    $('attachRefMediaInput').onchange = e => {
+      addReferenceFiles(e.target.files);
+      e.target.value = '';
+    };
+  }
+
+  // Paste screenshot directly into Story Prompt textarea
+  $('storyPromptInput').addEventListener('paste', e => {
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    const files = [];
+    for (const it of items) {
+      if (it.kind === 'file' && (it.type.startsWith('image/') || it.type.startsWith('video/'))) {
+        const f = it.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length) addReferenceFiles(files);
+  });
+
+  if ($('composerDropZone')) {
+    const dz = $('composerDropZone');
+    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag-over'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'));
+    dz.addEventListener('drop', e => {
+      e.preventDefault();
+      dz.classList.remove('drag-over');
+      if (e.dataTransfer && e.dataTransfer.files) addReferenceFiles(e.dataTransfer.files);
+    });
+  }
 
   // =========================================================================
   // 3. STORY PROMPT -> VIDEO GENERATION & HIDDEN ENGINE EXECUTION
@@ -338,8 +513,8 @@
 
   async function runGeneration() {
     const prompt = $('storyPromptInput').value.trim();
-    if (prompt.length < 4) {
-      setStatusLog($('promptStatusLog'), 'Pehle apni story ya video prompt likhein.', 'error');
+    if (prompt.length < 4 && !state.attachedMediaRefs.length) {
+      setStatusLog($('promptStatusLog'), 'Pehle story likhein ya reference video/image attach karein.', 'error');
       $('storyPromptInput').focus();
       return;
     }
@@ -372,7 +547,8 @@
       aspect_ratio: $('storyAspectSelect').value,
       target_duration: parsedDur,
       handle: $('storyHandleInput').value.trim() || '@zuppo.ai4',
-      use_base_template: false
+      use_base_template: false,
+      reference_ids: state.attachedMediaRefs.map(x => x.ref_id)
     };
 
     $('generateVideoBtn').disabled = true;

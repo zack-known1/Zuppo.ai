@@ -78,6 +78,7 @@
   <section class="studio-view hidden" id="studioView">
     <header class="topbar">
       <div class="brand">
+        <button class="btn secondary sm" id="togglePromptSidebarBtn" type="button" title="Prompt Sidebar Band / Chalu Karein">◧</button>
         <div class="brand-logo">🎬</div>
         <div class="brand-title">Zuppo AI</div>
       </div>
@@ -96,6 +97,7 @@
         <div class="user-dropdown hidden" id="userDropdown">
           <div class="user-dd-name" id="userDisplayName">Account</div>
           <div class="user-dd-email" id="userDisplayEmail">user@gmail.com</div>
+          <button class="btn secondary sm" id="openModelSettingsBtn" type="button" style="width:100%; margin-top:8px;">⚙ API Keys / Models</button>
           <button class="btn danger sm" id="logoutBtn" style="width:100%; margin-top:6px;">Logout</button>
         </div>
       </div>
@@ -156,9 +158,9 @@
     </div>
 
     <div class="studio-split">
-      <!-- LEFT PANEL: SINGLE UNIFIED STORY PROMPT + MODEL DROPDOWN BAR -->
-      <aside class="left-panel">
-        <div class="composer-shell">
+      <!-- LEFT PANEL: RESIZABLE & COLLAPSIBLE STORY PROMPT SIDEBAR -->
+      <aside class="left-panel" id="leftPromptSidebar">
+        <div class="composer-shell" id="composerDropZone">
           <div class="composer-top">
             <span class="composer-label">✨ Story Prompt</span>
             <div class="composer-dropdowns">
@@ -171,13 +173,17 @@
               <select id="historySelect" class="mini-select" title="Previous videos">
                 <option value="">History (0) ▾</option>
               </select>
+              <button class="icon-btn" id="closePromptSidebarBtn" type="button" title="Hide Sidebar" style="width:26px; height:26px; font-size:12px;">✕</button>
             </div>
           </div>
 
           <textarea
             id="storyPromptInput"
-            placeholder="Yahan apni story ya video prompt likhein... (e.g. Ek dost apne ghar ja raha tha, raste mein dusre ladke se ladai ho gayi...)"
+            placeholder="Story likhein, ya Video/Image/Screenshot attach/paste (Ctrl+V) karke likhein: 'same to same clone banao'..."
           ></textarea>
+
+          <!-- ATTACHED REFERENCE VIDEOS / IMAGES / SCREENSHOTS -->
+          <div class="ref-media-strip hidden" id="refMediaStrip"></div>
 
           <!-- SINGLE-LINE COMPACT SETTINGS ROW -->
           <div class="composer-options">
@@ -205,11 +211,12 @@
             <input type="file" id="attachAudioInput" accept="audio/*,video/*" style="display:none;" />
           </div>
 
-          <!-- UNIFIED BOTTOM BAR (EXACT SINGLE MODEL DROPDOWN + SEND/RUN BUTTON) -->
+          <!-- UNIFIED BOTTOM BAR: MEDIA ATTACH + SINGLE MODEL DROPDOWN + SEND -->
           <div class="composer-bottom-bar">
+            <button class="gear-btn" id="attachRefMediaBtn" type="button" title="Video, Image ya Screenshot attach karein (Clone karne ke liye)">📎</button>
+            <input type="file" id="attachRefMediaInput" accept="image/*,video/*" multiple style="display:none;" />
             <div class="model-picker-wrap">
               <select id="unifiedModelSelect" class="unified-model-select" title="Select AI Model"></select>
-              <button class="gear-btn" id="openModelSettingsBtn" type="button" title="Model API Key Settings (if needed)">⚙</button>
             </div>
             <button class="run-arrow-btn" id="generateVideoBtn" title="Generate &amp; Run Video (Ctrl+Enter)">→</button>
           </div>
@@ -218,11 +225,9 @@
             <input type="text" id="arenaCustomModelInput" placeholder="Arena.ai custom model ID (e.g. anthropic/claude-sonnet-4)" />
           </div>
         </div>
-
-        <div class="composer-footer">
-          <div class="status-log" id="promptStatusLog">Ready. Model chunein, story likhein, aur → dabayein.</div>
-        </div>
       </aside>
+
+      <div class="split-resizer" id="leftResizer" title="Drag left/right to resize Prompt sidebar"></div>
 
       <!-- RIGHT PANEL: FULL-HEIGHT LIVE VIDEO PREVIEW -->
       <main class="right-panel">
@@ -236,13 +241,16 @@
             <div class="empty-icon">🎥</div>
             <h3>Live Video Preview</h3>
             <p>
-              Left side mein apni story likhein aur <strong>→</strong> dabayein. Video yahin chalega aur upar header se <strong>Edit</strong> aur <strong>1080p / 4K MP4 Download</strong> karein.
+              Left side mein apni story ya reference video/screenshot dein aur <strong>→</strong> dabayein. Video yahin chalega aur upar header se <strong>Edit</strong> aur <strong>1080p / 4K MP4 Download</strong> karein.
             </p>
           </div>
           <iframe id="previewFrame" class="hidden" title="Video Preview Player"></iframe>
         </div>
       </main>
     </div>
+
+    <!-- CENTER-BOTTOM AUTO-HIDE STATUS / ERROR TOAST -->
+    <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
   <script src="static/app.js"></script>

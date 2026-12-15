@@ -181,24 +181,14 @@
             .ad-card.is-square { height: min(86vh, 500px); width: auto; max-width: 94%; }
             .ad-card.drag-over { outline: 3px dashed #22c55e; outline-offset: -6px; }
             canvas#previewCanvas { width: 100%; height: 100%; display: block; cursor: pointer; }
-            .hover-hud { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; opacity: 0; pointer-events: none; transition: opacity 0.2s ease; z-index: 4; }
+            .hover-hud { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; opacity: 0; pointer-events: none; transition: opacity 0.2s ease; z-index: 4; }
             .ad-card:hover .hover-hud, .ad-card.is-paused .hover-hud { opacity: 1; }
             .ad-card.is-ended .hover-hud { opacity: 0 !important; pointer-events: none !important; }
-            .hud-top { background: linear-gradient(180deg, rgba(9,13,22,0.92) 0%, rgba(9,13,22,0) 100%); padding: 10px 10px 24px; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-            .badge-top { background: rgba(15,23,42,0.92); border: 1px solid rgba(255,255,255,0.2); color: #fbbf24; font-size: 9.5px; font-weight: 800; padding: 5px 7px; border-radius: 7px; white-space: nowrap; }
-            .live-spd-chip { background: rgba(15,23,42,0.92); border: 1px solid rgba(56,189,248,0.45); color: #38bdf8; font-size: 9.5px; font-weight: 800; padding: 4px 6px; border-radius: 6px; }
-            .live-spd-chip.fast { color: #fb7185; border-color: #fb7185; }
-            .live-spd-chip.slow { color: #38bdf8; border-color: #38bdf8; }
-            .top-actions { display: flex; align-items: center; gap: 4px; pointer-events: auto; }
-            .ctrl-btn { background: rgba(15,23,42,0.92); border: 1px solid rgba(255,255,255,0.22); color: #f8fafc; font-size: 10px; font-weight: 700; padding: 5px 6px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+            .ctrl-btn { background: rgba(15,23,42,0.92); border: 1px solid rgba(255,255,255,0.22); color: #f8fafc; font-size: 10px; font-weight: 700; padding: 4px 7px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
             .ctrl-btn:hover { background: rgba(30,41,59,0.98); }
-            .ctrl-btn.audio-tag { color: #facc15; border-color: rgba(250,204,21,0.5); }
-            .ctrl-btn.audio-tag.loaded { color: #4ade80; border-color: rgba(74,222,128,0.6); }
-            .ctrl-btn.hd-tag { color: #38bdf8; border-color: rgba(56,189,248,0.5); }
-            .ctrl-btn.studio-tag { color: #4ade80; border-color: rgba(74,222,128,0.45); }
-            .hud-bottom { background: linear-gradient(0deg, rgba(9,13,22,0.94) 0%, rgba(9,13,22,0.6) 65%, rgba(9,13,22,0) 100%); padding: 24px 14px 12px; display: flex; flex-direction: column; gap: 7px; pointer-events: auto; }
-            .meta-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-            .ad-title { font-size: 12px; font-weight: 700; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .hud-bottom { background: linear-gradient(0deg, rgba(9,13,22,0.92) 0%, rgba(9,13,22,0.45) 65%, rgba(9,13,22,0) 100%); padding: 20px 14px 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: auto; }
+            .meta-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+            .ad-title { font-size: 11.5px; font-weight: 700; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
             .timer-pill { flex-shrink: 0; font-size: 11px; font-weight: 700; color: #cbd5e1; font-variant-numeric: tabular-nums; }
             .timeline-hit { width: 100%; padding: 5px 0; cursor: pointer; }
             .progress-track { width: 100%; height: 4px; background: rgba(255,255,255,0.25); border-radius: 99px; overflow: hidden; }
@@ -207,10 +197,14 @@
             .center-status { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(15,23,42,0.88); border: 1px solid rgba(255,255,255,0.25); color: #fff; font-size: 14px; font-weight: 800; padding: 10px 18px; border-radius: 99px; opacity: 0; pointer-events: none; z-index: 3; }
             .ad-card.is-paused:not(.is-ended) .center-status { opacity: 1; }
 
-            /* DOCKED RIGHT-SIDE INSHOT EDITOR BAR */
-            .studio-drawer { width: min(440px, 46vw); height: 100vh; flex-shrink: 0; background: #0c101d; border-left: 1px solid rgba(74,222,128,0.35); display: none; flex-direction: column; overflow: hidden; color: #f8fafc; }
+            /* RESIZABLE DOCKED RIGHT-SIDE INSHOT EDITOR BAR */
+            .drawer-resizer { width: 6px; height: 100vh; cursor: col-resize; background: rgba(148,163,184,0.14); flex-shrink: 0; display: none; transition: background 0.15s ease; }
+            .drawer-resizer:hover, .drawer-resizer.dragging { background: #38bdf8; }
+            .drawer-resizer.is-open { display: block; }
+            .studio-drawer { width: min(410px, 46vw); min-width: 260px; max-width: 78vw; height: 100vh; flex-shrink: 0; background: #0c101d; border-left: 1px solid rgba(74,222,128,0.35); display: none; flex-direction: column; overflow: hidden; color: #f8fafc; }
             .studio-drawer.is-open { display: flex; }
             @media (max-width: 820px) {
+                .drawer-resizer { display: none !important; }
                 .studio-drawer { position: fixed; inset: 0 0 0 auto; width: min(410px, 95vw); z-index: 2147483647; box-shadow: -14px 0 44px rgba(0,0,0,0.85); }
             }
             .drawer-hdr { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 800; color: #4ade80; background: #13192b; border-bottom: 1px solid rgba(255,255,255,0.14); padding: 10px 12px; user-select: none; }
@@ -319,23 +313,14 @@
                 <input type="file" id="audioFileInput" accept="audio/*,video/*" style="display:none" />
                 <div class="center-status">⏸ Paused</div>
                 <div class="hover-hud">
-                    <div class="hud-top">
-                        <div style="display:flex; align-items:center; gap:4px;">
-                            <span class="badge-top" id="topBadgePill">${safeHandleHtml} • 17.5s</span>
-                            <span class="live-spd-chip" id="liveClipSpdBadge">1.0x</span>
-                        </div>
-                        <div class="top-actions">
-                            <button class="ctrl-btn audio-tag" id="loadAudioHudBtn" title="Load audio or extract from video">📂 Audio</button>
-                            <button class="ctrl-btn studio-tag" id="studioToggleBtn">✂ Edit</button>
-                            <button class="ctrl-btn hd-tag" id="hudQualityBtn">1080p</button>
-                            <button class="ctrl-btn" id="pauseBtn">⏸</button>
-                            <button class="ctrl-btn" id="muteBtn">🔊</button>
-                        </div>
-                    </div>
                     <div class="hud-bottom">
                         <div class="meta-row">
-                            <div class="ad-title">${safeTitleHtml} (${safeHandleHtml})</div>
-                            <span class="timer-pill" id="timerPill">0:00 / 0:17</span>
+                            <div class="ad-title">${safeTitleHtml}</div>
+                            <div style="display:flex; align-items:center; gap:6px;">
+                                <span class="timer-pill" id="timerPill">0:00 / 0:17</span>
+                                <button class="ctrl-btn" id="pauseBtn" title="Play / Pause">⏸</button>
+                                <button class="ctrl-btn" id="muteBtn" title="Mute / Unmute">🔊</button>
+                            </div>
                         </div>
                         <div class="timeline-hit" id="timelineHit">
                             <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
@@ -349,6 +334,7 @@
               </div>
             </div>
 
+            <div class="drawer-resizer is-open" id="drawerResizer" title="Drag left/right to resize editor width"></div>
             <div class="studio-drawer is-open" id="studioDrawer">
                 <div class="drawer-hdr" id="drawerDragHeader">
                     <div>
@@ -558,6 +544,7 @@
     const adBackdrop = $('adBackdrop');
     const adCard = $('adCard');
     const studioDrawer = $('studioDrawer');
+    const drawerResizer = $('drawerResizer');
     const drawerDragHeader = $('drawerDragHeader');
     const inshotScroll = $('inshotScroll');
     const inshotTracksInner = $('inshotTracksInner');
@@ -677,14 +664,12 @@
 
     async function loadAudioOrVideoFile(file) {
         if (!file) return;
-        $('loadAudioHudBtn').textContent = '⏳ Decoding...';
+        $('audioSourceStatus').textContent = '⏳ Decoding audio...';
         try {
             ensureAudio();
             const bytes = await file.arrayBuffer();
             loadedAudioBuffer = await audioCtx.decodeAudioData(bytes);
             waveformPeaks = computeWaveformPeaks(loadedAudioBuffer, 260);
-            $('loadAudioHudBtn').textContent = '✓ Audio';
-            $('loadAudioHudBtn').classList.add('loaded');
             $('audioSourceStatus').textContent = `✓ Loaded: ${file.name} (${loadedAudioBuffer.duration.toFixed(1)}s)`;
             cachedBlob = cachedQuality = null;
             updateDownloadLabel();
@@ -692,7 +677,6 @@
             if ('speechSynthesis' in window) window.speechSynthesis.cancel();
             if (!isPaused && !isEnded) playLoadedBufferFrom(elapsed);
         } catch (err) {
-            $('loadAudioHudBtn').textContent = '📂 Audio';
             $('audioSourceStatus').textContent = `Error: ${err.message}`;
         }
     }
@@ -706,8 +690,6 @@
             const bytes = await resp.arrayBuffer();
             loadedAudioBuffer = await audioCtx.decodeAudioData(bytes);
             waveformPeaks = computeWaveformPeaks(loadedAudioBuffer, 260);
-            $('loadAudioHudBtn').textContent = '✓ Audio';
-            $('loadAudioHudBtn').classList.add('loaded');
             $('audioSourceStatus').textContent = `✓ Loaded Attached Audio (${loadedAudioBuffer.duration.toFixed(1)}s)`;
             renderInShotTimeline();
             if (!isPaused && !isEnded) playLoadedBufferFrom(elapsed);
@@ -856,22 +838,8 @@
         ctx.restore();
     }
 
-    function drawTopBadgePill(ctx, text, bgCol = '#facc15', txtCol = '#090d16') {
-        ctx.save();
-        ctx.translate(180, 56);
-        ctx.fillStyle = bgCol;
-        ctx.strokeStyle = '#090d16';
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.roundRect(-84, -17, 168, 34, 9);
-        ctx.fill(); ctx.stroke();
-
-        ctx.fillStyle = txtCol;
-        ctx.font = '900 14px "Segoe UI", Impact, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(String(text || '').slice(0, 18), 0, 1);
-        ctx.restore();
+    function drawTopBadgePill() {
+        // Title pill intentionally disabled so no box appears over the video screen
     }
 
     function drawCartoonTree(ctx, x, groundY, scale = 1.0) {
@@ -1604,20 +1572,6 @@ __RENDER_SCENES_JS__
         const xPx = elapsed * studioState.timelineZoomPx;
         inshotPlayhead.style.left = `${xPx}px`;
         $('inshotPlayheadTime').textContent = `0${formatClock(elapsed)}.${Math.floor((elapsed % 1) * 10)}`;
-
-        const activeInfo = getClipAtVideoTime(elapsed);
-        const spd = activeInfo.clip ? (activeInfo.clip.speed || 1.0) : 1.0;
-        const chip = $('liveClipSpdBadge');
-        if (spd > 1.02) {
-            chip.textContent = `⚡ ${spd.toFixed(2).replace(/\.00$/, '.0')}x`;
-            chip.className = 'live-spd-chip fast';
-        } else if (spd < 0.98) {
-            chip.textContent = `🐢 ${spd.toFixed(2).replace(/\.00$/, '.0')}x`;
-            chip.className = 'live-spd-chip slow';
-        } else {
-            chip.textContent = '1.0x';
-            chip.className = 'live-spd-chip';
-        }
     }
 
     let isScrubbingInShot = false;
@@ -1834,12 +1788,37 @@ __RENDER_SCENES_JS__
     function toggleSettingsPanel(forceState = null) {
         const willOpen = forceState !== null ? forceState : !studioDrawer.classList.contains('is-open');
         studioDrawer.classList.toggle('is-open', willOpen);
+        if (drawerResizer) drawerResizer.classList.toggle('is-open', willOpen);
 
         if (willOpen) {
             syncSelectedClipInspector();
             renderInShotTimeline();
             renderSubtitleLinesEditor();
         }
+    }
+
+    // Drag to resize right-side Editor width (kam/zyada width)
+    if (drawerResizer) {
+        drawerResizer.addEventListener('mousedown', startEvt => {
+            startEvt.preventDefault();
+            const startX = startEvt.clientX;
+            const startW = studioDrawer.getBoundingClientRect().width;
+            drawerResizer.classList.add('dragging');
+            const onMove = mv => {
+                const delta = startX - mv.clientX;
+                const maxW = Math.min(680, Math.round(window.innerWidth * 0.78));
+                const nextW = Math.max(250, Math.min(maxW, Math.round(startW + delta)));
+                studioDrawer.style.width = `${nextW}px`;
+            };
+            const onUp = () => {
+                drawerResizer.classList.remove('dragging');
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+                renderInShotTimeline();
+            };
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+        });
     }
 
     // =========================================================================
@@ -2267,7 +2246,6 @@ __RENDER_SCENES_JS__
     function setQuality(q) {
         if (isExporting) return;
         selectedQuality = q;
-        $('hudQualityBtn').textContent = q.toUpperCase();
         updateDownloadLabel();
     }
 
@@ -2277,7 +2255,6 @@ __RENDER_SCENES_JS__
 
     function syncAllDurationLabels() {
         const totalDur = getTotalVideoDuration();
-        $('topBadgePill').textContent = `${STORY.handle} • ${studioState.aspectRatio} • ${totalDur.toFixed(1)}s`;
         $('hdrDurationPill').textContent = `${studioState.aspectRatio} • ${totalDur.toFixed(1)}s`;
     }
 
@@ -2304,14 +2281,11 @@ __RENDER_SCENES_JS__
         }
     };
 
-    $('loadAudioHudBtn').onclick = e => { e.stopPropagation(); $('audioFileInput').click(); };
     $('loadAudioTabBtn').onclick = e => { e.stopPropagation(); $('audioFileInput').click(); };
     $('clearAudioBtn').onclick = () => {
         stopLoadedBufferPlayback();
         loadedAudioBuffer = null;
         waveformPeaks = null;
-        $('loadAudioHudBtn').textContent = '📂 Audio';
-        $('loadAudioHudBtn').classList.remove('loaded');
         $('audioSourceStatus').textContent = 'Active: Built-in Voice + Foley SFX';
         renderInShotTimeline();
         refreshNow();
@@ -2331,7 +2305,6 @@ __RENDER_SCENES_JS__
         if (file) loadAudioOrVideoFile(file);
     });
 
-    $('studioToggleBtn').onclick = e => { e.stopPropagation(); toggleSettingsPanel(); };
     $('drawerCloseBtn').onclick = e => { e.stopPropagation(); toggleSettingsPanel(false); };
     $('drawerPlayPauseBtn').onclick = () => {
         if (isEnded) replayVideo();
@@ -2602,8 +2575,6 @@ __RENDER_SCENES_JS__
         const addedRow = subLinesList.querySelector(`[data-uid="${newBeat.uid}"]`);
         if (addedRow) addedRow.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     };
-
-    $('hudQualityBtn').onclick = e => { e.stopPropagation(); setQuality(selectedQuality === '1080p' ? '4k' : '1080p'); };
 
     $('muteBtn').onclick = e => {
         e.stopPropagation();

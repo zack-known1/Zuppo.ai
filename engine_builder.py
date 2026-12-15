@@ -340,7 +340,13 @@ FORBIDDEN_JS_PATTERNS = [
 ]
 
 
-def build_llm_story_prompt(user_prompt: str, lang: str, target_duration: float | None, handle: str) -> tuple[str, str]:
+def build_llm_story_prompt(
+    user_prompt: str,
+    lang: str,
+    target_duration: float | None,
+    handle: str,
+    has_media: bool = False,
+) -> tuple[str, str]:
     """Return (system_prompt, user_message) that strictly instructs the LLM to
     edit/adapt the Tampermonkey v38 video script engine for the user's story.
     """
@@ -357,7 +363,7 @@ Engine Contract (virtual canvas size is 360 x 640):
    - `lt`: local time in seconds inside the current clip (0 to clipSrcDur)
    - `clipSrcDur`: clip source duration in seconds
    - `CHARACTERS`: object containing your defined character objects
-   - `drawTopBadgePill(ctx, text, bgCol, txtCol)`  (draws rounded pill badge at y=56)
+   - DO NOT draw any top title box/pill banner on the screen (keep top area clean sky/scene).
    - `drawZuppoWatermark(ctx, 180, 584)`
    - `drawCartoonTree(ctx, x, groundY, scale)`  (cartoon tree with brown trunk + 3 green crown circles)
    - `drawFluffyCloud(ctx, x, y, scale)`
@@ -385,7 +391,6 @@ Engine Contract (virtual canvas size is 360 x 640):
        ctx.fillStyle = '#4ca638';
        ctx.beginPath(); ctx.moveTo(0, 340); ctx.quadraticCurveTo(95, 305, 195, 330);
        ctx.quadraticCurveTo(285, 350, 360, 315); ctx.lineTo(360, 640); ctx.lineTo(0, 640); ctx.closePath(); ctx.fill();
-       drawTopBadgePill(ctx, 'SCENE 1', '#facc15', '#090d16');
        drawCartoonTree(ctx, 52, 348, 0.72);
        drawCartoonTree(ctx, 268, 412, 1.28);
        drawCharacterActor(ctx, CHARACTERS.hero, { x: 138, y: 388, facing: 1, scale: 1.05, pose: 'walk', emotion: 'happy', activeAction: true }, lt);
@@ -423,6 +428,14 @@ Exact JSON output schema:
   "renderScenesJs": "if (sceneType === 'sc1_intro') { ... } else { ... }"
 }"""
 
+    media_hint = ""
+    if has_media:
+        media_hint = (
+            "\n- REFERENCE MEDIA / CLONE MODE ATTACHED: Carefully inspect every attached image, screenshot, or video frame! "
+            "If the user asks to clone/copy/match the reference (or recreate it same-to-same), replicate its exact color palette, sky/room/ground background, "
+            "objects, character outfits/colors/positions, motion/actions, pacing, scene sequence, and dialogue/subtitle style as faithfully as possible in `CHARACTERS`, `clips`, `beats`, and `renderScenesJs`."
+        )
+
     user_msg = f"""Story / Prompt from user:
 \"\"\"{user_prompt.strip()}\"\"\"
 
@@ -431,7 +444,8 @@ Requirements:
 - Watermark handle: {handle or '@zuppo.ai4'}
 - {dur_hint}
 - Sum of clip `srcDuration` values MUST equal the end time of the final beat in `beats` (non-overlapping sequential timestamps from 0.0).
-- The richer and more detailed the user's prompt is, the more detailed your scenes, custom props, character positions, poses, and animations must be. Create 4 to 6 distinct visual scenes telling every part of this story clearly.
+- Do NOT draw any top rectangular title pill/box over the video scene.
+- The richer and more detailed the user's prompt is, the more detailed your scenes, custom props, character positions, poses, and animations must be. Create 4 to 6 distinct visual scenes telling every part of this story clearly.{media_hint}
 Return ONLY the JSON object."""
 
     return system_prompt, user_msg

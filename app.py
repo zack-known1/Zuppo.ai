@@ -419,6 +419,7 @@ class GenerateVideoReq(BaseModel):
     target_duration: Optional[float] = None
     handle: str = "@zuppo.ai4"
     use_base_template: bool = False
+    reference_ids: list[str] = Field(default_factory=list)
 
 
 class ExtractUrlReq(BaseModel):
@@ -964,22 +965,108 @@ async def _call_gemini_raw(
         raise HTTPException(status_code=err_code, detail=f"Gemini error: {err_txt}")
 
 
+def _guess_mime_from_ext(ext: str) -> str:
+    return {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+        ".mov": "video/quicktime",
+        ".m4v": "video/mp4",
+    }.get(ext.lower(), "application/octet-stream")
+
+
+def _extract_video_keyframes(video_path: Path, out_dir: Path, max_frames: int = 5) -> list[Path]:
+    if not shutil.which("ffmpeg"):
+        return []
+    frame_tpl = str(out_dir / "kf_%02d.png")
+    cmd = [
+        "ffmpeg", "-nostdin", "-y", "-i", str(video_path),
+        "-vf", "fps=1/2,scale='min(540,iw)':-2",
+        "-frames:v", str(max_frames),
+        frame_tpl,
+    ]
+    res = _run_subprocess(cmd, timeout=60)
+    if res.returncode != 0:
+        return []
+    return sorted(out_dir.glob("kf_*.png"))
+
+
+def _build_media_parts_for_refs(
+    reference_ids: list[str],
+    user: dict[str, Any],
+    provider: str,
+) -> list[dict[str, Any]]:
+    parts: list[dict[str, Any]] = []
+    for ref_id in reference_ids[:6]:
+        rdir = safe_run_dir(ref_id)
+        meta = verify_dir_owner(rdir, "ref_meta.json", user)
+        fpath = rdir / meta["filename"]
+        if not fpath.exists():
+            continue
+        kind = meta.get("kind", "image")
+        mime = meta.get("mime") or _guess_mime_from_ext(fpath.suffix)
+        raw = fpath.read_bytes()
+
+        if kind == "video":
+            if provider == "gemini" and len(raw) <= 18 * 1024 * 1024:
+                parts.append({
+                    "kind": "video",
+                    "mime": mime,
+                    "b64": base64.b64encode(raw).decode("ascii"),
+                    "name": meta["filename"],
+                })
+                continue
+            # Extract keyframes if video > 18MB or provider is image-only (Claude / OpenAI / Arena / Grok)
+            kfs = _extract_video_keyframes(fpath, rdir, max_frames=5)
+            if not kfs:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Reference video 18MB se badi hai ya is model par video keyframes extract nahi ho sake. Gemini chunein ya chhota clip/screenshot upload karein.",
+                )
+            for kf in kfs:
+                parts.append({
+                    "kind": "image",
+                    "mime": "image/png",
+                    "b64": base64.b64encode(kf.read_bytes()).decode("ascii"),
+                    "name": f"{meta['filename']}:{kf.name}",
+                })
+        else:
+            if len(raw) > 12 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail=f"Image '{meta['filename']}' 12MB se badi hai.")
+            parts.append({
+                "kind": "image",
+                "mime": mime,
+                "b64": base64.b64encode(raw).decode("ascii"),
+                "name": meta["filename"],
+            })
+    return parts
+
+
 async def call_connected_model(
     provider: str,
     model: str,
     system_prompt: str,
     user_msg: str,
     user: dict[str, Any],
+    media_parts: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     conn = get_provider_connection(provider, user)
     api_key = conn["api_key"]
     use_model = (model or conn["model"]).strip()
     base_url = conn["base_url"].rstrip("/")
+    media_list = media_parts or []
 
     if provider == "gemini":
+        gem_parts: list[dict[str, Any]] = [{"text": user_msg}]
+        for mp in media_list:
+            gem_parts.append({"inline_data": {"mime_type": mp["mime"], "data": mp["b64"]}})
         payload = {
             "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
+            "contents": [{"role": "user", "parts": gem_parts}],
             "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json"},
         }
         data, _used = await _call_gemini_raw(use_model, payload, user)
@@ -991,10 +1078,21 @@ async def call_connected_model(
         if not api_key:
             raise HTTPException(
                 status_code=400,
-                detail=f"{MODEL_CATALOG[provider]['name']} server key configured nahi hai. Model dropdown ke paas ⚙ icon se API key connect karein.",
+                detail=f"{MODEL_CATALOG[provider]['name']} server key configured nahi hai. Profile menu (top-right avatar) se API key connect karein.",
             )
 
         if provider == "claude":
+            claude_content: Any = user_msg
+            if media_list:
+                blocks: list[dict[str, Any]] = [
+                    {
+                        "type": "image",
+                        "source": {"type": "base64", "media_type": mp["mime"], "data": mp["b64"]},
+                    }
+                    for mp in media_list if mp["kind"] == "image"
+                ]
+                blocks.append({"type": "text", "text": user_msg})
+                claude_content = blocks
             resp = await client.post(
                 "https://api.anthropic.com/v1/messages",
                 headers={
@@ -1007,7 +1105,7 @@ async def call_connected_model(
                     "max_tokens": 4096,
                     "temperature": 0.35,
                     "system": system_prompt,
-                    "messages": [{"role": "user", "content": user_msg}],
+                    "messages": [{"role": "user", "content": claude_content}],
                 },
             )
             if resp.status_code != 200:
@@ -1024,12 +1122,24 @@ async def call_connected_model(
             headers["HTTP-Referer"] = "https://zuppo.studio"
             headers["X-Title"] = "Zuppo AI Studio"
 
+        oai_user_content: Any = user_msg
+        if media_list:
+            img_blocks = [
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{mp['mime']};base64,{mp['b64']}"},
+                }
+                for mp in media_list if mp["kind"] == "image"
+            ]
+            if img_blocks:
+                oai_user_content = [{"type": "text", "text": user_msg}, *img_blocks]
+
         payload = {
             "model": use_model,
             "temperature": 0.35,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_msg},
+                {"role": "user", "content": oai_user_content},
             ],
             "response_format": {"type": "json_object"},
         }
@@ -1047,6 +1157,46 @@ async def call_connected_model(
 # ---------------------------------------------------------------------------
 # Routes: Story-to-Video Generation & Hidden Runner Execution
 # ---------------------------------------------------------------------------
+@app.post("/api/studio/references")
+async def api_upload_reference_media(file: UploadFile = File(...), user: dict = Depends(require_user)):
+    orig_name = Path(file.filename or "ref.png").name
+    ext = Path(orig_name).suffix.lower()
+    image_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+    video_exts = {".mp4", ".webm", ".mov", ".m4v"}
+    if ext not in image_exts and ext not in video_exts:
+        raise HTTPException(status_code=400, detail=f"Unsupported file '{orig_name}'. Image/Screenshot ya Video (.mp4/.webm) upload karein.")
+
+    raw = await file.read()
+    if len(raw) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File size 25MB se kam honi chahiye.")
+
+    ref_id = f"ref_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    rdir = PROJECTS_DIR / ref_id
+    rdir.mkdir(parents=True, exist_ok=True)
+    safe_fname = f"media{ext}"
+    (rdir / safe_fname).write_bytes(raw)
+    kind = "video" if ext in video_exts else "image"
+    mime = file.content_type or _guess_mime_from_ext(ext)
+    meta = {
+        "ref_id": ref_id,
+        "owner": user["email"],
+        "filename": safe_fname,
+        "display_name": orig_name[:80],
+        "mime": mime,
+        "kind": kind,
+        "size": len(raw),
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    (rdir / "ref_meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "ref_id": ref_id,
+        "kind": kind,
+        "display_name": meta["display_name"],
+        "mime": mime,
+        "size": len(raw),
+    }
+
+
 @app.post("/api/studio/generate")
 async def api_studio_generate(req: GenerateVideoReq, user: dict = Depends(require_user)):
     run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
@@ -1065,12 +1215,20 @@ async def api_studio_generate(req: GenerateVideoReq, user: dict = Depends(requir
         model_used = "tampermonkey-v38"
     else:
         prompt_txt = req.prompt.strip()
-        if len(prompt_txt) < 4:
-            raise HTTPException(status_code=400, detail="Please enter a story or video prompt.")
+        if len(prompt_txt) < 4 and not req.reference_ids:
+            raise HTTPException(status_code=400, detail="Please enter a story or upload a reference video/image.")
         if req.provider not in MODEL_CATALOG:
             raise HTTPException(status_code=400, detail="Select a supported model.")
-        sys_prompt, user_msg = build_llm_story_prompt(prompt_txt, lang, req.target_duration, handle)
-        ai_raw = await call_connected_model(req.provider, req.model or "", sys_prompt, user_msg, user)
+        media_parts = _build_media_parts_for_refs(req.reference_ids, user, req.provider) if req.reference_ids else []
+        effective_prompt = prompt_txt or "Clone the attached reference video/image scene style, characters, colors, actions and pacing."
+        sys_prompt, user_msg = build_llm_story_prompt(
+            effective_prompt,
+            lang,
+            req.target_duration,
+            handle,
+            has_media=bool(media_parts),
+        )
+        ai_raw = await call_connected_model(req.provider, req.model or "", sys_prompt, user_msg, user, media_parts=media_parts)
         spec = normalize_and_validate_spec(ai_raw, lang=lang, handle=handle, run_id=run_id, aspect_ratio=aspect_ratio)
         provider_used = req.provider
         model_used = (req.model or get_provider_connection(req.provider, user)["model"]).strip()
