@@ -78,7 +78,6 @@
   <section class="studio-view hidden" id="studioView">
     <header class="topbar">
       <div class="brand">
-        <button class="btn secondary sm" id="togglePromptSidebarBtn" type="button" title="Prompt Sidebar Band / Chalu Karein">◧</button>
         <div class="brand-logo">🎬</div>
         <div class="brand-title">Zuppo AI</div>
       </div>
@@ -158,11 +157,17 @@
     </div>
 
     <div class="studio-split">
+      <!-- VERTICAL RAIL BELOW HEADER (NEVER BEHIND/BESIDE LOGO) -->
+      <nav class="left-rail" aria-label="Prompt Sidebar Controls">
+        <button class="rail-btn" id="togglePromptSidebarBtn" type="button" title="Prompt Sidebar Band / Chalu Karein">◧</button>
+        <button class="rail-btn" id="railNewPromptBtn" type="button" title="Story Prompt kholein">✨</button>
+      </nav>
+
       <!-- LEFT PANEL: RESIZABLE & COLLAPSIBLE STORY PROMPT SIDEBAR -->
       <aside class="left-panel" id="leftPromptSidebar">
         <div class="composer-shell" id="composerDropZone">
           <div class="composer-top">
-            <span class="composer-label">✨ Story Prompt</span>
+            <span class="composer-label">✨ Prompt</span>
             <div class="composer-dropdowns">
               <select id="samplePromptSelect" class="mini-select" title="Load sample story">
                 <option value="">Samples ▾</option>
@@ -173,7 +178,7 @@
               <select id="historySelect" class="mini-select" title="Previous videos">
                 <option value="">History (0) ▾</option>
               </select>
-              <button class="icon-btn" id="closePromptSidebarBtn" type="button" title="Hide Sidebar" style="width:26px; height:26px; font-size:12px;">✕</button>
+              <button class="icon-btn" id="closePromptSidebarBtn" type="button" title="Hide Sidebar" style="width:26px; height:26px; font-size:12px; flex-shrink:0;">✕</button>
             </div>
           </div>
 

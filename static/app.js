@@ -336,6 +336,12 @@
   if ($('togglePromptSidebarBtn')) {
     $('togglePromptSidebarBtn').onclick = () => togglePromptSidebar();
   }
+  if ($('railNewPromptBtn')) {
+    $('railNewPromptBtn').onclick = () => {
+      togglePromptSidebar(true);
+      if ($('storyPromptInput')) $('storyPromptInput').focus();
+    };
+  }
   if ($('closePromptSidebarBtn')) {
     $('closePromptSidebarBtn').onclick = () => togglePromptSidebar(false);
   }

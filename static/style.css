@@ -419,6 +419,37 @@ html, body {
   overflow: hidden;
 }
 
+.left-rail {
+  width: 42px;
+  flex-shrink: 0;
+  background: #090d16;
+  border-right: 1px solid var(--border);
+  padding: 10px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.rail-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: #131929;
+  color: #e2e8f0;
+  font-size: 14px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.rail-btn:hover {
+  border-color: var(--accent);
+  background: #1b243b;
+}
+
 .split-resizer {
   width: 6px;
   cursor: col-resize;
@@ -436,21 +467,46 @@ html, body {
   display: none !important;
 }
 
-@media (max-width: 980px) {
+@media (max-width: 900px) {
   .studio-view {
     height: auto;
-    overflow: auto;
+    min-height: 100vh;
+    overflow-y: auto;
+  }
+  .topbar {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .header-video-controls {
+    gap: 5px;
   }
   .studio-split {
     flex-direction: column;
     overflow: visible;
   }
+  .left-rail {
+    width: 100%;
+    height: auto;
+    flex-direction: row;
+    padding: 6px 10px;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
   .left-panel {
     width: 100% !important;
     max-width: none !important;
+    min-width: 0 !important;
+    border-right: none !important;
+    border-bottom: 1px solid var(--border);
   }
   .split-resizer {
     display: none !important;
+  }
+  textarea#storyPromptInput {
+    min-height: 120px;
+  }
+  .right-panel {
+    min-height: 70vh;
   }
 }
 
@@ -458,18 +514,19 @@ html, body {
    LEFT PANEL: RESIZABLE & COLLAPSIBLE PROMPT + MEDIA COMPOSER
    ========================================================================= */
 .left-panel {
-  width: 380px;
-  min-width: 260px;
-  max-width: 680px;
+  width: clamp(310px, 31vw, 430px);
+  min-width: 250px;
+  max-width: min(680px, 72vw);
   flex-shrink: 0;
   background: var(--surface);
   border-right: 1px solid var(--border);
-  padding: 12px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 10px;
   min-height: 0;
+  overflow: hidden;
 }
 
 .left-panel.collapsed {
@@ -530,13 +587,16 @@ html, body {
 .composer-shell {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  container-type: inline-size;
   background: #131826;
   border: 1px solid rgba(255, 255, 255, 0.15);
-  border-radius: 16px;
-  padding: 12px;
+  border-radius: 14px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
+  overflow: hidden;
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.38);
 }
 
@@ -544,31 +604,41 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
 }
 
 .composer-label {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
   color: #e2e8f0;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .composer-dropdowns {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
 }
 
 .mini-select {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 112px;
   background: #0a0e18;
   border: 1px solid var(--border);
   color: #cbd5e1;
   font-size: 11px;
   font-weight: 600;
-  padding: 4px 8px;
+  padding: 4px 6px;
   border-radius: 99px;
   cursor: pointer;
-  max-width: 135px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 textarea#storyPromptInput {
@@ -596,6 +666,7 @@ textarea#storyPromptInput:focus {
   gap: 4px;
   flex-wrap: nowrap;
   width: 100%;
+  min-width: 0;
 }
 
 .opt-select {
@@ -610,19 +681,19 @@ textarea#storyPromptInput:focus {
 }
 
 .opt-ratio {
-  width: 56px;
-  flex: 0 0 56px;
+  width: 58px;
+  flex: 0 0 58px;
 }
 
 .opt-lang {
-  flex: 1 1 68px;
+  flex: 1 1 72px;
   min-width: 62px;
 }
 
 .opt-dur {
-  width: 66px;
-  flex: 0 0 66px;
-  min-width: 0;
+  flex: 0.9 1 68px;
+  min-width: 56px;
+  width: 68px;
   background: #0a0e18;
   border: 1px solid var(--border);
   color: #38bdf8;
@@ -633,9 +704,9 @@ textarea#storyPromptInput:focus {
 }
 
 .opt-handle {
-  width: 74px;
-  flex: 0 0 74px;
-  min-width: 0;
+  flex: 1 1 80px;
+  min-width: 64px;
+  width: 80px;
   background: #0a0e18;
   border: 1px solid var(--border);
   color: #fbbf24;
@@ -650,6 +721,21 @@ textarea#storyPromptInput:focus {
   width: 32px;
   padding: 6px 0 !important;
   justify-content: center;
+}
+
+@container (max-width: 335px) {
+  .composer-options {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .opt-ratio, .opt-lang, .opt-dur {
+    flex: 1 1 calc(32% - 4px);
+    width: auto;
+  }
+  .opt-handle {
+    flex: 1 1 auto;
+    width: auto;
+  }
 }
 
 /* Unified bottom bar (like Antigravity screenshot) */
