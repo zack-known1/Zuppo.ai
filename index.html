@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zuppo AI Video Studio — Story to Video</title>
+  <link rel="stylesheet" href="static/style.css" />
+</head>
+<body>
+  <!-- =====================================================================
+       VIEW 1: HOME PAGE (GOOGLE ACCOUNT LOGIN GATE)
+       ===================================================================== -->
+  <section class="home-auth-view" id="homeAuthView">
+    <div class="auth-hero-card">
+      <div class="hero-logo">🎬</div>
+      <div class="hero-badge">AI Story-to-Video Studio • 9:16 MP4</div>
+      <h1>Sign in to Zuppo Video Studio</h1>
+      <p>
+        Connect your Google Account to access the studio workspace, link Gemini, Claude, Arena.ai, Grok, or DeepSeek, and generate &amp; download 1080p/4K story videos directly.
+      </p>
+
+      <div class="auth-err-box hidden" id="homeAuthError"></div>
+
+      <button class="google-signin-btn" id="googleLoginBtn">
+        <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+        </svg>
+        <span>Continue with Google</span>
+      </button>
+
+      <div class="feature-pills">
+        <span>Gemini • Claude • Arena.ai</span>
+        <span>Grok • DeepSeek • OpenAI</span>
+        <span>Live Preview &amp; MP4 Export</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- GOOGLE ACCOUNT CONNECT MODAL (Shown when OAuth Client ID is not preconfigured on localhost) -->
+  <div class="modal-backdrop hidden" id="googleModal">
+    <div class="modal-card">
+      <div class="modal-hdr">
+        <h2>Connect Google Account</h2>
+        <button class="icon-btn" id="closeGoogleModalBtn" title="Close">✕</button>
+      </div>
+      <p style="margin:0; font-size:12.5px; color:#94a3b8;">
+        Enter your Google account email to connect locally and unlock the studio, or configure Google OAuth 2.0 credentials below.
+      </p>
+      <div class="field">
+        <label>Google Email</label>
+        <input type="email" id="localGoogleEmail" placeholder="yourname@gmail.com" />
+      </div>
+      <div class="field">
+        <label>Display Name</label>
+        <input type="text" id="localGoogleName" placeholder="Your Name" />
+      </div>
+      <div class="auth-err-box hidden" id="modalAuthError"></div>
+      <button class="btn accent" id="localGoogleSubmitBtn" style="width:100%;">Connect Google Account &amp; Open Tool</button>
+
+      <details class="oauth-setup">
+        <summary>Use Official Google OAuth 2.0 Client ID (Optional)</summary>
+        <div class="redirect-hint">
+          Authorized Redirect URI: <strong id="oauthRedirectUri" style="color:#f8fafc;"></strong>
+        </div>
+        <div class="field" style="margin-bottom:8px;">
+          <label>Google Client ID</label>
+          <input type="text" id="oauthClientIdInput" placeholder="xxxx.apps.googleusercontent.com" />
+        </div>
+        <div class="field" style="margin-bottom:8px;">
+          <label>Google Client Secret</label>
+          <input type="password" id="oauthClientSecretInput" placeholder="GOCSPX-..." />
+        </div>
+        <button class="btn sm" id="saveOAuthBtn" style="width:100%;">Save &amp; Continue with Google OAuth</button>
+      </details>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       VIEW 2: AUTHENTICATED STUDIO WORKSPACE (GOOGLE AI STUDIO SPLIT PANEL)
+       ===================================================================== -->
+  <section class="studio-view hidden" id="studioView">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">🎬</div>
+        <div>
+          <div class="brand-title">Zuppo AI Story Studio</div>
+        </div>
+        <span class="mode-pill">Video Script Engine • Preview &amp; MP4 Only</span>
+      </div>
+
+      <div class="user-bar">
+        <div class="user-chip">
+          <div class="user-avatar" id="userAvatar">G</div>
+          <span id="userDisplayEmail">user@gmail.com</span>
+        </div>
+        <button class="btn secondary sm" id="logoutBtn">Logout</button>
+      </div>
+    </header>
+
+    <div class="studio-split">
+      <!-- LEFT PANEL: CONNECT TO MODEL + PROMPT -->
+      <aside class="left-panel">
+        <!-- 1. CONNECT TO MODEL -->
+        <div class="panel-card">
+          <div class="card-hdr">
+            <h2>1. Connect to Model</h2>
+            <span class="status-badge warn" id="modelConnBadge">Not Connected</span>
+          </div>
+
+          <div class="provider-grid" id="providerGrid"></div>
+
+          <div class="field">
+            <label>
+              <span>Selected Model</span>
+              <span id="keyHintLabel" style="color:#4ade80;"></span>
+            </label>
+            <select id="modelSelect"></select>
+          </div>
+
+          <div class="field hidden" id="customModelWrap">
+            <label>Custom Model ID (optional)</label>
+            <input type="text" id="customModelInput" placeholder="e.g. anthropic/claude-sonnet-4" />
+          </div>
+
+          <div class="field hidden" id="baseUrlWrap">
+            <label>Endpoint Base URL</label>
+            <input type="text" id="baseUrlInput" placeholder="https://openrouter.ai/api/v1" />
+          </div>
+
+          <div class="field">
+            <label>API Key</label>
+            <input type="password" id="modelApiKeyInput" placeholder="Paste provider API key..." />
+          </div>
+
+          <div class="row-actions">
+            <button class="btn" id="connectModelBtn" style="flex:1;">Connect &amp; Test</button>
+            <button class="btn secondary sm hidden" id="disconnectModelBtn">Disconnect</button>
+          </div>
+
+          <div class="status-log hidden" id="modelStatusLog"></div>
+        </div>
+
+        <!-- 2. PROMPT / STORY COMPOSER (GOOGLE AI STUDIO STYLE) -->
+        <div class="panel-card">
+          <div class="card-hdr">
+            <h2>2. Story Prompt</h2>
+            <span class="status-badge" style="color:#7dd3fc; border-color:rgba(56,189,248,0.35);">9:16 Video Only</span>
+          </div>
+
+          <div class="sample-chips">
+            <button class="sample-chip" data-sample="kisan">✨ Sample: Garib Kisan</button>
+            <button class="sample-chip" data-sample="chai">✨ Sample: Chai Comedy</button>
+            <button class="sample-chip" data-sample="dosti">✨ Sample: Dost &amp; Bhalu</button>
+          </div>
+
+          <div class="field">
+            <label>
+              <span>Apni Story ya Video Prompt Likhein</span>
+              <span style="font-size:10px; color:#64748b;">Ctrl + Enter to Run</span>
+            </label>
+            <textarea id="storyPromptInput" placeholder="Example: Ek garib lakadhara jungle mein lakdi kaat raha tha, uski kulhadi nadi mein gir gayi... (Ya koi bhi funny/emotional story likhein)"></textarea>
+          </div>
+
+          <div class="params-grid">
+            <div class="field">
+              <label>Subtitle Language</label>
+              <select id="storyLangSelect">
+                <option value="hinglish" selected>Hinglish (Roman)</option>
+                <option value="hindi">Hindi (हिंदी)</option>
+                <option value="english">English</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Target Duration</label>
+              <select id="storyDurationSelect">
+                <option value="">Auto (~18s)</option>
+                <option value="15">15 Seconds</option>
+                <option value="20">20 Seconds</option>
+                <option value="30">30 Seconds</option>
+                <option value="45">45 Seconds</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Watermark Handle</label>
+              <input type="text" id="storyHandleInput" value="@zuppo.ai4" />
+            </div>
+            <div class="field">
+              <label>Optional Audio/Voice</label>
+              <button class="btn secondary sm" id="attachAudioBtn" type="button" style="height:34px;">🎵 Attach Audio</button>
+              <input type="file" id="attachAudioInput" accept="audio/*,video/*" style="display:none;" />
+            </div>
+          </div>
+
+          <div class="row-actions">
+            <button class="btn accent" id="generateVideoBtn" style="flex:1; padding:10px 14px;">▶ Generate &amp; Run Video</button>
+          </div>
+          <button class="btn secondary sm" id="runBaseTemplateBtn" style="width:100%;">▶ Preview Base Story (No API Key Needed)</button>
+
+          <div class="status-log" id="promptStatusLog">Ready. Connect a model above, enter your story, and run.</div>
+        </div>
+
+        <!-- 3. GENERATED VIDEOS HISTORY -->
+        <div class="panel-card">
+          <div class="card-hdr">
+            <h2>Generated Videos</h2>
+            <span style="font-size:11px; color:#94a3b8;" id="runsCountLabel">0 videos</span>
+          </div>
+          <div class="runs-list" id="runsList">
+            <span style="font-size:11.5px; color:#64748b;">No generated videos yet.</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- RIGHT PANEL: LIVE VIDEO PREVIEW & DOWNLOAD ONLY -->
+      <main class="right-panel">
+        <div class="preview-toolbar">
+          <div class="preview-info">
+            <span class="preview-title" id="previewTitle">Video Preview</span>
+            <span class="preview-meta" id="previewMeta">Waiting for prompt</span>
+          </div>
+          <div class="row-actions">
+            <button class="btn secondary sm" id="previewReplayBtn" disabled>↻ Replay</button>
+            <button class="btn secondary sm" id="previewPlayPauseBtn" disabled>▶ / ⏸</button>
+            <button class="btn secondary sm" id="previewEditorBtn" disabled>✂ InShot Editor</button>
+            <button class="btn accent sm" id="previewDownload1080Btn" disabled>⬇ Download 1080p MP4</button>
+            <button class="btn green sm" id="previewDownload4kBtn" disabled>⬇ 4K MP4</button>
+          </div>
+        </div>
+
+        <div class="export-bar hidden" id="exportBar">
+          <span id="exportBarText">Encoding MP4...</span>
+          <div class="export-track"><div class="export-fill" id="exportBarFill"></div></div>
+        </div>
+
+        <div class="preview-stage">
+          <div class="empty-preview" id="emptyPreviewState">
+            <div class="empty-icon">🎥</div>
+            <h3>Right-Side Live Video Preview</h3>
+            <p>
+              Left panel mein apna model connect karein aur story prompt likhkar <strong>Generate &amp; Run Video</strong> dabayein. Video yahin render hokar chalega aur aap yahin se direct <strong>1080p / 4K MP4</strong> download kar sakte hain.
+            </p>
+          </div>
+          <iframe id="previewFrame" class="hidden" title="Video Preview Player"></iframe>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <script src="static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,818 @@
+"""AI Story-to-Video Studio Backend.
+
+Flow:
+1. Home page Google Account authentication (real Google OAuth 2.0 when configured,
+   or local Google account connect on localhost) gating all studio & preview routes.
+2. Left panel model connections: Gemini, Claude, Arena.ai, Grok, DeepSeek, OpenAI.
+3. Google AI Studio-style prompt -> edits ONLY according to the Tampermonkey v38
+   cartoon video engine -> compiles & runs inside the Right Preview iframe so the
+   user previews and downloads the final 1080p/4K MP4 video without seeing/getting raw code.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import shutil
+import time
+import urllib.parse
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Optional
+
+import httpx
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from engine_builder import (
+    BASE_STORY_SPEC,
+    build_llm_story_prompt,
+    compile_runner_js,
+    normalize_and_validate_spec,
+)
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+PROJECTS_DIR = BASE_DIR / "projects"
+SECRET_FILE = BASE_DIR / ".studio_secret"
+CONFIG_FILE = BASE_DIR / ".studio_config.json"
+
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+
+SESSION_COOKIE = "zuppo_studio_session"
+OAUTH_STATE_COOKIE = "zuppo_oauth_state"
+
+app = FastAPI(title="Zuppo AI Video Studio", version="2.0.0")
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(_request: Request, exc: Exception):
+    return JSONResponse(status_code=500, content={"detail": f"{type(exc).__name__}: {exc}"})
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+# ---------------------------------------------------------------------------
+# Secrets, Config & Signed Cookie Sessions
+# ---------------------------------------------------------------------------
+def get_secret_key() -> bytes:
+    if SECRET_FILE.exists():
+        raw = SECRET_FILE.read_text(encoding="utf-8").strip()
+        if raw:
+            return raw.encode("utf-8")
+    gen = secrets.token_hex(32)
+    SECRET_FILE.write_text(gen, encoding="utf-8")
+    return gen.encode("utf-8")
+
+
+def load_config() -> dict[str, Any]:
+    if not CONFIG_FILE.exists():
+        return {"oauth": {}, "models": {}}
+    try:
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {"oauth": {}, "models": {}}
+        data.setdefault("oauth", {})
+        data.setdefault("models", {})
+        return data
+    except Exception:
+        return {"oauth": {}, "models": {}}
+
+
+def save_config(cfg: dict[str, Any]) -> None:
+    CONFIG_FILE.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def sign_token(payload: dict[str, Any]) -> str:
+    body = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8")).decode("ascii")
+    sig = hmac.new(get_secret_key(), body.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{body}.{sig}"
+
+
+def verify_token(token: str) -> Optional[dict[str, Any]]:
+    if not token or "." not in token:
+        return None
+    body, sig = token.rsplit(".", 1)
+    expected = hmac.new(get_secret_key(), body.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    try:
+        data = json.loads(base64.urlsafe_b64decode(body.encode("ascii")).decode("utf-8"))
+        if data.get("exp") and time.time() > float(data["exp"]):
+            return None
+        return data
+    except Exception:
+        return None
+
+
+def get_current_user(request: Request) -> Optional[dict[str, Any]]:
+    token = request.cookies.get(SESSION_COOKIE)
+    return verify_token(token or "")
+
+
+def require_user(request: Request) -> dict[str, Any]:
+    user = get_current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Please sign in with your Google account first.")
+    return user
+
+
+def set_session_cookie(resp: Response, user: dict[str, Any]) -> None:
+    payload = {
+        "email": user["email"],
+        "name": user["name"],
+        "picture": user.get("picture", ""),
+        "auth_mode": user.get("auth_mode", "google"),
+        "exp": int(time.time()) + 7 * 24 * 3600,
+    }
+    resp.set_cookie(
+        key=SESSION_COOKIE,
+        value=sign_token(payload),
+        httponly=True,
+        samesite="lax",
+        max_age=7 * 24 * 3600,
+        path="/",
+    )
+
+
+def get_public_base_url(request: Request) -> str:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc).split(",")[0].strip()
+    return f"{proto}://{host}"
+
+
+def get_google_oauth_creds() -> tuple[str, str]:
+    cfg = load_config().get("oauth", {})
+    cid = (os.environ.get("GOOGLE_CLIENT_ID") or cfg.get("client_id") or "").strip()
+    csec = (os.environ.get("GOOGLE_CLIENT_SECRET") or cfg.get("client_secret") or "").strip()
+    return cid, csec
+
+
+def safe_run_dir(run_id: str) -> Path:
+    clean = re.sub(r"[^a-zA-Z0-9_-]", "", run_id)
+    if not clean or clean != run_id:
+        raise HTTPException(status_code=400, detail="Invalid run ID.")
+    pdir = (PROJECTS_DIR / clean).resolve()
+    if pdir.parent != PROJECTS_DIR.resolve():
+        raise HTTPException(status_code=400, detail="Invalid run path.")
+    return pdir
+
+
+# ---------------------------------------------------------------------------
+# Model Catalog & Provider Resolution
+# ---------------------------------------------------------------------------
+MODEL_CATALOG: dict[str, dict[str, Any]] = {
+    "gemini": {
+        "id": "gemini",
+        "name": "Google Gemini",
+        "badge": "Gemini",
+        "env_var": "GEMINI_API_KEY",
+        "default_base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+        "key_placeholder": "AIzaSy...",
+        "supports_custom_base_url": False,
+    },
+    "claude": {
+        "id": "claude",
+        "name": "Anthropic Claude",
+        "badge": "Claude",
+        "env_var": "ANTHROPIC_API_KEY",
+        "default_base_url": "https://api.anthropic.com",
+        "models": ["claude-sonnet-4-20250514", "claude-3-7-sonnet-20250219", "claude-3-5-haiku-20241022"],
+        "key_placeholder": "sk-ant-...",
+        "supports_custom_base_url": False,
+    },
+    "arena": {
+        "id": "arena",
+        "name": "Arena.ai (LMArena)",
+        "badge": "Arena.ai",
+        "env_var": "ARENA_API_KEY",
+        "default_base_url": "https://openrouter.ai/api/v1",
+        "models": [
+            "google/gemini-2.5-pro",
+            "anthropic/claude-sonnet-4",
+            "x-ai/grok-3",
+            "deepseek/deepseek-r1",
+            "openai/gpt-4o",
+        ],
+        "key_placeholder": "sk-or-v1-... or Arena gateway key",
+        "supports_custom_base_url": True,
+    },
+    "grok": {
+        "id": "grok",
+        "name": "xAI Grok",
+        "badge": "Grok",
+        "env_var": "XAI_API_KEY",
+        "default_base_url": "https://api.x.ai/v1",
+        "models": ["grok-3", "grok-3-mini", "grok-2-latest"],
+        "key_placeholder": "xai-...",
+        "supports_custom_base_url": True,
+    },
+    "deepseek": {
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "badge": "DeepSeek",
+        "env_var": "DEEPSEEK_API_KEY",
+        "default_base_url": "https://api.deepseek.com",
+        "models": ["deepseek-chat", "deepseek-reasoner"],
+        "key_placeholder": "sk-...",
+        "supports_custom_base_url": True,
+    },
+    "openai": {
+        "id": "openai",
+        "name": "OpenAI",
+        "badge": "OpenAI",
+        "env_var": "OPENAI_API_KEY",
+        "default_base_url": "https://api.openai.com/v1",
+        "models": ["gpt-4o", "gpt-4.1", "o3-mini"],
+        "key_placeholder": "sk-...",
+        "supports_custom_base_url": True,
+    },
+}
+
+
+def mask_key(key: str) -> str:
+    if not key:
+        return ""
+    if len(key) <= 8:
+        return "••••"
+    return f"{key[:4]}••••{key[-4:]}"
+
+
+def get_provider_connection(provider: str) -> dict[str, Any]:
+    if provider not in MODEL_CATALOG:
+        raise HTTPException(status_code=400, detail=f"Unsupported model provider: {provider}")
+    meta = MODEL_CATALOG[provider]
+    cfg_models = load_config().get("models", {})
+    saved = cfg_models.get(provider, {})
+    env_key = os.environ.get(meta["env_var"], "").strip()
+    if provider == "arena" and not env_key:
+        env_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    api_key = (saved.get("api_key") or env_key or "").strip()
+    base_url = (saved.get("base_url") or meta["default_base_url"]).strip()
+    selected_model = (saved.get("model") or meta["models"][0]).strip()
+    return {
+        "api_key": api_key,
+        "base_url": base_url,
+        "model": selected_model,
+        "connected": bool(api_key),
+        "source": "saved" if saved.get("api_key") else ("env" if env_key else "none"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Request Schemas
+# ---------------------------------------------------------------------------
+class GoogleOAuthConfigReq(BaseModel):
+    client_id: str = Field(..., min_length=8)
+    client_secret: str = Field(..., min_length=4)
+
+
+class LocalGoogleConnectReq(BaseModel):
+    email: str = Field(..., min_length=5)
+    name: str = Field("", max_length=80)
+
+
+class ConnectModelReq(BaseModel):
+    provider: str
+    model: Optional[str] = None
+    api_key: Optional[str] = None
+    base_url: Optional[str] = None
+
+
+class DisconnectModelReq(BaseModel):
+    provider: str
+
+
+class GenerateVideoReq(BaseModel):
+    prompt: str = Field("", max_length=12000)
+    provider: str = "gemini"
+    model: Optional[str] = None
+    lang: str = "hinglish"
+    target_duration: Optional[float] = None
+    handle: str = "@zuppo.ai4"
+    use_base_template: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Routes: Home & Authentication
+# ---------------------------------------------------------------------------
+@app.get("/")
+async def index():
+    return FileResponse(str(BASE_DIR / "index.html"), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/auth/status")
+async def api_auth_status(request: Request):
+    user = get_current_user(request)
+    cid, csec = get_google_oauth_creds()
+    redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
+    return {
+        "authenticated": user is not None,
+        "user": user,
+        "google_oauth_configured": bool(cid and csec),
+        "redirect_uri": redirect_uri,
+    }
+
+
+@app.post("/api/auth/google/config")
+async def api_save_google_oauth_config(req: GoogleOAuthConfigReq):
+    cfg = load_config()
+    cfg["oauth"] = {
+        "client_id": req.client_id.strip(),
+        "client_secret": req.client_secret.strip(),
+    }
+    save_config(cfg)
+    return {"ok": True, "google_oauth_configured": True}
+
+
+@app.get("/api/auth/google/login")
+async def api_google_oauth_login(request: Request, redirect: int = 0):
+    cid, csec = get_google_oauth_creds()
+    if not cid or not csec:
+        return JSONResponse({"needs_setup": True, "google_oauth_configured": False})
+
+    state = secrets.token_urlsafe(24)
+    redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
+    params = urllib.parse.urlencode({
+        "client_id": cid,
+        "redirect_uri": redirect_uri,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "access_type": "offline",
+        "prompt": "select_account",
+        "state": state,
+    })
+    auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
+    if redirect:
+        resp = RedirectResponse(url=auth_url, status_code=302)
+    else:
+        resp = JSONResponse({"auth_url": auth_url, "google_oauth_configured": True})
+    resp.set_cookie(OAUTH_STATE_COOKIE, sign_token({"state": state, "exp": int(time.time()) + 600}), httponly=True, samesite="lax", max_age=600)
+    return resp
+
+
+@app.get("/api/auth/google/callback")
+async def api_google_oauth_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    if error:
+        return RedirectResponse(url=f"/?auth_error={urllib.parse.quote(error)}")
+    state_cookie = verify_token(request.cookies.get(OAUTH_STATE_COOKIE) or "")
+    if not state_cookie or state_cookie.get("state") != state:
+        return RedirectResponse(url="/?auth_error=Invalid+OAuth+state")
+
+    cid, csec = get_google_oauth_creds()
+    if not cid or not csec:
+        return RedirectResponse(url="/?auth_error=OAuth+credentials+missing")
+
+    redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        tok_resp = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": cid,
+                "client_secret": csec,
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+            },
+        )
+        if tok_resp.status_code != 200:
+            return RedirectResponse(url="/?auth_error=Google+token+exchange+failed")
+        access_token = tok_resp.json().get("access_token")
+        info_resp = await client.get(
+            "https://www.googleapis.com/oauth2/v2/userinfo",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if info_resp.status_code != 200:
+            return RedirectResponse(url="/?auth_error=Failed+to+load+Google+profile")
+        profile = info_resp.json()
+
+    resp = RedirectResponse(url="/", status_code=302)
+    resp.delete_cookie(OAUTH_STATE_COOKIE)
+    set_session_cookie(
+        resp,
+        {
+            "email": profile.get("email", ""),
+            "name": profile.get("name") or profile.get("email", "Google User"),
+            "picture": profile.get("picture", ""),
+            "auth_mode": "google_oauth",
+        },
+    )
+    return resp
+
+
+@app.post("/api/auth/google/local-connect")
+async def api_local_google_connect(req: LocalGoogleConnectReq, response: Response):
+    email = req.email.strip().lower()
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        raise HTTPException(status_code=400, detail="Valid Google email address daalein (e.g. name@gmail.com).")
+    display_name = req.name.strip() or email.split("@")[0].replace(".", " ").title()
+    user = {
+        "email": email,
+        "name": display_name,
+        "picture": "",
+        "auth_mode": "google_account",
+    }
+    set_session_cookie(response, user)
+    return {"authenticated": True, "user": user}
+
+
+@app.post("/api/auth/logout")
+async def api_logout(response: Response):
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Routes: Model Connections (Gemini, Claude, Arena.ai, Grok, DeepSeek, OpenAI)
+# ---------------------------------------------------------------------------
+@app.get("/api/models/catalog")
+async def api_models_catalog(_user: dict = Depends(require_user)):
+    items = []
+    for pid, meta in MODEL_CATALOG.items():
+        conn = get_provider_connection(pid)
+        items.append({
+            "id": pid,
+            "name": meta["name"],
+            "badge": meta["badge"],
+            "models": meta["models"],
+            "key_placeholder": meta["key_placeholder"],
+            "supports_custom_base_url": meta["supports_custom_base_url"],
+            "default_base_url": meta["default_base_url"],
+            "base_url": conn["base_url"],
+            "selected_model": conn["model"],
+            "connected": conn["connected"],
+            "key_hint": mask_key(conn["api_key"]),
+            "source": conn["source"],
+        })
+    return {"providers": items}
+
+
+async def verify_provider_connection(provider: str, api_key: str, model: str, base_url: str) -> str:
+    """Verify API connectivity for the selected provider; returns status message or raises HTTPException."""
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        if provider == "gemini":
+            resp = await client.get(
+                f"https://generativelanguage.googleapis.com/v1beta/models",
+                params={"key": api_key},
+            )
+            if resp.status_code != 200:
+                raise HTTPException(status_code=400, detail=f"Gemini connection failed ({resp.status_code}): {resp.text[:250]}")
+            return f"Connected to Gemini ({model})"
+
+        if provider == "claude":
+            resp = await client.get(
+                "https://api.anthropic.com/v1/models",
+                headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+            )
+            if resp.status_code != 200:
+                raise HTTPException(status_code=400, detail=f"Claude connection failed ({resp.status_code}): {resp.text[:250]}")
+            return f"Connected to Claude ({model})"
+
+        # OpenAI-compatible: arena, grok, deepseek, openai
+        url = f"{base_url.rstrip('/')}/models"
+        headers = {"Authorization": f"Bearer {api_key}"}
+        if provider == "arena":
+            headers["HTTP-Referer"] = "http://127.0.0.1:8765"
+            headers["X-Title"] = "Zuppo AI Studio"
+        resp = await client.get(url, headers=headers)
+        if resp.status_code in (401, 403):
+            raise HTTPException(status_code=400, detail=f"{MODEL_CATALOG[provider]['name']} auth failed ({resp.status_code}): {resp.text[:250]}")
+        if resp.status_code >= 400:
+            # Fallback tiny completion check if gateway doesn't expose /models
+            comp = await client.post(
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers=headers,
+                json={"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "hi"}]},
+            )
+            if comp.status_code >= 400:
+                raise HTTPException(status_code=400, detail=f"{MODEL_CATALOG[provider]['name']} error ({comp.status_code}): {comp.text[:250]}")
+        return f"Connected to {MODEL_CATALOG[provider]['name']} ({model})"
+
+
+@app.post("/api/models/connect")
+async def api_connect_model(req: ConnectModelReq, _user: dict = Depends(require_user)):
+    if req.provider not in MODEL_CATALOG:
+        raise HTTPException(status_code=400, detail="Invalid model provider.")
+    meta = MODEL_CATALOG[req.provider]
+    existing = get_provider_connection(req.provider)
+    api_key = (req.api_key or "").strip() or existing["api_key"]
+    if not api_key:
+        raise HTTPException(status_code=400, detail=f"Please enter an API key for {meta['name']}.")
+
+    model = (req.model or existing["model"] or meta["models"][0]).strip()
+    base_url = (req.base_url or existing["base_url"] or meta["default_base_url"]).strip()
+
+    msg = await verify_provider_connection(req.provider, api_key, model, base_url)
+
+    cfg = load_config()
+    cfg["models"][req.provider] = {
+        "api_key": api_key,
+        "model": model,
+        "base_url": base_url,
+    }
+    save_config(cfg)
+
+    return {
+        "ok": True,
+        "provider": req.provider,
+        "model": model,
+        "base_url": base_url,
+        "connected": True,
+        "key_hint": mask_key(api_key),
+        "message": msg,
+    }
+
+
+@app.post("/api/models/disconnect")
+async def api_disconnect_model(req: DisconnectModelReq, _user: dict = Depends(require_user)):
+    cfg = load_config()
+    cfg.get("models", {}).pop(req.provider, None)
+    save_config(cfg)
+    return {"ok": True, "provider": req.provider}
+
+
+# ---------------------------------------------------------------------------
+# LLM Invocation Layer
+# ---------------------------------------------------------------------------
+def parse_json_from_llm(raw_text: str) -> dict[str, Any]:
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```[a-zA-Z]*\r?\n?", "", cleaned)
+        cleaned = re.sub(r"\r?\n?```$", "", cleaned)
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end != -1:
+        cleaned = cleaned[start : end + 1]
+    return json.loads(cleaned)
+
+
+async def call_connected_model(provider: str, model: str, system_prompt: str, user_msg: str) -> dict[str, Any]:
+    conn = get_provider_connection(provider)
+    api_key = conn["api_key"]
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{MODEL_CATALOG[provider]['name']} is not connected. Left panel me API Key daalkar 'Connect & Test' karein.",
+        )
+
+    use_model = (model or conn["model"]).strip()
+    base_url = conn["base_url"].rstrip("/")
+
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        if provider == "gemini":
+            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{use_model}:generateContent"
+            payload = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
+                "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json"},
+            }
+            resp = await client.post(endpoint, params={"key": api_key}, json=payload)
+            if resp.status_code != 200:
+                raise HTTPException(status_code=resp.status_code, detail=f"Gemini error: {resp.text[:400]}")
+            data = resp.json()
+            text = data["candidates"][0]["content"]["parts"][0]["text"]
+            return parse_json_from_llm(text)
+
+        if provider == "claude":
+            resp = await client.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": api_key,
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                },
+                json={
+                    "model": use_model,
+                    "max_tokens": 4096,
+                    "temperature": 0.35,
+                    "system": system_prompt,
+                    "messages": [{"role": "user", "content": user_msg}],
+                },
+            )
+            if resp.status_code != 200:
+                raise HTTPException(status_code=resp.status_code, detail=f"Claude error: {resp.text[:400]}")
+            data = resp.json()
+            text = "".join(block.get("text", "") for block in data.get("content", []) if block.get("type") == "text")
+            return parse_json_from_llm(text)
+
+        # OpenAI-compatible (arena, grok, deepseek, openai)
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        if provider == "arena":
+            headers["HTTP-Referer"] = "http://127.0.0.1:8765"
+            headers["X-Title"] = "Zuppo AI Studio"
+
+        payload: dict[str, Any] = {
+            "model": use_model,
+            "temperature": 0.35,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_msg},
+            ],
+            "response_format": {"type": "json_object"},
+        }
+        resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+        if resp.status_code == 400 and "response_format" in resp.text:
+            payload.pop("response_format", None)
+            resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+        if resp.status_code != 200:
+            raise HTTPException(status_code=resp.status_code, detail=f"{MODEL_CATALOG[provider]['name']} error: {resp.text[:400]}")
+        data = resp.json()
+        text = data["choices"][0]["message"]["content"]
+        return parse_json_from_llm(text)
+
+
+# ---------------------------------------------------------------------------
+# Routes: Story-to-Video Generation & Hidden Runner Execution
+# ---------------------------------------------------------------------------
+@app.post("/api/studio/generate")
+async def api_studio_generate(req: GenerateVideoReq, user: dict = Depends(require_user)):
+    run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    handle = (req.handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
+    lang = req.lang if req.lang in {"hinglish", "hindi", "english"} else "hinglish"
+
+    if req.use_base_template:
+        spec = json.loads(json.dumps(BASE_STORY_SPEC))
+        spec["id"] = run_id
+        spec["handle"] = handle
+        spec["lang"] = lang
+        spec["duration"] = round(sum(c["srcDuration"] / max(0.25, c.get("speed", 1.0)) for c in spec["clips"]), 2)
+        provider_used = "base-template"
+        model_used = "tampermonkey-v38"
+    else:
+        prompt_txt = req.prompt.strip()
+        if len(prompt_txt) < 4:
+            raise HTTPException(status_code=400, detail="Please enter a story or video prompt on the left.")
+        if req.provider not in MODEL_CATALOG:
+            raise HTTPException(status_code=400, detail="Select a supported model provider.")
+        sys_prompt, user_msg = build_llm_story_prompt(prompt_txt, lang, req.target_duration, handle)
+        ai_raw = await call_connected_model(req.provider, req.model or "", sys_prompt, user_msg)
+        spec = normalize_and_validate_spec(ai_raw, lang=lang, handle=handle, run_id=run_id)
+        provider_used = req.provider
+        model_used = (req.model or get_provider_connection(req.provider)["model"]).strip()
+
+    compiled_js = compile_runner_js(spec)
+
+    rdir = PROJECTS_DIR / run_id
+    rdir.mkdir(parents=True, exist_ok=True)
+    (rdir / "runner.js").write_text(compiled_js, encoding="utf-8")
+
+    meta = {
+        "run_id": run_id,
+        "title": spec["title"],
+        "handle": spec["handle"],
+        "lang": spec["lang"],
+        "duration": spec["duration"],
+        "clips_count": len(spec["clips"]),
+        "beats_count": len(spec["beats"]),
+        "provider": provider_used,
+        "model": model_used,
+        "prompt": req.prompt.strip()[:1000] if not req.use_base_template else "Default Chaku vs Kulhadi Story",
+        "owner": user["email"],
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "audio_file": None,
+    }
+    (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Never return source code to the client — only metadata & preview URL
+    return {
+        "run_id": run_id,
+        "title": meta["title"],
+        "duration": meta["duration"],
+        "clips_count": meta["clips_count"],
+        "beats_count": meta["beats_count"],
+        "provider": provider_used,
+        "model": model_used,
+        "preview_url": f"/preview/{run_id}",
+    }
+
+
+@app.post("/api/studio/runs/{run_id}/audio")
+async def api_attach_audio(run_id: str, file: UploadFile = File(...), _user: dict = Depends(require_user)):
+    rdir = safe_run_dir(run_id)
+    meta_file = rdir / "meta.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Video run not found.")
+    ext = Path(file.filename or "audio.mp3").suffix.lower()
+    if ext not in {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".mp4", ".webm"}:
+        raise HTTPException(status_code=400, detail=f"Unsupported audio/video format: {ext}")
+    target_name = f"custom_audio{ext}"
+    (rdir / target_name).write_bytes(await file.read())
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    meta["audio_file"] = target_name
+    meta_file.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"ok": True, "audio_url": f"/api/studio/runs/{run_id}/audio-file"}
+
+
+@app.get("/api/studio/runs/{run_id}/audio-file")
+async def api_get_attached_audio(run_id: str, _user: dict = Depends(require_user)):
+    rdir = safe_run_dir(run_id)
+    meta_file = rdir / "meta.json"
+    if not meta_file.exists():
+        raise HTTPException(status_code=404, detail="Run not found.")
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    audio_name = meta.get("audio_file")
+    if not audio_name or not (rdir / audio_name).exists():
+        raise HTTPException(status_code=404, detail="No custom audio attached.")
+    return FileResponse(str(rdir / audio_name))
+
+
+@app.get("/api/studio/runs")
+async def api_list_runs(_user: dict = Depends(require_user)):
+    runs = []
+    for p in sorted(PROJECTS_DIR.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
+        mfile = p / "meta.json"
+        if p.is_dir() and mfile.exists() and (p / "runner.js").exists():
+            try:
+                m = json.loads(mfile.read_text(encoding="utf-8"))
+                runs.append({
+                    "run_id": m["run_id"],
+                    "title": m["title"],
+                    "duration": m["duration"],
+                    "clips_count": m.get("clips_count", 0),
+                    "beats_count": m.get("beats_count", 0),
+                    "provider": m.get("provider", ""),
+                    "model": m.get("model", ""),
+                    "prompt": m.get("prompt", ""),
+                    "created_at": m.get("created_at", ""),
+                    "preview_url": f"/preview/{m['run_id']}",
+                })
+            except Exception:
+                continue
+    return {"runs": runs[:20]}
+
+
+# ---------------------------------------------------------------------------
+# Isolated Preview Runner (Executes Video Engine in Right Preview Pane)
+# ---------------------------------------------------------------------------
+@app.get("/preview/{run_id}", response_class=HTMLResponse)
+async def preview_run_html(run_id: str, request: Request):
+    user = get_current_user(request)
+    if not user:
+        return HTMLResponse("<h3>Please sign in on the home page to view this video preview.</h3>", status_code=401)
+    rdir = safe_run_dir(run_id)
+    if not (rdir / "runner.js").exists():
+        raise HTTPException(status_code=404, detail="Preview not found.")
+
+    audio_script = ""
+    meta_file = rdir / "meta.json"
+    if meta_file.exists():
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        if meta.get("audio_file"):
+            audio_script = f'window.__AUTO_AUDIO_URL__ = "/api/studio/runs/{run_id}/audio-file";'
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Video Preview</title>
+  <style>
+    html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; background: #06090f; overflow: hidden; }}
+  </style>
+</head>
+<body oncontextmenu="return false;">
+  <script>
+    window.__STUDIO_EMBEDDED__ = true;
+    {audio_script}
+  </script>
+  <script src="/preview/{run_id}/engine.js"></script>
+</body>
+</html>"""
+    return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/preview/{run_id}/engine.js")
+async def preview_run_engine_js(run_id: str, request: Request):
+    user = get_current_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    rdir = safe_run_dir(run_id)
+    rfile = rdir / "runner.js"
+    if not rfile.exists():
+        raise HTTPException(status_code=404, detail="Engine runner not found.")
+    return FileResponse(
+        str(rfile),
+        media_type="application/javascript; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
