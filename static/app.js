@@ -295,11 +295,19 @@
     const { provider, model } = getActiveModelPayload();
     const activeProv = state.providers.find(x => x.id === provider);
     if (!useBaseTemplate && (!activeProv || !activeProv.connected)) {
-      setStatusLog(
-        $('promptStatusLog'),
-        `${activeProv ? activeProv.name : provider} key set nahi hai — model dropdown ke paas ⚙ click karke connect karein (ya Gemini use karein).`,
-        'error'
-      );
+      if (provider === 'gemini') {
+        setStatusLog(
+          $('promptStatusLog'),
+          'Gemini ko aapke Google account permission se connect karne ke liye ek baar Logout karke dubara Continue with Google karein (Allow dabakar).',
+          'error'
+        );
+      } else {
+        setStatusLog(
+          $('promptStatusLog'),
+          `${activeProv ? activeProv.name : provider} connected nahi hai — ⚙ click karke connect karein.`,
+          'error'
+        );
+      }
       return;
     }
 

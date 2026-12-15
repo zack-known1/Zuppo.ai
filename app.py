@@ -55,12 +55,14 @@ SESSION_COOKIE = "zuppo_studio_session"
 OAUTH_STATE_COOKIE = "zuppo_oauth_state"
 
 GOOGLE_BASE_SCOPES = "openid email profile"
+GOOGLE_GEMINI_SCOPE = "https://www.googleapis.com/auth/generative-language.retriever"
 
 
 def get_google_scopes() -> str:
-    if os.environ.get("GOOGLE_ENABLE_GEMINI_OAUTH", "").strip() in {"1", "true", "yes"}:
-        return f"{GOOGLE_BASE_SCOPES} https://www.googleapis.com/auth/generative-language.retriever"
-    return GOOGLE_BASE_SCOPES
+    flag = os.environ.get("GOOGLE_ENABLE_GEMINI_OAUTH", "1").strip().lower()
+    if flag in {"0", "false", "no"}:
+        return GOOGLE_BASE_SCOPES
+    return f"{GOOGLE_BASE_SCOPES} {GOOGLE_GEMINI_SCOPE}"
 
 app = FastAPI(title="Zuppo AI Video Studio", version="2.1.0")
 
@@ -365,6 +367,76 @@ async def index():
     return FileResponse(str(BASE_DIR / "index.html"), headers={"Cache-Control": "no-store"})
 
 
+@app.get("/privacy", response_class=HTMLResponse)
+async def privacy_policy():
+    return HTMLResponse(
+        """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — Zuppo AI Video Studio</title>
+  <style>
+    body { margin:0; padding:32px 18px; background:#070a12; color:#e2e8f0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; line-height:1.65; }
+    main { max-width:740px; margin:0 auto; background:#0e1320; border:1px solid rgba(255,255,255,0.12); border-radius:16px; padding:28px; }
+    h1 { margin-top:0; font-size:24px; color:#f8fafc; }
+    h2 { font-size:16px; color:#7dd3fc; margin-top:22px; }
+    a { color:#38bdf8; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Privacy Policy — Zuppo AI Video Studio</h1>
+    <p>Effective Date: December 15, 2026</p>
+    <h2>1. Information We Collect</h2>
+    <p>When you sign in with Google OAuth, we receive your basic Google profile information (name, email address, and profile picture) to authenticate your session. If you grant Gemini API scope, your OAuth token is stored only on the server to process your video script prompts during your active session.</p>
+    <h2>2. How We Use Information</h2>
+    <p>Your account information and story prompts are used solely to generate your animated video previews and downloadable MP4 files. We do not sell, rent, or share your personal data or Google account information with third-party advertisers.</p>
+    <h2>3. Data Retention &amp; Logout</h2>
+    <p>You may sign out at any time using the Logout button, which clears your session cookie and revokes active server-side session tokens. Generated video previews are stored temporarily for playback and export.</p>
+    <h2>4. Contact</h2>
+    <p>Return to <a href="/">Zuppo AI Video Studio Home</a> or read our <a href="/terms">Terms of Service</a>.</p>
+  </main>
+</body>
+</html>"""
+    )
+
+
+@app.get("/terms", response_class=HTMLResponse)
+async def terms_of_service():
+    return HTMLResponse(
+        """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Terms of Service — Zuppo AI Video Studio</title>
+  <style>
+    body { margin:0; padding:32px 18px; background:#070a12; color:#e2e8f0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; line-height:1.65; }
+    main { max-width:740px; margin:0 auto; background:#0e1320; border:1px solid rgba(255,255,255,0.12); border-radius:16px; padding:28px; }
+    h1 { margin-top:0; font-size:24px; color:#f8fafc; }
+    h2 { font-size:16px; color:#7dd3fc; margin-top:22px; }
+    a { color:#38bdf8; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Terms of Service — Zuppo AI Video Studio</h1>
+    <p>Effective Date: December 15, 2026</p>
+    <h2>1. Acceptance of Terms</h2>
+    <p>By accessing or signing in to Zuppo AI Video Studio, you agree to these Terms of Service and our <a href="/privacy">Privacy Policy</a>.</p>
+    <h2>2. Permitted Use</h2>
+    <p>This service allows authenticated users to generate 9:16 animated story videos from prompts and export MP4 files. You agree not to use the service to generate unlawful, abusive, or infringing content, and not to attempt unauthorized access to underlying server resources.</p>
+    <h2>3. Third-Party AI Models</h2>
+    <p>When you select an AI model provider (such as Gemini, Claude, Arena.ai, Grok, DeepSeek, or OpenAI), your prompt is processed through that provider subject to their respective terms and usage limits.</p>
+    <h2>4. Disclaimer</h2>
+    <p>The service is provided "as is" without warranties of any kind. Return to <a href="/">Zuppo AI Video Studio Home</a>.</p>
+  </main>
+</body>
+</html>"""
+    )
+
+
 @app.get("/api/auth/status")
 async def api_auth_status(request: Request):
     user = get_current_user(request)
@@ -412,7 +484,7 @@ async def api_google_oauth_login(request: Request, redirect: int = 1):
         "scope": get_google_scopes(),
         "access_type": "offline",
         "include_granted_scopes": "true",
-        "prompt": "select_account",
+        "prompt": "consent select_account",
         "state": state,
     })
     auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
@@ -682,6 +754,11 @@ async def call_connected_model(
                 resp = await client.post(endpoint, params={"key": api_key}, json=payload)
             elif oauth_token:
                 tok_rec = get_user_oauth_tokens(user) or {}
+                if "generative-language" not in (tok_rec.get("scope") or ""):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Aapke Google login mein Gemini permission abhi approved nahi hai. Kripya Logout karke dubara 'Continue with Google' se login karein aur permission Allow karein.",
+                    )
                 if tok_rec.get("expires_at", 0) <= time.time():
                     refreshed = await refresh_google_access_token(user["sid"])
                     if refreshed:
@@ -700,9 +777,9 @@ async def call_connected_model(
                     raise HTTPException(
                         status_code=403,
                         detail=(
-                            "Google OAuth verified, but Generative Language API needs to be enabled on your Google Cloud project "
-                            "(or set GEMINI_API_KEY / optional Project ID in OAuth setup). Details: "
-                            + resp.text[:300]
+                            "Google account connected hai, lekin aapke Google Cloud Project mein 'Generative Language API' enable nahi hai. "
+                            "Google Cloud Console -> APIs & Services -> Library mein jakar 'Generative Language API' ko Enable karein. "
+                            "Details: " + resp.text[:260]
                         ),
                     )
             else:
