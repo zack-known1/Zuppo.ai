@@ -16,10 +16,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import importlib.util
 import json
 import os
 import re
 import secrets
+import shutil
+import subprocess
+import sys
 import time
 import urllib.parse
 import uuid
@@ -113,7 +117,7 @@ def _xor_bytes(data: bytes, key_material: bytes) -> bytes:
 def seal_oauth_cookie(tok_data: dict[str, Any]) -> str:
     raw = json.dumps(tok_data, separators=(",", ":")).encode("utf-8")
     masked = base64.urlsafe_b64encode(_xor_bytes(raw, get_secret_key())).decode("ascii")
-    return sign_token({"d": masked, "exp": int(time.time()) + 7 * 24 * 3600})
+    return sign_token({"d": masked, "exp": int(time.time()) + 30 * 24 * 3600})
 
 
 def unseal_oauth_cookie(cookie_val: str) -> Optional[dict[str, Any]]:
@@ -198,20 +202,21 @@ def require_user(request: Request) -> dict[str, Any]:
 
 
 def set_session_cookie(resp: Response, user: dict[str, Any]) -> None:
+    max_age_sec = 30 * 24 * 3600
     payload = {
         "sid": user["sid"],
         "email": user["email"],
         "name": user["name"],
         "picture": user.get("picture", ""),
         "auth_mode": "google_oauth",
-        "exp": int(time.time()) + 7 * 24 * 3600,
+        "exp": int(time.time()) + max_age_sec,
     }
     resp.set_cookie(
         key=SESSION_COOKIE,
         value=sign_token(payload),
         httponly=True,
         samesite="lax",
-        max_age=7 * 24 * 3600,
+        max_age=max_age_sec,
         path="/",
     )
 
@@ -250,7 +255,7 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "badge": "Gemini",
         "env_var": "GEMINI_API_KEY",
         "default_base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+        "models": ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
         "key_placeholder": "AIzaSy... (optional if Google OAuth has Gemini API enabled)",
         "supports_custom_base_url": False,
     },
@@ -394,9 +399,15 @@ class GenerateVideoReq(BaseModel):
     provider: str = "gemini"
     model: Optional[str] = None
     lang: str = "hinglish"
+    aspect_ratio: str = "9:16"
     target_duration: Optional[float] = None
     handle: str = "@zuppo.ai4"
     use_base_template: bool = False
+
+
+class ExtractUrlReq(BaseModel):
+    url: str = Field(..., min_length=5)
+    language: str = "auto"
 
 
 # ---------------------------------------------------------------------------
@@ -585,10 +596,11 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
         return RedirectResponse(url="/?auth_error=Google+account+email+not+verified")
 
     sid = secrets.token_urlsafe(24)
+    prev_tok = unseal_oauth_cookie(request.cookies.get(OAUTH_TOKEN_COOKIE) or "") or {}
     tok_record = {
         "email": profile["email"],
         "access_token": access_token,
-        "refresh_token": refresh_token,
+        "refresh_token": refresh_token or prev_tok.get("refresh_token", ""),
         "expires_at": int(time.time()) + expires_in - 60,
         "scope": tok_data.get("scope", ""),
     }
@@ -603,7 +615,7 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
         value=seal_oauth_cookie(tok_record),
         httponly=True,
         samesite="lax",
-        max_age=7 * 24 * 3600,
+        max_age=30 * 24 * 3600,
         path="/",
     )
     set_session_cookie(
@@ -785,6 +797,103 @@ async def refresh_google_access_token(sid: str, fallback_tok: Optional[dict[str,
         return tok["access_token"]
 
 
+async def _pick_available_gemini_model(
+    client: httpx.AsyncClient,
+    api_key: str,
+    headers: dict[str, str],
+) -> Optional[str]:
+    try:
+        r = await client.get(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            params={"key": api_key} if api_key else None,
+            headers=None if api_key else headers,
+        )
+        if r.status_code != 200:
+            return None
+        models = r.json().get("models", [])
+        usable = [
+            m.get("name", "").replace("models/", "")
+            for m in models
+            if "generateContent" in (m.get("supportedGenerationMethods") or [])
+            and "gemini" in (m.get("name") or "").lower()
+        ]
+        for pref in ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-2.0-flash"]:
+            if pref in usable:
+                return pref
+        for u in usable:
+            if "flash" in u:
+                return u
+        return usable[0] if usable else None
+    except Exception:
+        return None
+
+
+async def _call_gemini_raw(
+    use_model: str,
+    payload: dict[str, Any],
+    user: dict[str, Any],
+) -> tuple[dict[str, Any], str]:
+    conn = get_provider_connection("gemini", user)
+    api_key = conn["api_key"]
+    oauth_token = conn.get("google_oauth_token", "")
+    if not api_key and not oauth_token:
+        raise HTTPException(
+            status_code=400,
+            detail="Gemini connected nahi hai. Google se sign in karein.",
+        )
+
+    headers: dict[str, str] = {}
+    if not api_key and oauth_token:
+        tok_rec = get_user_oauth_tokens(user) or {}
+        if "generative-language" not in (tok_rec.get("scope") or ""):
+            raise HTTPException(
+                status_code=403,
+                detail="Aapke Google login mein Gemini permission abhi approved nahi hai. Kripya Logout karke dubara 'Continue with Google' se login karein.",
+            )
+        if tok_rec.get("expires_at", 0) <= time.time():
+            refreshed = await refresh_google_access_token(user["sid"], tok_rec)
+            if refreshed:
+                oauth_token = refreshed
+        _, _, gcp_proj = get_google_oauth_creds()
+        headers = {"Authorization": f"Bearer {oauth_token}"}
+        if gcp_proj:
+            headers["x-goog-user-project"] = gcp_proj
+
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        async def _post(mname: str) -> httpx.Response:
+            ep = f"https://generativelanguage.googleapis.com/v1beta/models/{mname}:generateContent"
+            if api_key:
+                return await client.post(ep, params={"key": api_key}, json=payload)
+            r = await client.post(ep, headers=headers, json=payload)
+            if r.status_code == 401:
+                ref = await refresh_google_access_token(user["sid"], get_user_oauth_tokens(user))
+                if ref:
+                    headers["Authorization"] = f"Bearer {ref}"
+                    r = await client.post(ep, headers=headers, json=payload)
+            return r
+
+        resp = await _post(use_model)
+        if resp.status_code == 404:
+            fallback_model = await _pick_available_gemini_model(client, api_key, headers)
+            if fallback_model and fallback_model != use_model:
+                use_model = fallback_model
+                resp = await _post(use_model)
+
+        if resp.status_code == 403 and not api_key:
+            url_match = re.search(r"https://console\.[^\s\"']+", resp.text or "")
+            enable_url = url_match.group(0) if url_match else "https://console.cloud.google.com/apis/library/generativelanguage.googleapis.com"
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Google account connected hai, lekin aapke Google Cloud Project mein 'Generative Language API' off/disabled hai. "
+                    f"Is link ko kholkar 'ENABLE' button dabayein (1 click): {enable_url}"
+                ),
+            )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=resp.status_code, detail=f"Gemini error: {resp.text[:400]}")
+        return resp.json(), use_model
+
+
 async def call_connected_model(
     provider: str,
     model: str,
@@ -794,65 +903,20 @@ async def call_connected_model(
 ) -> dict[str, Any]:
     conn = get_provider_connection(provider, user)
     api_key = conn["api_key"]
-    oauth_token = conn.get("google_oauth_token", "")
     use_model = (model or conn["model"]).strip()
     base_url = conn["base_url"].rstrip("/")
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        if provider == "gemini":
-            endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{use_model}:generateContent"
-            gen_cfg: dict[str, Any] = {"temperature": 0.35, "responseMimeType": "application/json"}
-            if "2.5-flash" in use_model:
-                gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
-            payload = {
-                "systemInstruction": {"parts": [{"text": system_prompt}]},
-                "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
-                "generationConfig": gen_cfg,
-            }
-            if api_key:
-                resp = await client.post(endpoint, params={"key": api_key}, json=payload)
-            elif oauth_token:
-                tok_rec = get_user_oauth_tokens(user) or {}
-                if "generative-language" not in (tok_rec.get("scope") or ""):
-                    raise HTTPException(
-                        status_code=403,
-                        detail="Aapke Google login mein Gemini permission abhi approved nahi hai. Kripya Logout karke dubara 'Continue with Google' se login karein aur permission Allow karein.",
-                    )
-                if tok_rec.get("expires_at", 0) <= time.time():
-                    refreshed = await refresh_google_access_token(user["sid"], tok_rec)
-                    if refreshed:
-                        oauth_token = refreshed
-                _, _, gcp_proj = get_google_oauth_creds()
-                headers = {"Authorization": f"Bearer {oauth_token}"}
-                if gcp_proj:
-                    headers["x-goog-user-project"] = gcp_proj
-                resp = await client.post(endpoint, headers=headers, json=payload)
-                if resp.status_code == 401:
-                    refreshed = await refresh_google_access_token(user["sid"], tok_rec)
-                    if refreshed:
-                        headers["Authorization"] = f"Bearer {refreshed}"
-                        resp = await client.post(endpoint, headers=headers, json=payload)
-                if resp.status_code == 403:
-                    url_match = re.search(r"https://console\.[^\s\"']+", resp.text or "")
-                    enable_url = url_match.group(0) if url_match else "https://console.cloud.google.com/apis/library/generativelanguage.googleapis.com"
-                    raise HTTPException(
-                        status_code=403,
-                        detail=(
-                            "Google account connected hai, lekin aapke Google Cloud Project mein 'Generative Language API' off/disabled hai. "
-                            f"Is link ko kholkar 'ENABLE' button dabayein (1 click, 1 minute): {enable_url}"
-                        ),
-                    )
-            else:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Gemini is not connected yet. Sign in with Google OAuth or add a Gemini key in ⚙ Model Settings.",
-                )
+    if provider == "gemini":
+        payload = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
+            "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json"},
+        }
+        data, _used = await _call_gemini_raw(use_model, payload, user)
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        return parse_json_from_llm(text)
 
-            if resp.status_code != 200:
-                raise HTTPException(status_code=resp.status_code, detail=f"Gemini error: {resp.text[:400]}")
-            data = resp.json()
-            text = data["candidates"][0]["content"]["parts"][0]["text"]
-            return parse_json_from_llm(text)
+    async with httpx.AsyncClient(timeout=120.0) as client:
 
         if not api_key:
             raise HTTPException(
@@ -918,12 +982,14 @@ async def api_studio_generate(req: GenerateVideoReq, user: dict = Depends(requir
     run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
     handle = (req.handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
     lang = req.lang if req.lang in {"hinglish", "hindi", "english"} else "hinglish"
+    aspect_ratio = req.aspect_ratio if req.aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else "9:16"
 
     if req.use_base_template:
         spec = json.loads(json.dumps(BASE_STORY_SPEC))
         spec["id"] = run_id
         spec["handle"] = handle
         spec["lang"] = lang
+        spec["aspectRatio"] = aspect_ratio
         spec["duration"] = round(sum(c["srcDuration"] / max(0.25, c.get("speed", 1.0)) for c in spec["clips"]), 2)
         provider_used = "base-template"
         model_used = "tampermonkey-v38"
@@ -935,7 +1001,7 @@ async def api_studio_generate(req: GenerateVideoReq, user: dict = Depends(requir
             raise HTTPException(status_code=400, detail="Select a supported model.")
         sys_prompt, user_msg = build_llm_story_prompt(prompt_txt, lang, req.target_duration, handle)
         ai_raw = await call_connected_model(req.provider, req.model or "", sys_prompt, user_msg, user)
-        spec = normalize_and_validate_spec(ai_raw, lang=lang, handle=handle, run_id=run_id)
+        spec = normalize_and_validate_spec(ai_raw, lang=lang, handle=handle, run_id=run_id, aspect_ratio=aspect_ratio)
         provider_used = req.provider
         model_used = (req.model or get_provider_connection(req.provider, user)["model"]).strip()
 
@@ -950,6 +1016,7 @@ async def api_studio_generate(req: GenerateVideoReq, user: dict = Depends(requir
         "title": spec["title"],
         "handle": spec["handle"],
         "lang": spec["lang"],
+        "aspect_ratio": spec.get("aspectRatio", aspect_ratio),
         "duration": spec["duration"],
         "clips_count": len(spec["clips"]),
         "beats_count": len(spec["beats"]),
@@ -966,6 +1033,7 @@ async def api_studio_generate(req: GenerateVideoReq, user: dict = Depends(requir
         "run_id": run_id,
         "title": meta["title"],
         "duration": meta["duration"],
+        "aspect_ratio": meta["aspect_ratio"],
         "clips_count": meta["clips_count"],
         "beats_count": meta["beats_count"],
         "provider": provider_used,
@@ -1083,3 +1151,196 @@ async def preview_run_engine_js(run_id: str, request: Request):
         media_type="application/javascript; charset=utf-8",
         headers={"Cache-Control": "no-store"},
     )
+
+
+
+# ---------------------------------------------------------------------------
+# Routes: Header URL Extractor Popup (YouTube / Instagram Reel -> Video, Audio, Story)
+# ---------------------------------------------------------------------------
+def _find_ytdlp_cmd() -> Optional[list[str]]:
+    if shutil.which("yt-dlp"):
+        return ["yt-dlp"]
+    if importlib.util.find_spec("yt_dlp") is not None:
+        return [sys.executable, "-m", "yt_dlp"]
+    return None
+
+
+def _run_subprocess(cmd: list[str], timeout: int = 240) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
+
+
+def _format_srt_from_beats(beats: list[dict[str, Any]]) -> str:
+    def _ts(sec: float) -> str:
+        c = max(0.0, float(sec))
+        h = int(c // 3600)
+        m = int((c % 3600) // 60)
+        s = int(c % 60)
+        ms = int(round((c - int(c)) * 1000))
+        return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+    lines = []
+    for i, b in enumerate(beats, start=1):
+        lines.append(f"{i}\n{_ts(b.get('start', 0))} --> {_ts(b.get('end', 2))}\n{b.get('text', '').strip()}\n")
+    return "\n".join(lines)
+
+
+@app.post("/api/extract/run")
+async def api_extract_from_url(req: ExtractUrlReq, user: dict = Depends(require_user)):
+    url = req.url.strip()
+    if not re.match(r"^https?://", url, re.I):
+        raise HTTPException(status_code=400, detail="Valid http/https YouTube ya Instagram Reel URL daalein.")
+
+    ytdlp = _find_ytdlp_cmd()
+    if not ytdlp:
+        raise HTTPException(status_code=500, detail="yt-dlp server par installed nahi hai.")
+
+    job_id = f"ext_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    jdir = PROJECTS_DIR / job_id
+    jdir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Download video
+    out_tpl = str(jdir / "video.%(ext)s")
+    dl_cmd = [
+        *ytdlp,
+        "--no-playlist",
+        "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+        "--merge-output-format", "mp4",
+        "--write-info-json",
+        "-o", out_tpl,
+        url,
+    ]
+    res = _run_subprocess(dl_cmd, timeout=240)
+    if res.returncode != 0:
+        shutil.rmtree(jdir, ignore_errors=True)
+        err_msg = (res.stderr or res.stdout or "Download failed")[-700:]
+        raise HTTPException(status_code=400, detail=f"URL download error: {err_msg}")
+
+    video_file = next(
+        (f for f in jdir.iterdir() if f.name.startswith("video.") and f.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}),
+        None,
+    )
+    if not video_file:
+        shutil.rmtree(jdir, ignore_errors=True)
+        raise HTTPException(status_code=500, detail="Downloaded video file not found.")
+
+    title = "Extracted Video"
+    duration = 0.0
+    info_file = next((f for f in jdir.iterdir() if f.name.endswith(".info.json")), None)
+    if info_file and info_file.exists():
+        try:
+            info = json.loads(info_file.read_text(encoding="utf-8"))
+            title = str(info.get("title") or title)[:80]
+            duration = float(info.get("duration") or 0.0)
+        except Exception:
+            pass
+
+    # 2. Extract audio (ffmpeg primary, yt-dlp bestaudio fallback)
+    audio_mp3: Optional[Path] = None
+    audio_wav: Optional[Path] = None
+    if shutil.which("ffmpeg"):
+        wav_p = jdir / "audio.wav"
+        mp3_p = jdir / "audio.mp3"
+        r1 = _run_subprocess(["ffmpeg", "-nostdin", "-y", "-i", str(video_file), "-vn", "-ac", "1", "-ar", "16000", str(wav_p)], timeout=120)
+        if r1.returncode == 0 and wav_p.exists():
+            audio_wav = wav_p
+        r2 = _run_subprocess(["ffmpeg", "-nostdin", "-y", "-i", str(video_file), "-vn", "-b:a", "128k", str(mp3_p)], timeout=120)
+        if r2.returncode == 0 and mp3_p.exists():
+            audio_mp3 = mp3_p
+    else:
+        aud_tpl = str(jdir / "audio_only.%(ext)s")
+        _run_subprocess([*ytdlp, "--no-playlist", "-f", "ba[ext=m4a]/ba", "-o", aud_tpl, url], timeout=120)
+        aud_dl = next((f for f in jdir.iterdir() if f.name.startswith("audio_only.")), None)
+        if aud_dl:
+            audio_mp3 = aud_dl
+
+    audio_for_ai = audio_mp3 or audio_wav or video_file
+    mime_map = {
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav",
+        ".m4a": "audio/mp4",
+        ".webm": "audio/webm",
+        ".mp4": "video/mp4",
+        ".ogg": "audio/ogg",
+    }
+    mime = mime_map.get(audio_for_ai.suffix.lower(), "audio/mpeg")
+
+    # 3. Transcribe Audio -> Story Text + Timed Beats via connected Gemini
+    lang_hint = {
+        "hi": "Hindi (हिंदी देवनागरी)",
+        "en": "English",
+        "auto": "the exact spoken language (Hindi/Hinglish/English as spoken)",
+    }.get(req.language, "the exact spoken language")
+
+    transcript_text = ""
+    beats: list[dict[str, Any]] = []
+    transcribe_err = ""
+
+    try:
+        audio_bytes = audio_for_ai.read_bytes()
+        if len(audio_bytes) > 19 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Audio file 19MB se badi hai; chhota clip ya Reel/Shorts URL daalein.")
+        b64 = base64.b64encode(audio_bytes).decode("ascii")
+        tr_prompt = (
+            f"Listen carefully to this audio/video and transcribe every spoken word accurately in {lang_hint}. "
+            "Return ONLY valid JSON with this schema:\n"
+            '{"title": "Short title", "full_story": "Complete clean story paragraph/lines", '
+            '"beats": [{"start": 0.0, "end": 3.5, "text": "Spoken line"}]}'
+        )
+        payload = {
+            "contents": [{
+                "role": "user",
+                "parts": [
+                    {"text": tr_prompt},
+                    {"inline_data": {"mime_type": mime, "data": b64}},
+                ],
+            }],
+            "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+        }
+        ai_resp, _ = await _call_gemini_raw(MODEL_CATALOG["gemini"]["models"][0], payload, user)
+        raw_txt = ai_resp["candidates"][0]["content"]["parts"][0]["text"]
+        parsed = parse_json_from_llm(raw_txt)
+        beats = parsed.get("beats") or []
+        transcript_text = (parsed.get("full_story") or "\n".join(str(b.get("text", "")).strip() for b in beats)).strip()
+        if parsed.get("title") and title == "Extracted Video":
+            title = str(parsed["title"])[:80]
+    except Exception as exc:
+        transcribe_err = str(getattr(exc, "detail", None) or exc)
+
+    story_txt_path = jdir / "story.txt"
+    story_txt_path.write_text(transcript_text or "(Transcription failed)", encoding="utf-8")
+
+    srt_text = _format_srt_from_beats(beats) if beats else ""
+    srt_path = jdir / "subtitles.srt"
+    srt_path.write_text(srt_text or "1\n00:00:00,000 --> 00:00:03,000\n" + (transcript_text or "No speech detected") + "\n", encoding="utf-8")
+
+    return {
+        "job_id": job_id,
+        "title": title,
+        "duration": round(duration, 1),
+        "video_url": f"/api/extract/{job_id}/file/{video_file.name}",
+        "audio_mp3_url": f"/api/extract/{job_id}/file/{audio_mp3.name}" if audio_mp3 else None,
+        "audio_wav_url": f"/api/extract/{job_id}/file/{audio_wav.name}" if audio_wav else None,
+        "txt_url": f"/api/extract/{job_id}/file/story.txt",
+        "srt_url": f"/api/extract/{job_id}/file/subtitles.srt",
+        "transcript_text": transcript_text,
+        "transcribe_error": transcribe_err,
+    }
+
+
+@app.get("/api/extract/{job_id}/file/{filename}")
+async def api_extract_get_file(job_id: str, filename: str, download: int = 0, _user: dict = Depends(require_user)):
+    jdir = safe_run_dir(job_id)
+    clean_name = Path(filename).name
+    target = (jdir / clean_name).resolve()
+    if target.parent != jdir or not target.exists():
+        raise HTTPException(status_code=404, detail="Extracted file not found.")
+    if download:
+        return FileResponse(str(target), filename=clean_name)
+    return FileResponse(str(target))

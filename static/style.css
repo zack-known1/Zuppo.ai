@@ -165,6 +165,73 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+.modal-card.modal-wide {
+  width: min(760px, 96vw);
+}
+
+.extract-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.extract-input-row input {
+  flex: 1;
+  min-width: 220px;
+}
+
+.extract-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 680px) {
+  .extract-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.extract-box {
+  background: #090d18;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.extract-box-full {
+  grid-column: 1 / -1;
+}
+
+.extract-box-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fbbf24;
+  flex-wrap: wrap;
+}
+
+.extract-box textarea {
+  width: 100%;
+  background: #0e1320;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 13px;
+  line-height: 1.55;
+  resize: vertical;
 }
 
 .modal-hdr {
@@ -392,11 +459,12 @@ textarea#storyPromptInput:focus {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .opt-select {
   flex: 1;
-  min-width: 0;
+  min-width: 84px;
   background: #0a0e18;
   border: 1px solid var(--border);
   color: #cbd5e1;

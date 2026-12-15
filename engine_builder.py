@@ -519,7 +519,13 @@ def check_js_syntax_with_node(full_js: str) -> tuple[bool, str]:
         return False, str(exc)
 
 
-def normalize_and_validate_spec(raw: dict[str, Any], lang: str = "hinglish", handle: str = "@zuppo.ai4", run_id: str = "run_1") -> dict[str, Any]:
+def normalize_and_validate_spec(
+    raw: dict[str, Any],
+    lang: str = "hinglish",
+    handle: str = "@zuppo.ai4",
+    run_id: str = "run_1",
+    aspect_ratio: str = "9:16",
+) -> dict[str, Any]:
     """Normalize LLM output into a clean, guaranteed-playable Tampermonkey v38 spec."""
     raw_chars = raw.get("characters") if isinstance(raw.get("characters"), dict) else {}
     characters: dict[str, Any] = {}
@@ -627,11 +633,14 @@ def normalize_and_validate_spec(raw: dict[str, Any], lang: str = "hinglish", han
     if not is_render_js_safe(render_js):
         render_js = _build_safe_procedural_scenes_js(clips, characters)
 
+    valid_aspect = aspect_ratio if aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else "9:16"
+
     return {
         "id": run_id,
         "title": str(raw.get("title") or "AI Story Video")[:80],
         "handle": (handle or "@zuppo.ai4").strip()[:32],
         "lang": lang if lang in {"hinglish", "hindi", "english"} else "hinglish",
+        "aspectRatio": valid_aspect,
         "duration": total_dur,
         "characters": characters,
         "sceneTemplates": scene_templates,
@@ -657,6 +666,7 @@ def compile_runner_js(spec: dict[str, Any]) -> str:
         out = out.replace("__STORY_HANDLE_JSON__", json.dumps(spec["handle"], ensure_ascii=False))
         out = out.replace("__STORY_SFX_JSON__", json.dumps(spec["sfx"], ensure_ascii=False))
         out = out.replace("__DEFAULT_LANG_JSON__", json.dumps(spec.get("lang", "hinglish"), ensure_ascii=False))
+        out = out.replace("__DEFAULT_ASPECT_JSON__", json.dumps(spec.get("aspectRatio", "9:16"), ensure_ascii=False))
         out = out.replace("__RENDER_SCENES_JS__", render_js_code)
         return out
 

@@ -84,6 +84,7 @@
       </div>
 
       <div class="user-bar">
+        <button class="btn accent sm" id="openUrlExtractorBtn" type="button">🔗 URL → Video / Audio / Story</button>
         <div class="user-chip">
           <div class="user-avatar" id="userAvatar">G</div>
           <span id="userDisplayEmail">user@gmail.com</span>
@@ -91,6 +92,60 @@
         <button class="btn secondary sm" id="logoutBtn">Logout</button>
       </div>
     </header>
+
+    <!-- HEADER URL EXTRACTOR POPUP MODAL -->
+    <div class="modal-backdrop hidden" id="urlExtractorModal">
+      <div class="modal-card modal-wide">
+        <div class="modal-hdr">
+          <h2>🔗 YouTube / Instagram Reel → Video, Audio &amp; Story</h2>
+          <button class="icon-btn" id="closeUrlExtractorBtn" title="Close">✕</button>
+        </div>
+        <div class="extract-input-row">
+          <input type="text" id="extractUrlInput" placeholder="https://www.instagram.com/reel/... ya https://youtube.com/shorts/..." />
+          <select id="extractLangSelect" style="max-width:130px;">
+            <option value="auto">Auto Lang</option>
+            <option value="hi">Hindi (हिंदी)</option>
+            <option value="en">English</option>
+          </select>
+          <button class="btn accent" id="runExtractBtn" type="button">🚀 Extract All</button>
+        </div>
+        <div class="status-log" id="extractStatusLog">YouTube ya Instagram Reel ka link paste karein — Video, Audio aur Story teeno alag-alag ready honge.</div>
+
+        <div class="extract-grid">
+          <div class="extract-box">
+            <div class="extract-box-hdr">
+              <span>1. Video</span>
+              <a class="btn green sm hidden" id="extDlVideoLink" download>⬇ Download Video</a>
+            </div>
+            <video id="extVideoPreview" controls class="hidden" style="width:100%; max-height:200px; border-radius:8px; background:#000;"></video>
+          </div>
+
+          <div class="extract-box">
+            <div class="extract-box-hdr">
+              <span>2. Audio</span>
+              <div class="row-actions">
+                <a class="btn green sm hidden" id="extDlMp3Link" download>⬇ MP3</a>
+                <a class="btn green sm hidden" id="extDlWavLink" download>⬇ WAV</a>
+              </div>
+            </div>
+            <audio id="extAudioPreview" controls class="hidden" style="width:100%; margin-top:8px;"></audio>
+          </div>
+
+          <div class="extract-box extract-box-full">
+            <div class="extract-box-hdr">
+              <span>3. Extracted Story Text</span>
+              <div class="row-actions">
+                <button class="btn secondary sm" id="extCopyStoryBtn" type="button">📋 Copy Story</button>
+                <a class="btn green sm hidden" id="extDlTxtLink" download="story.txt">⬇ .TXT</a>
+                <a class="btn green sm hidden" id="extDlSrtLink" download="subtitles.srt">⬇ .SRT</a>
+                <button class="btn accent sm" id="extSendToPromptBtn" type="button">✨ Use Story in Video Generator</button>
+              </div>
+            </div>
+            <textarea id="extStoryTextarea" rows="7" placeholder="Yahan video ki puri story transcribe hokar aayegi..."></textarea>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <div class="studio-split">
       <!-- LEFT PANEL: SINGLE UNIFIED STORY PROMPT + MODEL DROPDOWN BAR -->
@@ -118,6 +173,12 @@
 
           <!-- COMPACT DROPDOWN SETTINGS ROW -->
           <div class="composer-options">
+            <select id="storyAspectSelect" class="opt-select" title="Video Aspect Ratio">
+              <option value="9:16" selected>9:16 Reels</option>
+              <option value="16:9">16:9 YouTube</option>
+              <option value="1:1">1:1 Square</option>
+              <option value="4:5">4:5 Portrait</option>
+            </select>
             <select id="storyLangSelect" class="opt-select" title="Subtitle Language">
               <option value="hinglish" selected>Lang: Hinglish</option>
               <option value="hindi">Lang: Hindi (हिंदी)</option>
@@ -163,9 +224,15 @@
             <span class="preview-meta" id="previewMeta">Waiting for prompt</span>
           </div>
           <div class="row-actions">
+            <select id="previewAspectSelect" class="opt-select" style="max-width:118px; height:30px;" disabled title="Switch Video Format">
+              <option value="9:16">9:16 Reels</option>
+              <option value="16:9">16:9 YouTube</option>
+              <option value="1:1">1:1 Square</option>
+              <option value="4:5">4:5 Portrait</option>
+            </select>
             <button class="btn secondary sm" id="previewReplayBtn" disabled>↻ Replay</button>
             <button class="btn secondary sm" id="previewPlayPauseBtn" disabled>▶ / ⏸</button>
-            <button class="btn secondary sm" id="previewEditorBtn" disabled>✂ InShot Editor</button>
+            <button class="btn secondary sm" id="previewEditorBtn" disabled>✂ Right Editor</button>
             <button class="btn accent sm" id="previewDownload1080Btn" disabled>⬇ Download 1080p MP4</button>
             <button class="btn green sm" id="previewDownload4kBtn" disabled>⬇ 4K MP4</button>
           </div>

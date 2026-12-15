@@ -38,9 +38,16 @@
         sfx: __STORY_SFX_JSON__
     };
 
+    const FORMAT_PRESETS = Object.freeze({
+        '9:16': { label: '9:16 (Reels / Shorts)', vW: 360, vH: 640, pW: 720, pH: 1280, hdW: 1080, hdH: 1920, uhdW: 2160, uhdH: 3840 },
+        '16:9': { label: '16:9 (YouTube Wide)',   vW: 640, vH: 360, pW: 1280, pH: 720, hdW: 1920, hdH: 1080, uhdW: 3840, uhdH: 2160 },
+        '1:1':  { label: '1:1 (Square)',          vW: 480, vH: 480, pW: 960, pH: 960,  hdW: 1080, hdH: 1080, uhdW: 2160, uhdH: 2160 },
+        '4:5':  { label: '4:5 (Feed Portrait)',   vW: 400, vH: 500, pW: 800, pH: 1000, hdW: 1080, hdH: 1350, uhdW: 2160, uhdH: 2700 }
+    });
+
     const QUALITY_PRESETS = Object.freeze({
-        '1080p': { width: 1080, height: 1920, bitrate: 10_000_000, label: '1080p Full HD' },
-        '4k':    { width: 2160, height: 3840, bitrate: 24_000_000, label: '4K Ultra HD' }
+        '1080p': { bitrate: 10_000_000, label: '1080p Full HD' },
+        '4k':    { bitrate: 24_000_000, label: '4K Ultra HD' }
     });
 
     // =========================================================================
@@ -48,6 +55,7 @@
     // =========================================================================
     const studioState = {
         activeTab: 'video',          // 'video' | 'audio' | 'subtitles'
+        aspectRatio: __DEFAULT_ASPECT_JSON__ || '9:16',
         selectedClipUid: (STORY.clips[0] && STORY.clips[0].uid) || 'c_1',
         timelineZoomPx: 46,          // Pixels per second on InShot timeline
         audioEnabled: true,
@@ -57,12 +65,26 @@
         audioTrimStart: 0.0,         // 0.0s to 15.0s
         lang: __DEFAULT_LANG_JSON__, // 'hinglish' | 'hindi' | 'english'
         subtitleStyle: 'refBold',    // 'refBold' | 'karaoke' | 'yellowBox'
-        subtitleYPercent: 74,        // 14% to 86%
-        subtitleFontSize: 23,        // 14px to 28px
+        subtitleYPercent: 76,        // 14% to 88%
+        subtitleFontSize: 22,        // 14px to 28px
         subtitleBgPill: false,
-        subtitleEnabled: true,
-        hasUserDraggedPanel: false
+        subtitleEnabled: true
     };
+
+    function getCurrentFormat() {
+        return FORMAT_PRESETS[studioState.aspectRatio] || FORMAT_PRESETS['9:16'];
+    }
+
+    function getQualityConfig(qKey) {
+        const fmt = getCurrentFormat();
+        const is4k = qKey === '4k';
+        return {
+            width: is4k ? fmt.uhdW : fmt.hdW,
+            height: is4k ? fmt.uhdH : fmt.hdH,
+            bitrate: QUALITY_PRESETS[is4k ? '4k' : '1080p'].bitrate,
+            label: QUALITY_PRESETS[is4k ? '4k' : '1080p'].label
+        };
+    }
 
     let uidCounter = 300;
     const nextUid = prefix => `${prefix}_${++uidCounter}`;
@@ -145,20 +167,24 @@
         <option value="english" ${studioState.lang === 'english' ? 'selected' : ''}>English</option>
     `;
 
+    const aspectSelHtml = Object.entries(FORMAT_PRESETS)
+        .map(([k, v]) => `<option value="${k}" ${studioState.aspectRatio === k ? 'selected' : ''}>${escapeHtml(v.label)}</option>`)
+        .join('');
+
     shadow.innerHTML = `
         <style>
             * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Devanagari", sans-serif; }
-            .ad-backdrop { position: fixed; inset: 0; background: rgba(6, 9, 15, 0.92); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 2147483646; transition: padding 0.2s ease; }
-            @media (min-width: 880px) {
-                .ad-backdrop.panel-docked-right { justify-content: flex-start; padding-left: 20px; }
-            }
-            .ad-card { position: relative; width: min(350px, 90vw); aspect-ratio: 9 / 16; max-height: 92vh; background: #0f172a; border: 1px solid rgba(255,255,255,0.22); border-radius: 20px; overflow: hidden; box-shadow: 0 28px 70px rgba(0,0,0,0.92); color: #f8fafc; user-select: none; flex-shrink: 0; }
+            .ad-backdrop { position: fixed; inset: 0; background: #06090f; display: flex; align-items: stretch; justify-content: space-between; padding: 0; z-index: 2147483646; overflow: hidden; }
+            .preview-stage-wrap { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 14px; overflow: auto; }
+            .ad-card { position: relative; width: min(350px, 92%); aspect-ratio: 9 / 16; max-height: 92vh; background: #0f172a; border: 1px solid rgba(255,255,255,0.22); border-radius: 18px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,0.88); color: #f8fafc; user-select: none; flex-shrink: 0; transition: width 0.2s ease; }
+            .ad-card.is-wide { width: min(560px, 96%); max-height: 82vh; }
+            .ad-card.is-square { width: min(440px, 92%); max-height: 86vh; }
             .ad-card.drag-over { outline: 3px dashed #22c55e; outline-offset: -6px; }
             canvas#previewCanvas { width: 100%; height: 100%; display: block; cursor: pointer; }
             .hover-hud { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; opacity: 0; pointer-events: none; transition: opacity 0.2s ease; z-index: 4; }
-            .ad-card:hover .hover-hud, .ad-card.is-paused .hover-hud, .ad-card.settings-open .hover-hud { opacity: 1; }
+            .ad-card:hover .hover-hud, .ad-card.is-paused .hover-hud { opacity: 1; }
             .ad-card.is-ended .hover-hud { opacity: 0 !important; pointer-events: none !important; }
-            .hud-top { background: linear-gradient(180deg, rgba(9,13,22,0.92) 0%, rgba(9,13,22,0) 100%); padding: 12px 10px 26px; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+            .hud-top { background: linear-gradient(180deg, rgba(9,13,22,0.92) 0%, rgba(9,13,22,0) 100%); padding: 10px 10px 24px; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
             .badge-top { background: rgba(15,23,42,0.92); border: 1px solid rgba(255,255,255,0.2); color: #fbbf24; font-size: 9.5px; font-weight: 800; padding: 5px 7px; border-radius: 7px; white-space: nowrap; }
             .live-spd-chip { background: rgba(15,23,42,0.92); border: 1px solid rgba(56,189,248,0.45); color: #38bdf8; font-size: 9.5px; font-weight: 800; padding: 4px 6px; border-radius: 6px; }
             .live-spd-chip.fast { color: #fb7185; border-color: #fb7185; }
@@ -170,7 +196,7 @@
             .ctrl-btn.audio-tag.loaded { color: #4ade80; border-color: rgba(74,222,128,0.6); }
             .ctrl-btn.hd-tag { color: #38bdf8; border-color: rgba(56,189,248,0.5); }
             .ctrl-btn.studio-tag { color: #4ade80; border-color: rgba(74,222,128,0.45); }
-            .hud-bottom { background: linear-gradient(0deg, rgba(9,13,22,0.94) 0%, rgba(9,13,22,0.6) 65%, rgba(9,13,22,0) 100%); padding: 28px 14px 12px; display: flex; flex-direction: column; gap: 7px; pointer-events: auto; }
+            .hud-bottom { background: linear-gradient(0deg, rgba(9,13,22,0.94) 0%, rgba(9,13,22,0.6) 65%, rgba(9,13,22,0) 100%); padding: 24px 14px 12px; display: flex; flex-direction: column; gap: 7px; pointer-events: auto; }
             .meta-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
             .ad-title { font-size: 12px; font-weight: 700; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
             .timer-pill { flex-shrink: 0; font-size: 11px; font-weight: 700; color: #cbd5e1; font-variant-numeric: tabular-nums; }
@@ -181,10 +207,13 @@
             .center-status { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(15,23,42,0.88); border: 1px solid rgba(255,255,255,0.25); color: #fff; font-size: 14px; font-weight: 800; padding: 10px 18px; border-radius: 99px; opacity: 0; pointer-events: none; z-index: 3; }
             .ad-card.is-paused:not(.is-ended) .center-status { opacity: 1; }
 
-            .studio-drawer { position: fixed; top: 20px; right: 16px; width: min(470px, 95vw); max-height: 92vh; background: #0c101d; border: 1px solid rgba(74,222,128,0.45); border-radius: 16px; box-shadow: 0 24px 64px rgba(0,0,0,0.92); display: none; flex-direction: column; overflow: hidden; z-index: 2147483647; color: #f8fafc; }
+            /* DOCKED RIGHT-SIDE INSHOT EDITOR BAR */
+            .studio-drawer { width: min(440px, 46vw); height: 100vh; flex-shrink: 0; background: #0c101d; border-left: 1px solid rgba(74,222,128,0.35); display: none; flex-direction: column; overflow: hidden; color: #f8fafc; }
             .studio-drawer.is-open { display: flex; }
-            .drawer-hdr { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 800; color: #4ade80; background: #13192b; border-bottom: 1px solid rgba(255,255,255,0.14); padding: 9px 12px; cursor: grab; user-select: none; }
-            .drawer-hdr:active { cursor: grabbing; }
+            @media (max-width: 820px) {
+                .studio-drawer { position: fixed; inset: 0 0 0 auto; width: min(410px, 95vw); z-index: 2147483647; box-shadow: -14px 0 44px rgba(0,0,0,0.85); }
+            }
+            .drawer-hdr { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 800; color: #4ade80; background: #13192b; border-bottom: 1px solid rgba(255,255,255,0.14); padding: 10px 12px; user-select: none; }
             .hdr-meta { font-size: 10px; color: #fbbf24; background: rgba(251,191,36,0.14); border: 1px solid rgba(251,191,36,0.35); padding: 2px 7px; border-radius: 99px; margin-left: 6px; }
             .drawer-close { background: rgba(30,41,59,0.9); border: 1px solid rgba(255,255,255,0.18); color: #cbd5e1; width: 24px; height: 24px; border-radius: 6px; font-size: 12px; cursor: pointer; }
             .drawer-close:hover { background: #ef4444; color: #fff; }
@@ -194,7 +223,7 @@
             .tab-btn:hover { background: rgba(30,41,59,0.65); color: #f8fafc; }
             .tab-btn.active { background: #1e293b; border-color: #38bdf8; color: #38bdf8; }
 
-            .tab-pane { display: none; padding: 10px 12px; flex-direction: column; gap: 9px; overflow-y: auto; max-height: calc(92vh - 84px); }
+            .tab-pane { display: none; padding: 10px 12px; flex-direction: column; gap: 9px; overflow-y: auto; flex: 1; min-height: 0; }
             .tab-pane.active { display: flex; }
 
             .inshot-box { background: #070a12; border: 1px solid rgba(255,255,255,0.16); border-radius: 11px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
@@ -274,24 +303,16 @@
             .sub-line-txt { width: 100%; background: #1e293b; border: 1px solid rgba(255,255,255,0.18); color: #f8fafc; font-size: 11px; font-weight: 600; padding: 5px 7px; border-radius: 6px; resize: none; line-height: 1.3; }
             .sub-line-txt:focus { outline: none; border-color: #4ade80; }
 
-            .end-screen { position: absolute; inset: 0; background: rgba(9,13,22,0.92); backdrop-filter: blur(8px); display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 22px; gap: 9px; z-index: 6; }
+            .end-screen { position: absolute; inset: 0; background: rgba(9,13,22,0.78); backdrop-filter: blur(6px); display: none; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 22px; gap: 11px; z-index: 6; }
             .ad-card.is-ended .end-screen { display: flex; }
-            .close-x { position: absolute; top: 14px; right: 14px; background: rgba(30,41,59,0.9); border: 1px solid rgba(255,255,255,0.22); color: #cbd5e1; width: 30px; height: 30px; border-radius: 50%; font-size: 14px; cursor: pointer; }
-            .close-x:hover { background: #ef4444; color: #fff; }
             .end-badge { background: rgba(34,197,94,0.18); border: 1px solid rgba(34,197,94,0.45); color: #4ade80; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 99px; }
             .end-title { font-size: 15px; font-weight: 800; color: #f8fafc; }
             .end-sub { font-size: 11px; color: #cbd5e1; }
-            .quality-switch { display: flex; gap: 8px; width: 100%; max-width: 250px; background: rgba(15,23,42,0.92); padding: 4px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.15); }
-            .q-pill { flex: 1; background: transparent; border: none; color: #94a3b8; font-size: 11.5px; font-weight: 800; padding: 7px 6px; border-radius: 7px; cursor: pointer; }
-            .q-pill.active { background: #2563eb; color: #fff; }
-            .download-btn { width: 100%; max-width: 250px; background: linear-gradient(135deg, #f59e0b, #ea580c); border: none; color: #fff; font-size: 13px; font-weight: 800; padding: 11px 16px; border-radius: 12px; cursor: pointer; }
-            .download-btn:disabled { opacity: 0.78; cursor: wait; }
-            .srt-btn { width: 100%; max-width: 250px; background: #15803d; border: none; color: #fff; font-size: 12px; font-weight: 800; padding: 9px 14px; border-radius: 10px; cursor: pointer; }
-            .replay-btn { width: 100%; max-width: 250px; background: rgba(30,41,59,0.9); border: 1px solid rgba(255,255,255,0.22); color: #e2e8f0; font-size: 12px; font-weight: 700; padding: 8px 16px; border-radius: 12px; cursor: pointer; }
-            .validation-note { font-size: 10px; color: #38bdf8; min-height: 14px; }
+            .replay-btn { width: 100%; max-width: 210px; background: linear-gradient(135deg, #2563eb, #1d4ed8); border: none; color: #fff; font-size: 13px; font-weight: 800; padding: 10px 16px; border-radius: 12px; cursor: pointer; }
         </style>
         <div class="ad-backdrop" id="adBackdrop">
-            <div class="ad-card" id="adCard">
+            <div class="preview-stage-wrap">
+              <div class="ad-card" id="adCard">
                 <canvas id="previewCanvas"></canvas>
                 <input type="file" id="audioFileInput" accept="audio/*,video/*" style="display:none" />
                 <div class="center-status">⏸ Paused</div>
@@ -320,28 +341,21 @@
                     </div>
                 </div>
                 <div class="end-screen">
-                    <button class="close-x" id="closeBtn">✕</button>
                     <span class="end-badge" id="endBadgeText">✓ Full Video Complete • ${safeHandleHtml}</span>
                     <div class="end-title">${safeTitleHtml}</div>
-                    <div class="end-sub" id="endResInfo">30 FPS • 1080×1920 (Standard MP4)</div>
-                    <div class="quality-switch">
-                        <button class="q-pill active" id="q1080Btn">1080p Full HD</button>
-                        <button class="q-pill" id="q4kBtn">4K Ultra HD</button>
-                    </div>
-                    <button class="download-btn" id="downloadBtn">⬇ Export & Download 1080p MP4</button>
-                    <button class="srt-btn" id="downloadSrtEndBtn">⬇ Download .SRT File</button>
+                    <div class="end-sub" id="endResInfo">Use top bar to export MP4</div>
                     <button class="replay-btn" id="replayBtn">↻ Watch Again</button>
-                    <div class="validation-note" id="validationNote"></div>
                 </div>
+              </div>
             </div>
 
-            <div class="studio-drawer" id="studioDrawer">
+            <div class="studio-drawer is-open" id="studioDrawer">
                 <div class="drawer-hdr" id="drawerDragHeader">
                     <div>
-                        <span>✥ InShot Studio</span>
+                        <span>✂ InShot Studio</span>
                         <span class="hdr-meta" id="hdrDurationPill">Total: 17.5s</span>
                     </div>
-                    <button class="drawer-close" id="drawerCloseBtn" title="Close panel">✕</button>
+                    <button class="drawer-close" id="drawerCloseBtn" title="Hide editor sidebar">✕</button>
                 </div>
 
                 <div class="col-tabs">
@@ -351,6 +365,12 @@
                 </div>
 
                 <div class="tab-pane active" id="pane_video">
+                    <div class="section-card">
+                        <div class="card-title"><span>📐 Video Aspect Ratio / Format</span></div>
+                        <div class="field">
+                            <select id="aspectRatioSel">${aspectSelHtml}</select>
+                        </div>
+                    </div>
                     <div class="inshot-box">
                         <div class="inshot-top-bar">
                             <span>Multi-Track Timeline (Tap to Scrub / Select Clip)</span>
@@ -522,12 +542,24 @@
 
     const previewCanvas = $('previewCanvas');
     const previewCtx = previewCanvas.getContext('2d', { alpha: false });
-    const PREVIEW_W = 720, PREVIEW_H = 1280;
-    previewCanvas.width = PREVIEW_W;
-    previewCanvas.height = PREVIEW_H;
+    const stageCanvas = document.createElement('canvas');
+    stageCanvas.width = 360;
+    stageCanvas.height = 640;
+    const stageCtx = stageCanvas.getContext('2d', { alpha: false });
 
     const exportCanvas = document.createElement('canvas');
     const exportCtx = exportCanvas.getContext('2d', { alpha: false });
+
+    function applyAspectRatioUI() {
+        const fmt = getCurrentFormat();
+        previewCanvas.width = fmt.pW;
+        previewCanvas.height = fmt.pH;
+        adCard.style.aspectRatio = `${fmt.vW} / ${fmt.vH}`;
+        adCard.classList.toggle('is-wide', fmt.vW > fmt.vH);
+        adCard.classList.toggle('is-square', fmt.vW === fmt.vH);
+        if ($('aspectRatioSel')) $('aspectRatioSel').value = studioState.aspectRatio;
+    }
+    applyAspectRatioUI();
 
     function notifyParent(type, payload = {}) {
         try {
@@ -1222,7 +1254,7 @@ __RENDER_SCENES_JS__
         return lines;
     }
 
-    function drawEditableSubtitles(ctx, videoT) {
+    function drawEditableSubtitles(ctx, videoT, vW = 360, vH = 640) {
         if (!studioState.subtitleEnabled) return;
 
         const beat = STORY.beats.find(b => videoT >= b.start && videoT < b.end);
@@ -1236,14 +1268,14 @@ __RENDER_SCENES_JS__
         const age = videoT - beat.start;
         const activeWordIdx = Math.min(words.length - 1, Math.floor((age / dur) * words.length));
 
-        const posY = (studioState.subtitleYPercent / 100) * 640;
-        const fs = studioState.subtitleFontSize;
+        const posY = (studioState.subtitleYPercent / 100) * vH;
+        const fs = vW > vH ? Math.max(16, Math.round(studioState.subtitleFontSize * 0.9)) : studioState.subtitleFontSize;
 
         ctx.save();
-        ctx.translate(180, posY);
+        ctx.translate(vW * 0.5, posY);
         ctx.font = `900 ${fs}px "Segoe UI", "Noto Sans Devanagari", Impact, sans-serif`;
 
-        const allLines = wrapLines(ctx, words, 304);
+        const allLines = wrapLines(ctx, words, Math.max(260, vW - 56));
         let activeLine = 0;
         allLines.forEach((ln, i) => {
             if (ln.some(tk => tk.idx === activeWordIdx)) activeLine = i;
@@ -1260,7 +1292,7 @@ __RENDER_SCENES_JS__
         const firstY = visLines.length === 1 ? 0 : -(visLines.length - 1) * lineStep * 0.5;
 
         if (studioState.subtitleStyle === 'yellowBox') {
-            const boxW = Math.min(336, maxLineW + 28);
+            const boxW = Math.min(vW - 24, maxLineW + 28);
             const boxH = visLines.length === 1 ? (fs + 18) : (visLines.length * lineStep + 14);
             ctx.fillStyle = '#eab308';
             ctx.strokeStyle = '#14100c';
@@ -1282,7 +1314,7 @@ __RENDER_SCENES_JS__
             });
         } else {
             if (studioState.subtitleBgPill) {
-                const pillW = Math.min(338, maxLineW + 24);
+                const pillW = Math.min(vW - 22, maxLineW + 24);
                 const pillH = visLines.length * lineStep + 12;
                 ctx.fillStyle = 'rgba(9, 13, 22, 0.68)';
                 ctx.beginPath();
@@ -1315,11 +1347,30 @@ __RENDER_SCENES_JS__
 
     function renderCompositeFrame(ctx, targetW, targetH, videoElapsedSec, cueState) {
         if (cueState) triggerLiveAudioCues(videoElapsedSec, cueState);
-        const scale = targetW / 360;
+        const fmt = getCurrentFormat();
+        const scale = targetW / fmt.vW;
+
         ctx.save();
         ctx.scale(scale, scale);
-        renderActiveClipAtVideoTime(ctx, videoElapsedSec);
-        drawEditableSubtitles(ctx, videoElapsedSec);
+
+        if (fmt.vW === 360 && fmt.vH === 640) {
+            renderActiveClipAtVideoTime(ctx, videoElapsedSec);
+        } else {
+            stageCtx.clearRect(0, 0, 360, 640);
+            renderActiveClipAtVideoTime(stageCtx, videoElapsedSec);
+            const srcH = fmt.vW > fmt.vH ? 465 : 590;
+            const fitScale = fmt.vH / srcH;
+            const dstW = 360 * fitScale;
+            const dstX = (fmt.vW - dstW) * 0.5;
+            if (dstX > 0) {
+                ctx.drawImage(stageCanvas, 0, 0, 4, srcH, 0, 0, dstX + 2, fmt.vH);
+                ctx.drawImage(stageCanvas, 356, 0, 4, srcH, dstX + dstW - 2, 0, dstX + 2, fmt.vH);
+            }
+            ctx.drawImage(stageCanvas, 0, 0, 360, srcH, dstX, 0, dstW, fmt.vH);
+            drawZuppoWatermark(ctx, fmt.vW * 0.5, fmt.vH - 18);
+        }
+
+        drawEditableSubtitles(ctx, videoElapsedSec, fmt.vW, fmt.vH);
         ctx.restore();
     }
 
@@ -1504,7 +1555,8 @@ __RENDER_SCENES_JS__
         adCard.classList.remove('is-ended');
         liveCue.triggered.clear();
         if (loadedAudioBuffer && !isPaused) playLoadedBufferFrom(elapsed);
-        renderCompositeFrame(previewCtx, PREVIEW_W, PREVIEW_H, elapsed, liveCue);
+        const fmt = getCurrentFormat();
+        renderCompositeFrame(previewCtx, fmt.pW, fmt.pH, elapsed, liveCue);
         updateHUD();
         updateInShotPlayheadUI();
     }
@@ -1664,33 +1716,8 @@ __RENDER_SCENES_JS__
     }
 
     // =========================================================================
-    // 10. DRAGGABLE PANEL & 3-COLUMN TAB SWITCHING
+    // 10. DOCKED RIGHT-SIDEBAR EDITOR & 3-COLUMN TAB SWITCHING
     // =========================================================================
-    let isDraggingPanel = false, dragOffX = 0, dragOffY = 0;
-
-    drawerDragHeader.addEventListener('mousedown', e => {
-        if (e.target.closest('button')) return;
-        isDraggingPanel = true;
-        studioState.hasUserDraggedPanel = true;
-        const rect = studioDrawer.getBoundingClientRect();
-        dragOffX = e.clientX - rect.left;
-        dragOffY = e.clientY - rect.top;
-        studioDrawer.style.right = 'auto';
-        studioDrawer.style.left = `${rect.left}px`;
-        studioDrawer.style.top = `${rect.top}px`;
-        e.preventDefault();
-    });
-
-    window.addEventListener('mousemove', e => {
-        if (!isDraggingPanel) return;
-        const maxLeft = Math.max(8, window.innerWidth - studioDrawer.offsetWidth - 8);
-        const maxTop = Math.max(8, window.innerHeight - 60);
-        studioDrawer.style.left = `${Math.max(8, Math.min(maxLeft, e.clientX - dragOffX))}px`;
-        studioDrawer.style.top = `${Math.max(8, Math.min(maxTop, e.clientY - dragOffY))}px`;
-    });
-
-    window.addEventListener('mouseup', () => { isDraggingPanel = false; });
-
     function switchStudioTab(tabName) {
         studioState.activeTab = tabName;
         shadow.querySelectorAll('.tab-btn').forEach(b => {
@@ -1713,23 +1740,11 @@ __RENDER_SCENES_JS__
     function toggleSettingsPanel(forceState = null) {
         const willOpen = forceState !== null ? forceState : !studioDrawer.classList.contains('is-open');
         studioDrawer.classList.toggle('is-open', willOpen);
-        adCard.classList.toggle('settings-open', willOpen);
-        adBackdrop.classList.toggle('panel-docked-right', willOpen);
 
         if (willOpen) {
             syncSelectedClipInspector();
             renderInShotTimeline();
             renderSubtitleLinesEditor();
-            if (!studioState.hasUserDraggedPanel) {
-                requestAnimationFrame(() => {
-                    const cardRect = adCard.getBoundingClientRect();
-                    const panelW = studioDrawer.offsetWidth || 470;
-                    const idealLeft = Math.min(window.innerWidth - panelW - 14, cardRect.right + 16);
-                    studioDrawer.style.right = 'auto';
-                    studioDrawer.style.left = `${Math.max(12, idealLeft)}px`;
-                    studioDrawer.style.top = `${Math.max(14, cardRect.top)}px`;
-                });
-            }
         }
     }
 
@@ -1933,7 +1948,7 @@ __RENDER_SCENES_JS__
 
     async function exportWithWebCodecsMP4(qKey) {
         if (typeof window.VideoEncoder !== 'function' || typeof window.VideoFrame !== 'function') return null;
-        const preset = QUALITY_PRESETS[qKey];
+        const preset = getQualityConfig(qKey);
         const totalDur = getTotalVideoDuration();
         const totalFrames = Math.max(1, Math.round(totalDur * STORY.fps));
 
@@ -1951,7 +1966,6 @@ __RENDER_SCENES_JS__
         }
         if (!chosenVideoConfig) return null;
 
-        $('downloadBtn').textContent = 'Preparing Audio Track...';
         notifyParent('EXPORT_PROGRESS', { pct: 5, text: 'Preparing audio track...' });
         const offlineAudioBuf = await renderFullOfflineAudioBuffer(44100);
 
@@ -2020,8 +2034,7 @@ __RENDER_SCENES_JS__
 
             if (f % 15 === 0 || f === totalFrames - 1) {
                 const pct = Math.min(100, Math.round(((f + 1) / totalFrames) * 100));
-                const label = `Encoding MP4 (${qKey.toUpperCase()}): ${pct}%`;
-                $('downloadBtn').textContent = label;
+                const label = `Encoding MP4 (${studioState.aspectRatio} • ${qKey.toUpperCase()}): ${pct}%`;
                 notifyParent('EXPORT_PROGRESS', { pct, text: label });
                 await new Promise(r => setTimeout(r, 0));
             }
@@ -2038,7 +2051,7 @@ __RENDER_SCENES_JS__
     }
 
     async function exportWithMediaRecorderFallback(qKey) {
-        const preset = QUALITY_PRESETS[qKey];
+        const preset = getQualityConfig(qKey);
         const totalDur = getTotalVideoDuration();
         exportCanvas.width = preset.width; exportCanvas.height = preset.height;
 
@@ -2069,8 +2082,7 @@ __RENDER_SCENES_JS__
                 const clamped = Math.min(totalDur, el);
                 renderCompositeFrame(exportCtx, preset.width, preset.height, clamped, null);
                 const pct = Math.round((clamped / totalDur) * 100);
-                const label = `Recording WebM (${qKey.toUpperCase()}): ${pct}%`;
-                $('downloadBtn').textContent = label;
+                const label = `Recording WebM (${studioState.aspectRatio} • ${qKey.toUpperCase()}): ${pct}%`;
                 notifyParent('EXPORT_PROGRESS', { pct, text: label });
                 if (el >= totalDur) resolve();
                 else requestAnimationFrame(step);
@@ -2103,8 +2115,7 @@ __RENDER_SCENES_JS__
     async function exportStoryVideo(qKey) {
         if (isExporting) return null;
         isExporting = true;
-        $('q1080Btn').disabled = $('q4kBtn').disabled = $('replayBtn').disabled = $('downloadBtn').disabled = true;
-        $('validationNote').textContent = '';
+        $('replayBtn').disabled = true;
         stopLoadedBufferPlayback();
         if ('speechSynthesis' in window) window.speechSynthesis.cancel();
 
@@ -2117,19 +2128,17 @@ __RENDER_SCENES_JS__
             const check = await verifyVideoBlobPlayable(blob);
             const mb = (blob.size / 1048576).toFixed(1);
             const msg = check.ok ? `✓ Ready (${engineName}): ${check.info} • ${mb} MB` : `⚠ ${check.info}`;
-            $('validationNote').textContent = msg;
             cachedBlob = blob; cachedQuality = qKey;
             notifyParent('EXPORT_DONE', { ext: recordedExt, sizeMb: mb, message: msg });
             return blob;
         } catch (err) {
             const errMsg = `Export Error: ${err.message || 'Encoding failed'}`;
-            $('validationNote').textContent = errMsg;
             notifyParent('EXPORT_ERROR', { message: errMsg });
             return null;
         } finally {
             exportCanvas.width = exportCanvas.height = 2;
             isExporting = false;
-            $('q1080Btn').disabled = $('q4kBtn').disabled = $('replayBtn').disabled = $('downloadBtn').disabled = false;
+            $('replayBtn').disabled = false;
             updateDownloadLabel();
         }
     }
@@ -2137,10 +2146,11 @@ __RENDER_SCENES_JS__
     function saveBlobToDisk(blob, qKey) {
         const totalDur = getTotalVideoDuration().toFixed(1);
         const safeSlug = String(STORY.id || 'video').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 32);
+        const ratioSlug = studioState.aspectRatio.replace(':', 'x');
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.style.display = 'none'; a.href = url;
-        a.download = `${safeSlug}-${studioState.lang}-${totalDur}s-${qKey}.${recordedExt}`;
+        a.download = `${safeSlug}-${ratioSlug}-${studioState.lang}-${totalDur}s-${qKey}.${recordedExt}`;
         document.body.appendChild(a); a.click();
         setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 20000);
     }
@@ -2165,41 +2175,48 @@ __RENDER_SCENES_JS__
         selectedQuality = q;
         const totalDur = getTotalVideoDuration();
         const totalFrames = Math.round(totalDur * STORY.fps);
+        const cfg = getQualityConfig(q);
         $('hudQualityBtn').textContent = q.toUpperCase();
-        $('q1080Btn').classList.toggle('active', q === '1080p');
-        $('q4kBtn').classList.toggle('active', q === '4k');
-        $('endResInfo').textContent = `${totalFrames} Frames • 30 FPS • ${QUALITY_PRESETS[q].width}×${QUALITY_PRESETS[q].height} (Standard MP4)`;
+        $('endResInfo').textContent = `${studioState.aspectRatio} • ${totalFrames} Frames • 30 FPS • ${cfg.width}×${cfg.height}`;
         updateDownloadLabel();
     }
 
     function updateDownloadLabel() {
-        const lbl = selectedQuality === '4k' ? '4K' : '1080p';
-        $('downloadBtn').textContent = (cachedBlob && cachedQuality === selectedQuality)
-            ? `⬇ Save ${lbl} MP4 (${(cachedBlob.size / 1048576).toFixed(1)} MB)`
-            : `⬇ Export & Download ${lbl} MP4`;
+        // Export triggered from parent top bar
     }
 
     function syncAllDurationLabels() {
         const totalDur = getTotalVideoDuration();
-        $('topBadgePill').textContent = `${STORY.handle} • ${totalDur.toFixed(1)}s`;
-        $('hdrDurationPill').textContent = `Total: ${totalDur.toFixed(1)}s`;
+        const cfg = getQualityConfig(selectedQuality);
+        $('topBadgePill').textContent = `${STORY.handle} • ${studioState.aspectRatio} • ${totalDur.toFixed(1)}s`;
+        $('hdrDurationPill').textContent = `${studioState.aspectRatio} • ${totalDur.toFixed(1)}s`;
         $('endBadgeText').textContent = `✓ Full ${totalDur.toFixed(1)}s Video Complete • ${STORY.handle}`;
         const totalFrames = Math.round(totalDur * STORY.fps);
-        $('endResInfo').textContent = `${totalFrames} Frames • 30 FPS • ${QUALITY_PRESETS[selectedQuality].width}×${QUALITY_PRESETS[selectedQuality].height} (Standard MP4)`;
+        $('endResInfo').textContent = `${studioState.aspectRatio} • ${totalFrames} Frames • 30 FPS • ${cfg.width}×${cfg.height}`;
     }
 
     function refreshNow() {
         cachedBlob = cachedQuality = null;
-        $('validationNote').textContent = '';
         const totalDur = getTotalVideoDuration();
         if (elapsed > totalDur) elapsed = totalDur;
         syncAllDurationLabels();
         updateDownloadLabel();
-        renderCompositeFrame(previewCtx, PREVIEW_W, PREVIEW_H, elapsed, null);
+        const fmt = getCurrentFormat();
+        renderCompositeFrame(previewCtx, fmt.pW, fmt.pH, elapsed, null);
         updateHUD();
         updateInShotPlayheadUI();
         highlightCurrentSubtitleRow();
     }
+
+    $('aspectRatioSel').onchange = e => {
+        const val = e.target.value;
+        if (FORMAT_PRESETS[val]) {
+            studioState.aspectRatio = val;
+            applyAspectRatioUI();
+            refreshNow();
+            notifyParent('ASPECT_CHANGED', { aspectRatio: val });
+        }
+    };
 
     $('loadAudioHudBtn').onclick = e => { e.stopPropagation(); $('audioFileInput').click(); };
     $('loadAudioTabBtn').onclick = e => { e.stopPropagation(); $('audioFileInput').click(); };
@@ -2423,7 +2440,6 @@ __RENDER_SCENES_JS__
     $('bgPillChk').onchange = e => { studioState.subtitleBgPill = e.target.checked; refreshNow(); };
     $('subEnableChk').onchange = e => { studioState.subtitleEnabled = e.target.checked; refreshNow(); };
     $('downloadSrtDrawerBtn').onclick = downloadSRTFile;
-    $('downloadSrtEndBtn').onclick = downloadSRTFile;
 
     $('addLineNowBtn').onclick = () => {
         const totalDur = getTotalVideoDuration();
@@ -2448,8 +2464,6 @@ __RENDER_SCENES_JS__
     };
 
     $('hudQualityBtn').onclick = e => { e.stopPropagation(); setQuality(selectedQuality === '1080p' ? '4k' : '1080p'); };
-    $('q1080Btn').onclick = () => setQuality('1080p');
-    $('q4kBtn').onclick = () => setQuality('4k');
 
     $('muteBtn').onclick = e => {
         e.stopPropagation();
@@ -2488,7 +2502,8 @@ __RENDER_SCENES_JS__
         elapsed = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * totalDur;
         liveCue.triggered.clear();
         if (loadedAudioBuffer && !isPaused) playLoadedBufferFrom(elapsed);
-        renderCompositeFrame(previewCtx, PREVIEW_W, PREVIEW_H, elapsed, liveCue);
+        const fmt = getCurrentFormat();
+        renderCompositeFrame(previewCtx, fmt.pW, fmt.pH, elapsed, liveCue);
         updateHUD();
         updateInShotPlayheadUI();
         highlightCurrentSubtitleRow();
@@ -2506,8 +2521,6 @@ __RENDER_SCENES_JS__
         if (blob) saveBlobToDisk(blob, selectedQuality);
     }
 
-    $('downloadBtn').onclick = () => handleDownloadQuality(selectedQuality);
-
     function replayVideo() {
         if (isExporting) return;
         ensureAudio();
@@ -2519,18 +2532,6 @@ __RENDER_SCENES_JS__
         notifyParent('PLAY_STATE', { isPaused: false, isEnded: false });
     }
     $('replayBtn').onclick = replayVideo;
-
-    $('closeBtn').onclick = () => {
-        if (window.__STUDIO_EMBEDDED__) {
-            replayVideo();
-            return;
-        }
-        isAlive = false;
-        stopLoadedBufferPlayback();
-        if ('speechSynthesis' in window) window.speechSynthesis.cancel();
-        if (audioCtx && audioCtx.state !== 'closed') audioCtx.close().catch(() => {});
-        host.remove();
-    };
 
     window.addEventListener('message', e => {
         const msg = e.data;
@@ -2546,6 +2547,10 @@ __RENDER_SCENES_JS__
             toggleSettingsPanel();
         } else if (msg.type === 'DOWNLOAD_SRT') {
             downloadSRTFile();
+        } else if (msg.type === 'SET_ASPECT' && FORMAT_PRESETS[msg.aspectRatio]) {
+            studioState.aspectRatio = msg.aspectRatio;
+            applyAspectRatioUI();
+            refreshNow();
         }
     });
 
@@ -2562,9 +2567,10 @@ __RENDER_SCENES_JS__
         if (!isPaused && !isEnded && !isExporting) {
             elapsed += Math.min(0.1, (now - lastWall) / 1000);
             lastWall = now;
+            const fmt = getCurrentFormat();
             if (elapsed >= totalDur) {
                 elapsed = totalDur;
-                renderCompositeFrame(previewCtx, PREVIEW_W, PREVIEW_H, elapsed, liveCue);
+                renderCompositeFrame(previewCtx, fmt.pW, fmt.pH, elapsed, liveCue);
                 updateHUD();
                 updateInShotPlayheadUI();
                 isEnded = true;
@@ -2572,7 +2578,7 @@ __RENDER_SCENES_JS__
                 adCard.classList.add('is-ended');
                 notifyParent('PLAY_STATE', { isPaused: false, isEnded: true });
             } else {
-                renderCompositeFrame(previewCtx, PREVIEW_W, PREVIEW_H, elapsed, liveCue);
+                renderCompositeFrame(previewCtx, fmt.pW, fmt.pH, elapsed, liveCue);
                 updateHUD();
                 if (studioDrawer.classList.contains('is-open')) {
                     updateInShotPlayheadUI();
@@ -2587,10 +2593,17 @@ __RENDER_SCENES_JS__
 
     syncAllDurationLabels();
     setQuality('1080p');
-    renderCompositeFrame(previewCtx, PREVIEW_W, PREVIEW_H, 0, liveCue);
+    syncSelectedClipInspector();
+    renderInShotTimeline();
+    renderSubtitleLinesEditor();
+    if (window.innerWidth < 820) {
+        toggleSettingsPanel(false);
+    }
+    const initFmt = getCurrentFormat();
+    renderCompositeFrame(previewCtx, initFmt.pW, initFmt.pH, 0, liveCue);
     if (window.__AUTO_AUDIO_URL__) {
         loadAudioFromUrl(window.__AUTO_AUDIO_URL__);
     }
-    notifyParent('READY', { title: STORY.title, duration: getTotalVideoDuration() });
+    notifyParent('READY', { title: STORY.title, duration: getTotalVideoDuration(), aspectRatio: studioState.aspectRatio });
     requestAnimationFrame(animate);
 })();

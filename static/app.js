@@ -339,6 +339,7 @@
       provider,
       model,
       lang: $('storyLangSelect').value,
+      aspect_ratio: $('storyAspectSelect').value,
       target_duration: durVal ? parseFloat(durVal) : null,
       handle: $('storyHandleInput').value.trim() || '@zuppo.ai4',
       use_base_template: useBaseTemplate
@@ -412,6 +413,7 @@
   // 4. RIGHT PREVIEW PANEL & MP4 DOWNLOAD CONTROLS
   // =========================================================================
   function setPreviewToolbarEnabled(enabled) {
+    $('previewAspectSelect').disabled = !enabled;
     $('previewReplayBtn').disabled = !enabled;
     $('previewPlayPauseBtn').disabled = !enabled;
     $('previewEditorBtn').disabled = !enabled;
@@ -421,8 +423,10 @@
 
   function loadPreviewRun(run) {
     state.activeRunId = run.run_id;
+    const ratio = run.aspect_ratio || $('storyAspectSelect').value || '9:16';
     $('previewTitle').textContent = run.title || 'Generated Story Video';
-    $('previewMeta').textContent = `${run.duration || 0}s • 9:16 • ${run.model || run.provider || 'Studio'}`;
+    $('previewMeta').textContent = `${run.duration || 0}s • ${ratio} • ${run.model || run.provider || 'Studio'}`;
+    $('previewAspectSelect').value = ratio;
     $('emptyPreviewState').classList.add('hidden');
     $('exportBar').classList.add('hidden');
 
@@ -439,6 +443,11 @@
       frame.contentWindow.postMessage(msg, '*');
     }
   }
+
+  $('previewAspectSelect').onchange = () => {
+    const ratio = $('previewAspectSelect').value;
+    sendToPreview({ type: 'SET_ASPECT', aspectRatio: ratio });
+  };
 
   $('previewReplayBtn').onclick = () => sendToPreview({ type: 'REPLAY' });
   $('previewPlayPauseBtn').onclick = () => sendToPreview({ type: 'TOGGLE_PAUSE' });
@@ -459,7 +468,9 @@
   window.addEventListener('message', e => {
     const msg = e.data;
     if (!msg || msg.source !== 'zuppo-studio-preview') return;
-    if (msg.type === 'EXPORT_PROGRESS') {
+    if (msg.type === 'ASPECT_CHANGED' && msg.aspectRatio) {
+      $('previewAspectSelect').value = msg.aspectRatio;
+    } else if (msg.type === 'EXPORT_PROGRESS') {
       $('exportBar').classList.remove('hidden');
       $('exportBarText').textContent = msg.text || `Encoding: ${msg.pct || 0}%`;
       $('exportBarFill').style.width = `${msg.pct || 0}%`;
@@ -474,6 +485,90 @@
       $('exportBarFill').style.width = '0%';
     }
   });
+
+  // =========================================================================
+  // 5. HEADER URL EXTRACTOR POPUP (YT / REEL -> VIDEO, AUDIO, STORY)
+  // =========================================================================
+  $('openUrlExtractorBtn').onclick = () => {
+    $('urlExtractorModal').classList.remove('hidden');
+    $('extractUrlInput').focus();
+  };
+  $('closeUrlExtractorBtn').onclick = () => $('urlExtractorModal').classList.add('hidden');
+
+  $('runExtractBtn').onclick = async () => {
+    const url = $('extractUrlInput').value.trim();
+    if (!url) {
+      setStatusLog($('extractStatusLog'), 'Pehle YouTube ya Instagram Reel URL paste karein.', 'error');
+      return;
+    }
+    $('runExtractBtn').disabled = true;
+    setStatusLog($('extractStatusLog'), 'Video download, audio extract aur story transcribe ho rahi hai...');
+
+    try {
+      const res = await apiJson('/api/extract/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url, language: $('extractLangSelect').value })
+      });
+
+      if (res.video_url) {
+        $('extVideoPreview').src = res.video_url;
+        $('extVideoPreview').classList.remove('hidden');
+        $('extDlVideoLink').href = `${res.video_url}?download=1`;
+        $('extDlVideoLink').classList.remove('hidden');
+      }
+
+      const playAud = res.audio_mp3_url || res.audio_wav_url;
+      if (playAud) {
+        $('extAudioPreview').src = playAud;
+        $('extAudioPreview').classList.remove('hidden');
+      }
+      if (res.audio_mp3_url) {
+        $('extDlMp3Link').href = `${res.audio_mp3_url}?download=1`;
+        $('extDlMp3Link').classList.remove('hidden');
+      } else {
+        $('extDlMp3Link').classList.add('hidden');
+      }
+      if (res.audio_wav_url) {
+        $('extDlWavLink').href = `${res.audio_wav_url}?download=1`;
+        $('extDlWavLink').classList.remove('hidden');
+      } else {
+        $('extDlWavLink').classList.add('hidden');
+      }
+
+      $('extStoryTextarea').value = res.transcript_text || '';
+      $('extDlTxtLink').href = `${res.txt_url}?download=1`;
+      $('extDlTxtLink').classList.remove('hidden');
+      $('extDlSrtLink').href = `${res.srt_url}?download=1`;
+      $('extDlSrtLink').classList.remove('hidden');
+
+      if (res.transcribe_error) {
+        setStatusLog($('extractStatusLog'), `Video & Audio ready! Story transcribe note: ${res.transcribe_error}`, 'error');
+      } else {
+        setStatusLog($('extractStatusLog'), `✓ Ready: "${res.title}" (${res.duration}s) — Video, Audio aur Story teeno alag download kar sakte hain.`, 'ok');
+      }
+    } catch (err) {
+      setStatusLog($('extractStatusLog'), `Error: ${err.message}`, 'error');
+    } finally {
+      $('runExtractBtn').disabled = false;
+    }
+  };
+
+  $('extCopyStoryBtn').onclick = async () => {
+    const txt = $('extStoryTextarea').value.trim();
+    if (!txt) return;
+    await navigator.clipboard.writeText(txt);
+    setStatusLog($('extractStatusLog'), '✓ Puri story clipboard mein copy ho gayi!', 'ok');
+  };
+
+  $('extSendToPromptBtn').onclick = () => {
+    const txt = $('extStoryTextarea').value.trim();
+    if (txt) {
+      $('storyPromptInput').value = txt;
+      $('urlExtractorModal').classList.add('hidden');
+      setStatusLog($('promptStatusLog'), '✓ Extracted story prompt mein aa gayi hai — ab format chunkar → dabayein!', 'ok');
+    }
+  };
 
   checkAuthAndBoot();
 })();
