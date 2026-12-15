@@ -535,13 +535,38 @@ def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: di
     return "\n        ".join(branches)
 
 
+def _has_balanced_syntax(js_code: str) -> bool:
+    stack: list[str] = []
+    pairs = {")": "(", "]": "[", "}": "{"}
+    in_str: Optional[str] = None
+    esc = False
+    for ch in js_code:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == in_str:
+                in_str = None
+            continue
+        if ch in {"'", '"', "`"}:
+            in_str = ch
+        elif ch in {"(", "[", "{"}:
+            stack.append(ch)
+        elif ch in pairs:
+            if not stack or stack[-1] != pairs[ch]:
+                return False
+            stack.pop()
+    return not stack and in_str is None
+
+
 def is_render_js_safe(js_code: str) -> bool:
     if not js_code or len(js_code.strip()) < 20:
         return False
     for pat in FORBIDDEN_JS_PATTERNS:
         if re.search(pat, js_code):
             return False
-    return True
+    return _has_balanced_syntax(js_code)
 
 
 def check_js_syntax_with_node(full_js: str) -> tuple[bool, str]:
@@ -564,6 +589,15 @@ def check_js_syntax_with_node(full_js: str) -> tuple[bool, str]:
         return False, str(exc)
 
 
+def _to_float(val: Any, default: float, lo: float, hi: float) -> float:
+    if isinstance(val, (int, float)):
+        num = float(val)
+    else:
+        m = re.search(r"-?\d+(?:\.\d+)?", str(val or ""))
+        num = float(m.group(0)) if m else default
+    return max(lo, min(hi, num))
+
+
 def normalize_and_validate_spec(
     raw: dict[str, Any],
     lang: str = "hinglish",
@@ -572,6 +606,10 @@ def normalize_and_validate_spec(
     aspect_ratio: str = "9:16",
 ) -> dict[str, Any]:
     """Normalize LLM output into a clean, guaranteed-playable Tampermonkey v38 spec."""
+    if isinstance(raw, list):
+        raw = raw[0] if raw and isinstance(raw[0], dict) else {}
+    if not isinstance(raw, dict):
+        raw = {}
     raw_chars = raw.get("characters") if isinstance(raw.get("characters"), dict) else {}
     characters: dict[str, Any] = {}
     for cid, cobj in raw_chars.items():
@@ -590,7 +628,7 @@ def normalize_and_validate_spec(
             scene_templates[clean_k] = {
                 "label": str(v.get("label") or clean_k)[:28],
                 "color": str(v.get("color") or palette[idx % len(palette)]),
-                "defaultDur": max(1.0, min(20.0, float(v.get("defaultDur") or 4.0))),
+                "defaultDur": _to_float(v.get("defaultDur"), 4.0, 1.0, 20.0),
             }
 
     raw_clips = raw.get("clips") if isinstance(raw.get("clips"), list) else []
@@ -598,8 +636,8 @@ def normalize_and_validate_spec(
     for idx, c in enumerate(raw_clips, start=1):
         if not isinstance(c, dict):
             continue
-        sc_type = re.sub(r"[^a-zA-Z0-9_]", "", str(c.get("sceneType") or f"sc_{idx}"))
-        dur = max(0.8, min(25.0, round(float(c.get("srcDuration") or 4.0), 2)))
+        sc_type = re.sub(r"[^a-zA-Z0-9_]", "", str(c.get("sceneType") or f"sc_{idx}")) or f"sc_{idx}"
+        dur = round(_to_float(c.get("srcDuration"), 4.0, 0.8, 25.0), 2)
         if sc_type not in scene_templates:
             scene_templates[sc_type] = {
                 "label": str(c.get("title") or f"Scene {idx}")[:28],
@@ -610,10 +648,10 @@ def normalize_and_validate_spec(
             "uid": f"c_{idx}",
             "sceneType": sc_type,
             "title": str(c.get("title") or scene_templates[sc_type]["label"])[:36],
-            "srcStart": max(0.0, round(float(c.get("srcStart") or 0.0), 2)),
+            "srcStart": round(_to_float(c.get("srcStart"), 0.0, 0.0, 120.0), 2),
             "srcDuration": dur,
-            "speed": max(0.5, min(2.0, float(c.get("speed") or 1.0))),
-            "zoom": max(1.0, min(1.5, float(c.get("zoom") or 1.0))),
+            "speed": _to_float(c.get("speed"), 1.0, 0.5, 2.0),
+            "zoom": _to_float(c.get("zoom"), 1.0, 1.0, 1.5),
         })
 
     if not clips:
@@ -627,8 +665,8 @@ def normalize_and_validate_spec(
     for idx, b in enumerate(raw_beats, start=1):
         if not isinstance(b, dict):
             continue
-        st = max(0.0, round(float(b.get("start") or 0.0), 2))
-        en = max(st + 0.4, round(float(b.get("end") or (st + 2.0)), 2))
+        st = round(_to_float(b.get("start"), 0.0, 0.0, 300.0), 2)
+        en = round(max(st + 0.4, _to_float(b.get("end"), st + 2.0, st + 0.4, 320.0)), 2)
         hinglish = str(b.get("hinglish") or b.get("text") or "").strip()
         hindi = str(b.get("hindi") or hinglish).strip()
         english = str(b.get("english") or hinglish).strip()
@@ -671,7 +709,7 @@ def normalize_and_validate_spec(
             stype = str(s.get("type") or "ting")
             if stype not in allowed_sfx:
                 stype = "ting"
-            at = max(0.0, min(total_dur, round(float(s.get("at") or 0.0), 2)))
+            at = max(0.0, min(total_dur, round(_to_float(s.get("at"), 0.0, 0.0, 300.0), 2)))
             sfx.append({"at": at, "type": stype})
 
     render_js = str(raw.get("renderScenesJs") or "").strip()

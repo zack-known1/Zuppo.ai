@@ -76,9 +76,23 @@
     el.classList.remove('ok', 'error', 'hidden');
     if (mode) el.classList.add(mode);
 
-    const effectiveAutoMs = autoHideMs > 0
-      ? autoHideMs
-      : (isToast && (mode === 'ok' || mode === 'error') ? (mode === 'error' ? 6500 : 4200) : 0);
+    const needsReauth = isToast && mode === 'error' && /oauth|expire|permission|unauthenticated|reconnect/i.test(str);
+    if (needsReauth) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-reconnect-btn';
+      btn.textContent = '🔄 Reconnect Google (1 Click)';
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        savePromptDraft();
+        window.location.href = '/api/auth/google/login?redirect=1&reconsent=1';
+      };
+      el.appendChild(btn);
+    }
+
+    const effectiveAutoMs = needsReauth
+      ? 15000
+      : (autoHideMs > 0 ? autoHideMs : (isToast && (mode === 'ok' || mode === 'error') ? (mode === 'error' ? 6500 : 4200) : 0));
     if (isToast && effectiveAutoMs > 0) {
       toastTimerId = setTimeout(() => {
         el.classList.add('hidden');
@@ -86,9 +100,36 @@
     }
   }
 
+  function savePromptDraft() {
+    try {
+      localStorage.setItem('zuppo_prompt_draft', JSON.stringify({
+        prompt: $('storyPromptInput')?.value || '',
+        aspect: $('storyAspectSelect')?.value || '9:16',
+        lang: $('storyLangSelect')?.value || 'hinglish',
+        dur: $('storyDurationInput')?.value || '',
+        handle: $('storyHandleInput')?.value || '@zuppo.ai4'
+      }));
+    } catch {}
+  }
+
+  function restorePromptDraft() {
+    try {
+      const raw = localStorage.getItem('zuppo_prompt_draft');
+      if (!raw) return;
+      const d = JSON.parse(raw);
+      if (d.prompt && !$('storyPromptInput').value.trim()) $('storyPromptInput').value = d.prompt;
+      if (d.aspect && $('storyAspectSelect')) $('storyAspectSelect').value = d.aspect;
+      if (d.lang && $('storyLangSelect')) $('storyLangSelect').value = d.lang;
+      if (d.dur && $('storyDurationInput')) $('storyDurationInput').value = d.dur;
+      if (d.handle && $('storyHandleInput')) $('storyHandleInput').value = d.handle;
+    } catch {}
+  }
+
   if ($('promptStatusLog')) {
     $('promptStatusLog').onclick = e => {
-      if (e.target.tagName !== 'A') $('promptStatusLog').classList.add('hidden');
+      if (e.target.tagName !== 'A' && !e.target.classList.contains('toast-reconnect-btn')) {
+        $('promptStatusLog').classList.add('hidden');
+      }
     };
   }
 
@@ -111,6 +152,9 @@
 
       if (auth.authenticated && auth.user) {
         await enterStudioWorkspace(auth.user);
+        if (auth.needs_google_reauth) {
+          setStatusLog($('promptStatusLog'), 'Google token expire ho gaya hai — Gemini chalane ke liye 1 click mein dubara connect karein.', 'error');
+        }
       } else {
         showHomeAuthView();
       }
@@ -141,6 +185,10 @@
       avatarEl.textContent = (user.name || user.email || 'M').trim().charAt(0).toUpperCase();
     }
 
+    restorePromptDraft();
+    if ($('storyPromptInput')) {
+      $('storyPromptInput').addEventListener('input', savePromptDraft);
+    }
     await Promise.all([loadModelCatalog(), loadRunsHistory()]);
   }
 
@@ -531,13 +579,13 @@
       if (provider === 'gemini') {
         setStatusLog(
           $('promptStatusLog'),
-          'Gemini ko aapke Google account permission se connect karne ke liye ek baar Logout karke dubara Continue with Google karein (Allow dabakar).',
+          'Gemini ko Google account permission se connect karne ke liye Reconnect dabayein (Allow click karein).',
           'error'
         );
       } else {
         setStatusLog(
           $('promptStatusLog'),
-          `${activeProv ? activeProv.name : provider} connected nahi hai — ⚙ click karke connect karein.`,
+          `${activeProv ? activeProv.name : provider} connected nahi hai — Profile (M) -> API Keys se connect karein.`,
           'error'
         );
       }

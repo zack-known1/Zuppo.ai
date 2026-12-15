@@ -301,6 +301,7 @@ html, body {
   display: flex;
   align-items: center;
   gap: 9px;
+  margin-left: 16px;
 }
 
 .brand-logo {
@@ -981,6 +982,23 @@ input:focus, select:focus {
 .floating-toast.error {
   border-color: rgba(239, 68, 68, 0.65);
   color: #fca5a5;
+}
+
+.toast-reconnect-btn {
+  display: inline-block;
+  margin-left: 8px;
+  background: #2563eb;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.toast-reconnect-btn:hover {
+  background: #1d4ed8;
 }
 
 @keyframes toastSlideUp {

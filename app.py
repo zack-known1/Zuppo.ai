@@ -534,11 +534,19 @@ async def terms_of_service():
 @app.get("/api/auth/status")
 async def api_auth_status(request: Request, response: Response = None):
     user = get_current_user(request)
+    needs_google_reauth = False
     if user:
         tok_rec = get_user_oauth_tokens(user)
-        if tok_rec and tok_rec.get("expires_at", 0) <= time.time() + 120 and tok_rec.get("refresh_token"):
-            await refresh_google_access_token(user["sid"], tok_rec, user=user)
-            maybe_update_oauth_cookie(response, user)
+        if tok_rec:
+            if tok_rec.get("expires_at", 0) <= time.time() + 120:
+                if tok_rec.get("refresh_token"):
+                    ref = await refresh_google_access_token(user["sid"], tok_rec, user=user)
+                    if ref:
+                        maybe_update_oauth_cookie(response, user)
+                    elif not os.environ.get("GEMINI_API_KEY", "").strip():
+                        needs_google_reauth = True
+                elif not os.environ.get("GEMINI_API_KEY", "").strip():
+                    needs_google_reauth = True
     cid, csec, gcp_proj = get_google_oauth_creds()
     redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
     return {
@@ -546,6 +554,7 @@ async def api_auth_status(request: Request, response: Response = None):
         "user": user,
         "google_oauth_configured": bool(cid and csec),
         "google_project_configured": bool(gcp_proj),
+        "needs_google_reauth": needs_google_reauth,
         "redirect_uri": redirect_uri,
     }
 
@@ -812,13 +821,20 @@ def parse_json_from_llm(raw_text: str) -> dict[str, Any]:
     end = cleaned.rfind("}")
     if start != -1 and end != -1:
         cleaned = cleaned[start : end + 1]
-    try:
-        return json.loads(cleaned, strict=False)
-    except json.JSONDecodeError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Model ne valid JSON script return nahi kiya. Dubara run karein ({exc.msg}).",
-        ) from exc
+    cleaned_no_trailing = re.sub(r",\s*([}\]])", r"\1", cleaned)
+    for candidate in (cleaned, cleaned_no_trailing):
+        try:
+            parsed = json.loads(candidate, strict=False)
+            if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
+                return parsed[0]
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            continue
+    raise HTTPException(
+        status_code=502,
+        detail="Model ne valid JSON script return nahi kiya. Dubara → dabayein ya dusra Gemini model chunein.",
+    )
 
 
 async def refresh_google_access_token(
@@ -850,6 +866,13 @@ async def refresh_google_access_token(
             },
         )
         if resp.status_code != 200:
+            # Clear dead refresh token if Google revoked/expired it so next login triggers consent
+            if resp.status_code in {400, 401}:
+                tok["refresh_token"] = ""
+                store[sid] = tok
+                if email_key:
+                    store[email_key] = tok
+                save_tokens_store(store)
             return None
         data = resp.json()
         tok["access_token"] = data["access_token"]
@@ -1013,9 +1036,18 @@ async def _call_gemini_raw(
             )
 
         if resp is not None and resp.status_code == 401 and not api_key:
+            env_fallback_key = os.environ.get("GEMINI_API_KEY", "").strip()
+            if env_fallback_key:
+                r_key = await client.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{candidates[0]}:generateContent",
+                    params={"key": env_fallback_key},
+                    json=payload,
+                )
+                if r_key.status_code == 200:
+                    return r_key.json(), candidates[0]
             raise HTTPException(
                 status_code=401,
-                detail="Google OAuth token expire ho gaya hai (refresh token missing/expired). Profile (M) -> Logout karke dubara 'Continue with Google' se login karein.",
+                detail="Google OAuth token expire ho gaya hai (refresh token missing/expired). Reconnect Google dabayein.",
             )
 
         err_txt = resp.text[:400] if resp is not None else "No response"
@@ -1037,12 +1069,27 @@ def _guess_mime_from_ext(ext: str) -> str:
     }.get(ext.lower(), "application/octet-stream")
 
 
+def _find_ffmpeg_cmd() -> Optional[str]:
+    sys_ff = shutil.which("ffmpeg")
+    if sys_ff:
+        return sys_ff
+    try:
+        import imageio_ffmpeg  # type: ignore
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and Path(exe).exists():
+            return exe
+    except Exception:
+        pass
+    return None
+
+
 def _extract_video_keyframes(video_path: Path, out_dir: Path, max_frames: int = 5) -> list[Path]:
-    if not shutil.which("ffmpeg"):
+    ffmpeg_bin = _find_ffmpeg_cmd()
+    if not ffmpeg_bin:
         return []
     frame_tpl = str(out_dir / "kf_%02d.png")
     cmd = [
-        "ffmpeg", "-nostdin", "-y", "-i", str(video_path),
+        ffmpeg_bin, "-nostdin", "-y", "-i", str(video_path),
         "-vf", "fps=1/2,scale='min(540,iw)':-2",
         "-frames:v", str(max_frames),
         frame_tpl,
@@ -1057,10 +1104,16 @@ def _build_media_parts_for_refs(
     reference_ids: list[str],
     user: dict[str, Any],
     provider: str,
+    force_keyframes: bool = False,
 ) -> list[dict[str, Any]]:
     parts: list[dict[str, Any]] = []
     for ref_id in reference_ids[:6]:
         rdir = safe_run_dir(ref_id)
+        if not (rdir / "ref_meta.json").exists():
+            raise HTTPException(
+                status_code=400,
+                detail="Attached video/image server restart ke baad expire ho gayi hai. File dubara 📎 se attach karein.",
+            )
         meta = verify_dir_owner(rdir, "ref_meta.json", user)
         fpath = rdir / meta["filename"]
         if not fpath.exists():
@@ -1070,7 +1123,7 @@ def _build_media_parts_for_refs(
         raw = fpath.read_bytes()
 
         if kind == "video":
-            if provider == "gemini" and len(raw) <= 18 * 1024 * 1024:
+            if provider == "gemini" and not force_keyframes and len(raw) <= 18 * 1024 * 1024:
                 parts.append({
                     "kind": "video",
                     "mime": mime,
@@ -1078,12 +1131,12 @@ def _build_media_parts_for_refs(
                     "name": meta["filename"],
                 })
                 continue
-            # Extract keyframes if video > 18MB or provider is image-only (Claude / OpenAI / Arena / Grok)
+            # Extract keyframes if video > 18MB, force_keyframes=True, or non-Gemini model
             kfs = _extract_video_keyframes(fpath, rdir, max_frames=5)
             if not kfs:
                 raise HTTPException(
                     status_code=400,
-                    detail="Reference video 18MB se badi hai ya is model par video keyframes extract nahi ho sake. Gemini chunein ya chhota clip/screenshot upload karein.",
+                    detail="Video se keyframes extract nahi ho sake (video 18MB se chhoti rakhein ya video ke screenshot attach karein).",
                 )
             for kf in kfs:
                 parts.append({
@@ -1104,6 +1157,17 @@ def _build_media_parts_for_refs(
     return parts
 
 
+def _extract_gemini_text(data: dict[str, Any]) -> str:
+    cands = data.get("candidates") or []
+    if not cands:
+        raise HTTPException(status_code=502, detail="Gemini ne khali response diya (prompt ya media dubara try karein).")
+    parts = (cands[0].get("content") or {}).get("parts") or []
+    txt = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
+    if not txt.strip():
+        raise HTTPException(status_code=502, detail="Gemini response mein text nahi mila. Dubara → dabayein.")
+    return txt
+
+
 async def call_connected_model(
     provider: str,
     model: str,
@@ -1111,6 +1175,7 @@ async def call_connected_model(
     user_msg: str,
     user: dict[str, Any],
     media_parts: Optional[list[dict[str, Any]]] = None,
+    reference_ids: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     conn = get_provider_connection(provider, user)
     api_key = conn["api_key"]
@@ -1119,17 +1184,26 @@ async def call_connected_model(
     media_list = media_parts or []
 
     if provider == "gemini":
-        gem_parts: list[dict[str, Any]] = [{"text": user_msg}]
-        for mp in media_list:
-            gem_parts.append({"inline_data": {"mime_type": mp["mime"], "data": mp["b64"]}})
-        payload = {
-            "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": gem_parts}],
-            "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json"},
-        }
-        data, _used = await _call_gemini_raw(use_model, payload, user)
-        text = data["candidates"][0]["content"]["parts"][0]["text"]
-        return parse_json_from_llm(text)
+        def _gem_payload(mp_list: list[dict[str, Any]]) -> dict[str, Any]:
+            gp: list[dict[str, Any]] = [{"text": user_msg}]
+            for mp in mp_list:
+                gp.append({"inline_data": {"mime_type": mp["mime"], "data": mp["b64"]}})
+            return {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"role": "user", "parts": gp}],
+                "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json"},
+            }
+
+        try:
+            data, _used = await _call_gemini_raw(use_model, _gem_payload(media_list), user)
+        except HTTPException as exc:
+            has_video_mp = any(mp.get("kind") == "video" for mp in media_list)
+            if exc.status_code == 400 and has_video_mp and reference_ids:
+                kf_parts = _build_media_parts_for_refs(reference_ids, user, "gemini", force_keyframes=True)
+                data, _used = await _call_gemini_raw(use_model, _gem_payload(kf_parts), user)
+            else:
+                raise
+        return parse_json_from_llm(_extract_gemini_text(data))
 
     async with httpx.AsyncClient(timeout=120.0) as client:
 
@@ -1286,7 +1360,15 @@ async def api_studio_generate(req: GenerateVideoReq, user: dict = Depends(requir
             handle,
             has_media=bool(media_parts),
         )
-        ai_raw = await call_connected_model(req.provider, req.model or "", sys_prompt, user_msg, user, media_parts=media_parts)
+        ai_raw = await call_connected_model(
+            req.provider,
+            req.model or "",
+            sys_prompt,
+            user_msg,
+            user,
+            media_parts=media_parts,
+            reference_ids=req.reference_ids,
+        )
         spec = normalize_and_validate_spec(ai_raw, lang=lang, handle=handle, run_id=run_id, aspect_ratio=aspect_ratio)
         provider_used = req.provider
         model_used = (req.model or get_provider_connection(req.provider, user)["model"]).strip()
@@ -1494,17 +1576,15 @@ async def api_extract_from_url(req: ExtractUrlReq, user: dict = Depends(require_
         encoding="utf-8",
     )
 
-    # 1. Download video
+    # 1. Download video (uses ffmpeg if present, otherwise single-stream mp4 so Render never fails)
+    ffmpeg_bin = _find_ffmpeg_cmd()
     out_tpl = str(jdir / "video.%(ext)s")
-    dl_cmd = [
-        *ytdlp,
-        "--no-playlist",
-        "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
-        "--merge-output-format", "mp4",
-        "--write-info-json",
-        "-o", out_tpl,
-        url,
-    ]
+    dl_cmd = [*ytdlp, "--no-playlist", "--no-check-certificates", "--write-info-json"]
+    if ffmpeg_bin:
+        dl_cmd.extend(["--ffmpeg-location", str(Path(ffmpeg_bin).parent), "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", "--merge-output-format", "mp4"])
+    else:
+        dl_cmd.extend(["-f", "b[ext=mp4]/b"])
+    dl_cmd.extend(["-o", out_tpl, url])
     res = _run_subprocess(dl_cmd, timeout=240)
     if res.returncode != 0:
         shutil.rmtree(jdir, ignore_errors=True)
@@ -1530,16 +1610,16 @@ async def api_extract_from_url(req: ExtractUrlReq, user: dict = Depends(require_
         except Exception:
             pass
 
-    # 2. Extract audio (ffmpeg primary, yt-dlp bestaudio fallback)
+    # 2. Extract audio (ffmpeg/imageio-ffmpeg primary, yt-dlp bestaudio fallback)
     audio_mp3: Optional[Path] = None
     audio_wav: Optional[Path] = None
-    if shutil.which("ffmpeg"):
+    if ffmpeg_bin:
         wav_p = jdir / "audio.wav"
         mp3_p = jdir / "audio.mp3"
-        r1 = _run_subprocess(["ffmpeg", "-nostdin", "-y", "-i", str(video_file), "-vn", "-ac", "1", "-ar", "16000", str(wav_p)], timeout=120)
+        r1 = _run_subprocess([ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), "-vn", "-ac", "1", "-ar", "16000", str(wav_p)], timeout=120)
         if r1.returncode == 0 and wav_p.exists():
             audio_wav = wav_p
-        r2 = _run_subprocess(["ffmpeg", "-nostdin", "-y", "-i", str(video_file), "-vn", "-b:a", "128k", str(mp3_p)], timeout=120)
+        r2 = _run_subprocess([ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), "-vn", "-b:a", "128k", str(mp3_p)], timeout=120)
         if r2.returncode == 0 and mp3_p.exists():
             audio_mp3 = mp3_p
     else:
@@ -1593,7 +1673,7 @@ async def api_extract_from_url(req: ExtractUrlReq, user: dict = Depends(require_
             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
         }
         ai_resp, _ = await _call_gemini_raw(MODEL_CATALOG["gemini"]["models"][0], payload, user)
-        raw_txt = ai_resp["candidates"][0]["content"]["parts"][0]["text"]
+        raw_txt = _extract_gemini_text(ai_resp)
         parsed = parse_json_from_llm(raw_txt)
         beats = parsed.get("beats") or []
         transcript_text = (parsed.get("full_story") or "\n".join(str(b.get("text", "")).strip() for b in beats)).strip()
