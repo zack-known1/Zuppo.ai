@@ -112,6 +112,17 @@
     } catch {}
   }
 
+  function autoResizePrompt() {
+    const ta = $('storyPromptInput');
+    if (!ta) return;
+    const maxH = 220;
+    const minH = 46;
+    ta.style.height = 'auto';
+    const nextH = Math.max(minH, Math.min(maxH, ta.scrollHeight));
+    ta.style.height = `${nextH}px`;
+    ta.style.overflowY = ta.scrollHeight > maxH ? 'auto' : 'hidden';
+  }
+
   function restorePromptDraft() {
     try {
       const raw = localStorage.getItem('zuppo_prompt_draft');
@@ -122,6 +133,7 @@
       if (d.lang && $('storyLangSelect')) $('storyLangSelect').value = d.lang;
       if (d.dur && $('storyDurationInput')) $('storyDurationInput').value = d.dur;
       if (d.handle && $('storyHandleInput')) $('storyHandleInput').value = d.handle;
+      autoResizePrompt();
     } catch {}
   }
 
@@ -194,7 +206,14 @@
 
     restorePromptDraft();
     if ($('storyPromptInput')) {
-      $('storyPromptInput').addEventListener('input', savePromptDraft);
+      if (!$('storyPromptInput').dataset.boundResize) {
+        $('storyPromptInput').dataset.boundResize = '1';
+        $('storyPromptInput').addEventListener('input', () => {
+          savePromptDraft();
+          autoResizePrompt();
+        });
+      }
+      autoResizePrompt();
     }
     await Promise.all([loadModelCatalog(), loadRunsHistory()]);
   }
@@ -413,7 +432,7 @@
       if (frame) frame.style.pointerEvents = 'none';
 
       const onMove = mv => {
-        const nextW = Math.max(205, Math.min(480, Math.round(startW + (mv.clientX - startX))));
+        const nextW = Math.max(280, Math.min(520, Math.round(startW + (mv.clientX - startX))));
         sb.style.width = `${nextW}px`;
       };
       const onUp = () => {
@@ -538,6 +557,8 @@
     const key = $('samplePromptSelect').value;
     if (key && SAMPLE_PROMPTS[key]) {
       $('storyPromptInput').value = SAMPLE_PROMPTS[key];
+      savePromptDraft();
+      autoResizePrompt();
     }
     $('samplePromptSelect').value = '';
   };
@@ -836,8 +857,11 @@
 
       if (res.transcribe_error) {
         setStatusLog($('extractStatusLog'), `Video & Audio ready! Story transcribe note: ${res.transcribe_error}`, 'error');
+      } else if (res.has_audio === false) {
+        setStatusLog($('extractStatusLog'), `✓ Ready: "${res.title}" (${res.duration}s) — Is source video mein audio track nahi hai.`, 'ok');
       } else {
-        setStatusLog($('extractStatusLog'), `✓ Ready: "${res.title}" (${res.duration}s) — Video, Audio aur Story teeno alag download kar sakte hain.`, 'ok');
+        const codecInfo = res.audio_codec ? ` • Audio: ${res.audio_codec.toUpperCase()}` : '';
+        setStatusLog($('extractStatusLog'), `✓ Ready: "${res.title}" (${res.duration}s${codecInfo}) — Video, Audio aur Story teeno alag download kar sakte hain.`, 'ok');
       }
     } catch (err) {
       setStatusLog($('extractStatusLog'), `Error: ${err.message}`, 'error');
@@ -857,6 +881,8 @@
     const txt = $('extStoryTextarea').value.trim();
     if (txt) {
       $('storyPromptInput').value = txt;
+      savePromptDraft();
+      autoResizePrompt();
       $('urlExtractorModal').classList.add('hidden');
       setStatusLog($('promptStatusLog'), '✓ Extracted story prompt mein aa gayi hai — ab format chunkar → dabayein!', 'ok');
     }

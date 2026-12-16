@@ -1181,11 +1181,103 @@ def _find_ffmpeg_cmd() -> Optional[str]:
     return None
 
 
+def _find_ffprobe_cmd(ffmpeg_bin: Optional[str] = None) -> Optional[str]:
+    sys_fp = shutil.which("ffprobe")
+    if sys_fp:
+        return sys_fp
+    if ffmpeg_bin:
+        cand = Path(ffmpeg_bin).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+        if cand.exists():
+            return str(cand)
+    if os.name == "nt":
+        winget_dir = Path.home() / "AppData" / "Local" / "Microsoft" / "WinGet" / "Packages"
+        if winget_dir.exists():
+            found = next(winget_dir.glob("*FFmpeg*/*/bin/ffprobe.exe"), None)
+            if found and found.exists():
+                return str(found)
+    return None
+
+
 def _parse_ffmpeg_duration(stderr_txt: str) -> float:
     m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", stderr_txt or "")
     if not m:
         return 0.0
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+
+
+def _inspect_media_streams(
+    media_path: Path,
+    ffmpeg_bin: Optional[str] = None,
+    ffprobe_bin: Optional[str] = None,
+) -> dict[str, Any]:
+    """Inspect video/audio streams and duration using ffprobe, ffmpeg, or MP4 box fallback."""
+    info: dict[str, Any] = {
+        "has_video": False,
+        "has_audio": False,
+        "video_codec": "",
+        "audio_codec": "",
+        "duration": 0.0,
+        "method": "none",
+    }
+    if ffprobe_bin:
+        res = _run_subprocess(
+            [ffprobe_bin, "-v", "quiet", "-print_format", "json", "-show_streams", "-show_format", str(media_path)],
+            timeout=30,
+        )
+        if res.returncode == 0 and res.stdout:
+            try:
+                data = json.loads(res.stdout)
+                for st in data.get("streams") or []:
+                    ctype = st.get("codec_type")
+                    cname = str(st.get("codec_name") or "").lower()
+                    if ctype == "video" and not info["has_video"]:
+                        info["has_video"] = True
+                        info["video_codec"] = cname
+                    elif ctype == "audio" and not info["has_audio"]:
+                        info["has_audio"] = True
+                        info["audio_codec"] = cname
+                fmt_dur = (data.get("format") or {}).get("duration")
+                if fmt_dur:
+                    info["duration"] = float(fmt_dur)
+                info["method"] = "ffprobe"
+                return info
+            except Exception:
+                pass
+
+    if ffmpeg_bin:
+        res = _run_subprocess([ffmpeg_bin, "-hide_banner", "-i", str(media_path)], timeout=30)
+        txt = (res.stderr or "") + "\n" + (res.stdout or "")
+        vm = re.search(r"Stream\s+#\d+:\d+[^\n]*:\s*Video:\s*([a-zA-Z0-9_]+)", txt)
+        am = re.search(r"Stream\s+#\d+:\d+[^\n]*:\s*Audio:\s*([a-zA-Z0-9_]+)", txt)
+        if vm:
+            info["has_video"] = True
+            info["video_codec"] = vm.group(1).lower()
+        if am:
+            info["has_audio"] = True
+            info["audio_codec"] = am.group(1).lower()
+        dur = _parse_ffmpeg_duration(txt)
+        if dur > 0:
+            info["duration"] = dur
+        info["method"] = "ffmpeg"
+        return info
+
+    try:
+        import av  # type: ignore
+        with av.open(str(media_path)) as container:
+            if container.streams.video:
+                info["has_video"] = True
+                info["video_codec"] = str(container.streams.video[0].codec_context.name or "").lower()
+            if container.streams.audio:
+                info["has_audio"] = True
+                info["audio_codec"] = str(container.streams.audio[0].codec_context.name or "").lower()
+            if container.duration:
+                info["duration"] = float(container.duration / av.time_base)
+            info["method"] = "pyav"
+            return info
+    except Exception:
+        pass
+
+    return info
 
 
 def _demux_mp4_aac_and_duration(mp4_path: Path, out_aac: Path) -> tuple[bool, float]:
@@ -1868,12 +1960,17 @@ async def api_extract_from_url(
         encoding="utf-8",
     )
 
-    # 1. Download video (uses ffmpeg if present, otherwise single-stream mp4 so Render never fails)
+    # 1. Download video + audio (preferring browser-compatible H.264 + AAC, merging via FFmpeg)
     ffmpeg_bin = _find_ffmpeg_cmd()
+    ffprobe_bin = _find_ffprobe_cmd(ffmpeg_bin)
     out_tpl = str(jdir / "video.%(ext)s")
     dl_cmd = [*ytdlp, "--no-playlist", "--no-check-certificates", "--write-info-json"]
     if ffmpeg_bin:
-        dl_cmd.extend(["--ffmpeg-location", ffmpeg_bin, "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", "--merge-output-format", "mp4"])
+        dl_cmd.extend([
+            "--ffmpeg-location", ffmpeg_bin,
+            "-f", "bv*[vcodec^=avc]+ba[acodec^=mp4a]/bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b[ext=mp4]/b",
+            "--merge-output-format", "mp4",
+        ])
     else:
         dl_cmd.extend(["-f", "b[ext=mp4]/b"])
     dl_cmd.extend(["-o", out_tpl, url])
@@ -1893,19 +1990,96 @@ async def api_extract_from_url(
 
     title = "Extracted Video"
     duration = 0.0
+    source_expects_audio: Optional[bool] = None
     info_file = next((f for f in jdir.iterdir() if f.name.endswith(".info.json")), None)
     if info_file and info_file.exists():
         try:
             info = json.loads(info_file.read_text(encoding="utf-8"))
             title = str(info.get("title") or title)[:80]
             duration = float(info.get("duration") or 0.0)
+            req_fmts = info.get("requested_formats") or []
+            if req_fmts:
+                source_expects_audio = any(str(f.get("acodec") or "none") != "none" for f in req_fmts)
+            elif info.get("acodec") is not None:
+                source_expects_audio = str(info.get("acodec")) != "none"
+            elif info.get("formats"):
+                source_expects_audio = any(str(f.get("acodec") or "none") != "none" for f in info["formats"])
         except Exception:
             pass
 
-    # 2. Extract audio (ffmpeg -> PyAV -> pure-Python MP4 AAC demux -> yt-dlp bestaudio)
+    probe = await asyncio.to_thread(_inspect_media_streams, video_file, ffmpeg_bin, ffprobe_bin)
+    if duration <= 0.0 and probe["duration"] > 0.0:
+        duration = probe["duration"]
+
+    # If downloaded video lacks audio, try fetching audio stream separately & merging with FFmpeg
+    if not probe["has_audio"] and ffmpeg_bin:
+        sep_tpl = str(jdir / "sep_audio.%(ext)s")
+        await asyncio.to_thread(
+            _run_subprocess,
+            [*ytdlp, "--no-playlist", "--no-check-certificates", "-f", "ba[ext=m4a]/ba[acodec!=none]/ba", "-o", sep_tpl, url],
+            120,
+        )
+        sep_aud = next((f for f in jdir.iterdir() if f.name.startswith("sep_audio.") and f.stat().st_size > 100), None)
+        if sep_aud:
+            merged_p = jdir / "video_merged.mp4"
+            v_codec_args = ["-c:v", "copy"] if probe["video_codec"] in {"h264", "avc1", "hevc", "h265"} else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+            merge_cmd = [
+                ffmpeg_bin, "-nostdin", "-y",
+                "-i", str(video_file), "-i", str(sep_aud),
+                "-map", "0:v:0", "-map", "1:a:0",
+                *v_codec_args, "-c:a", "aac", "-b:a", "192k",
+                "-shortest", "-movflags", "+faststart", str(merged_p),
+            ]
+            rm = await asyncio.to_thread(_run_subprocess, merge_cmd, 180)
+            if rm.returncode == 0 and merged_p.exists() and merged_p.stat().st_size > 1000:
+                m_probe = await asyncio.to_thread(_inspect_media_streams, merged_p, ffmpeg_bin, ffprobe_bin)
+                if m_probe["has_video"] and m_probe["has_audio"]:
+                    final_mp4 = jdir / "video.mp4"
+                    if video_file != final_mp4:
+                        video_file.unlink(missing_ok=True)
+                    merged_p.replace(final_mp4)
+                    video_file = final_mp4
+                    probe = m_probe
+                    if duration <= 0.0 and probe["duration"] > 0.0:
+                        duration = probe["duration"]
+
+    # Ensure container is MP4 and audio codec is universally playable (AAC/MP3)
+    if ffmpeg_bin and probe["has_video"] and probe["has_audio"]:
+        needs_remux = (
+            video_file.suffix.lower() != ".mp4"
+            or probe["audio_codec"] not in {"aac", "mp3", "mp4a"}
+        )
+        if needs_remux:
+            compat_p = jdir / "video_compat.mp4"
+            v_args = ["-c:v", "copy"] if probe["video_codec"] in {"h264", "avc1"} else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+            a_args = ["-c:a", "copy"] if probe["audio_codec"] in {"aac", "mp3", "mp4a"} else ["-c:a", "aac", "-b:a", "192k"]
+            rc = await asyncio.to_thread(
+                _run_subprocess,
+                [ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), *v_args, *a_args, "-movflags", "+faststart", str(compat_p)],
+                180,
+            )
+            if rc.returncode == 0 and compat_p.exists() and compat_p.stat().st_size > 1000:
+                c_probe = await asyncio.to_thread(_inspect_media_streams, compat_p, ffmpeg_bin, ffprobe_bin)
+                if c_probe["has_video"] and c_probe["has_audio"]:
+                    final_mp4 = jdir / "video.mp4"
+                    if video_file != final_mp4:
+                        video_file.unlink(missing_ok=True)
+                    compat_p.replace(final_mp4)
+                    video_file = final_mp4
+                    probe = c_probe
+
+    # Verify final MP4 contains audio if the source was expected to have audio
+    if source_expects_audio is True and not probe["has_audio"]:
+        shutil.rmtree(jdir, ignore_errors=True)
+        raise HTTPException(
+            status_code=500,
+            detail="Extracted video mein audio stream missing hai (FFmpeg merge/verify fail hua). Server par FFmpeg availability check karein.",
+        )
+
+    # 2. Extract standalone audio tracks (FFmpeg -> PyAV -> pure-Python MP4 AAC demux -> yt-dlp fallback)
     audio_mp3: Optional[Path] = None
     audio_wav: Optional[Path] = None
-    if ffmpeg_bin:
+    if ffmpeg_bin and (probe["has_audio"] or probe["method"] == "none"):
         wav_p = jdir / "audio.wav"
         mp3_p = jdir / "audio.mp3"
         m4a_p = jdir / "audio.m4a"
@@ -1914,7 +2088,7 @@ async def api_extract_from_url(
             duration = _parse_ffmpeg_duration(r1.stderr or "")
         if r1.returncode == 0 and wav_p.exists() and wav_p.stat().st_size > 100:
             audio_wav = wav_p
-        r2 = await asyncio.to_thread(_run_subprocess, [ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), "-vn", "-b:a", "128k", str(mp3_p)], 120)
+        r2 = await asyncio.to_thread(_run_subprocess, [ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), "-vn", "-b:a", "192k", str(mp3_p)], 120)
         if r2.returncode == 0 and mp3_p.exists() and mp3_p.stat().st_size > 100:
             audio_mp3 = mp3_p
         else:
@@ -1929,13 +2103,23 @@ async def api_extract_from_url(
             duration = mp4_dur
         if ok_aac and aac_p.exists() and aac_p.stat().st_size > 100:
             audio_mp3 = aac_p
+            probe["has_audio"] = True
+            probe["audio_codec"] = probe["audio_codec"] or "aac"
 
     if not audio_mp3 and not audio_wav:
         aud_tpl = str(jdir / "audio_only.%(ext)s")
-        await asyncio.to_thread(_run_subprocess, [*ytdlp, "--no-playlist", "-f", "ba[ext=m4a]/ba[acodec!=none]/ba", "-o", aud_tpl, url], 120)
+        await asyncio.to_thread(_run_subprocess, [*ytdlp, "--no-playlist", "--no-check-certificates", "-f", "ba[ext=m4a]/ba[acodec!=none]/ba", "-o", aud_tpl, url], 120)
         aud_dl = next((f for f in jdir.iterdir() if f.name.startswith("audio_only.")), None)
         if aud_dl and aud_dl.stat().st_size > 100:
             audio_mp3 = aud_dl
+            probe["has_audio"] = True
+
+    if probe["has_audio"] and not audio_mp3 and not audio_wav:
+        shutil.rmtree(jdir, ignore_errors=True)
+        raise HTTPException(
+            status_code=500,
+            detail="Video mein audio stream hai, lekin standalone audio file extract nahi ho saki.",
+        )
 
     audio_for_ai = audio_mp3 or audio_wav or video_file
     mime_map = {
@@ -2003,6 +2187,9 @@ async def api_extract_from_url(
         "job_id": job_id,
         "title": title,
         "duration": round(duration, 1),
+        "has_audio": probe["has_audio"],
+        "audio_codec": probe["audio_codec"],
+        "video_codec": probe["video_codec"],
         "video_url": f"/api/extract/{job_id}/file/{video_file.name}",
         "audio_mp3_url": f"/api/extract/{job_id}/file/{audio_mp3.name}" if audio_mp3 else None,
         "audio_wav_url": f"/api/extract/{job_id}/file/{audio_wav.name}" if audio_wav else None,
