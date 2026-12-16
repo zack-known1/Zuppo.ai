@@ -1172,7 +1172,191 @@ def _find_ffmpeg_cmd() -> Optional[str]:
             return exe
     except Exception:
         pass
+    if os.name == "nt":
+        winget_dir = Path.home() / "AppData" / "Local" / "Microsoft" / "WinGet" / "Packages"
+        if winget_dir.exists():
+            found = next(winget_dir.glob("*FFmpeg*/*/bin/ffmpeg.exe"), None)
+            if found and found.exists():
+                return str(found)
     return None
+
+
+def _parse_ffmpeg_duration(stderr_txt: str) -> float:
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", stderr_txt or "")
+    if not m:
+        return 0.0
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+
+
+def _demux_mp4_aac_and_duration(mp4_path: Path, out_aac: Path) -> tuple[bool, float]:
+    """Pure-Python fallback to extract AAC audio (ADTS) and duration from an MP4 file."""
+    import struct
+
+    def _iter_boxes(buf: bytes, start: int, end: int):
+        pos = start
+        while pos + 8 <= end:
+            size, btype = struct.unpack(">I4s", buf[pos : pos + 8])
+            hdr = 8
+            if size == 1 and pos + 16 <= end:
+                size = struct.unpack(">Q", buf[pos + 8 : pos + 16])[0]
+                hdr = 16
+            elif size == 0:
+                size = end - pos
+            if size < hdr or pos + size > end:
+                break
+            yield btype, pos + hdr, pos + size
+            pos += size
+
+    def _find_box(buf: bytes, start: int, end: int, target: bytes):
+        for btype, s, e in _iter_boxes(buf, start, end):
+            if btype == target:
+                return s, e
+        return None
+
+    data = mp4_path.read_bytes()
+    moov = _find_box(data, 0, len(data), b"moov")
+    if not moov:
+        return False, 0.0
+
+    dur_sec = 0.0
+    mvhd = _find_box(data, moov[0], moov[1], b"mvhd")
+    if mvhd:
+        ms = mvhd[0]
+        ver = data[ms]
+        if ver == 0 and ms + 20 <= mvhd[1]:
+            ts, dur = struct.unpack(">II", data[ms + 12 : ms + 20])
+            if ts:
+                dur_sec = dur / ts
+        elif ver == 1 and ms + 32 <= mvhd[1]:
+            ts, dur = struct.unpack(">IQ", data[ms + 20 : ms + 32])
+            if ts:
+                dur_sec = dur / ts
+
+    for btype, ts, te in _iter_boxes(data, moov[0], moov[1]):
+        if btype != b"trak":
+            continue
+        mdia = _find_box(data, ts, te, b"mdia")
+        if not mdia:
+            continue
+        hdlr = _find_box(data, mdia[0], mdia[1], b"hdlr")
+        if not hdlr or hdlr[0] + 12 > hdlr[1]:
+            continue
+        if data[hdlr[0] + 8 : hdlr[0] + 12] != b"soun":
+            continue
+        minf = _find_box(data, mdia[0], mdia[1], b"minf")
+        if not minf:
+            continue
+        stbl = _find_box(data, minf[0], minf[1], b"stbl")
+        if not stbl:
+            continue
+
+        stsd = _find_box(data, stbl[0], stbl[1], b"stsd")
+        stsz = _find_box(data, stbl[0], stbl[1], b"stsz")
+        stsc = _find_box(data, stbl[0], stbl[1], b"stsc")
+        stco = _find_box(data, stbl[0], stbl[1], b"stco")
+        co64 = _find_box(data, stbl[0], stbl[1], b"co64")
+        if not (stsd and stsz and stsc and (stco or co64)):
+            continue
+
+        # Parse AudioSpecificConfig from mp4a -> esds
+        obj_type, freq_idx, chan_cfg = 2, 4, 2
+        mp4a = _find_box(data, stsd[0] + 8, stsd[1], b"mp4a")
+        if not mp4a:
+            continue
+        if mp4a[0] + 28 <= mp4a[1]:
+            sr_hi = struct.unpack(">H", data[mp4a[0] + 24 : mp4a[0] + 26])[0]
+            ch_cnt = struct.unpack(">H", data[mp4a[0] + 16 : mp4a[0] + 18])[0]
+            sr_map = {96000: 0, 88200: 1, 64000: 2, 48000: 3, 44100: 4, 32000: 5, 24000: 6, 22050: 7, 16000: 8, 12000: 9, 11025: 10, 8000: 11}
+            if sr_hi in sr_map:
+                freq_idx = sr_map[sr_hi]
+            if 1 <= ch_cnt <= 7:
+                chan_cfg = ch_cnt
+        esds = _find_box(data, mp4a[0] + 28, mp4a[1], b"esds")
+        if esds:
+            es_bytes = data[esds[0] + 4 : esds[1]]
+            idx = 0
+            while idx + 4 < len(es_bytes):
+                if es_bytes[idx] == 0x05:
+                    j = idx + 1
+                    while j < len(es_bytes) and (es_bytes[j] & 0x80) and j - idx < 5:
+                        j += 1
+                    j += 1
+                    if j + 2 <= len(es_bytes):
+                        asc = struct.unpack(">H", es_bytes[j : j + 2])[0]
+                        ot = (asc >> 11) & 0x1F
+                        fi = (asc >> 7) & 0x0F
+                        cc = (asc >> 3) & 0x0F
+                        if 1 <= ot <= 4:
+                            obj_type = ot
+                        if fi <= 12:
+                            freq_idx = fi
+                        if 1 <= cc <= 7:
+                            chan_cfg = cc
+                    break
+                idx += 1
+
+        # Parse stsz
+        sz_s = stsz[0]
+        uni_size, sample_cnt = struct.unpack(">II", data[sz_s + 4 : sz_s + 12])
+        if uni_size > 0:
+            sizes = [uni_size] * sample_cnt
+        else:
+            sizes = list(struct.unpack(f">{sample_cnt}I", data[sz_s + 12 : sz_s + 12 + 4 * sample_cnt]))
+
+        # Parse stco / co64
+        if stco:
+            cnt = struct.unpack(">I", data[stco[0] + 4 : stco[0] + 8])[0]
+            chunk_offsets = list(struct.unpack(f">{cnt}I", data[stco[0] + 8 : stco[0] + 8 + 4 * cnt]))
+        else:
+            cnt = struct.unpack(">I", data[co64[0] + 4 : co64[0] + 8])[0]
+            chunk_offsets = list(struct.unpack(f">{cnt}Q", data[co64[0] + 8 : co64[0] + 8 + 8 * cnt]))
+
+        # Parse stsc
+        sc_cnt = struct.unpack(">I", data[stsc[0] + 4 : stsc[0] + 8])[0]
+        sc_entries = [
+            struct.unpack(">III", data[stsc[0] + 8 + i * 12 : stsc[0] + 20 + i * 12])
+            for i in range(sc_cnt)
+        ]
+
+        out = bytearray()
+        sample_idx = 0
+        profile = max(0, obj_type - 1) & 0x03
+        for ci, off in enumerate(chunk_offsets):
+            chunk_num = ci + 1
+            spc = sc_entries[0][1]
+            for first_chunk, samples_per_chunk, _ in sc_entries:
+                if chunk_num >= first_chunk:
+                    spc = samples_per_chunk
+                else:
+                    break
+            cur_off = off
+            for _ in range(spc):
+                if sample_idx >= len(sizes):
+                    break
+                sz = sizes[sample_idx]
+                sample_idx += 1
+                if sz <= 0 or cur_off + sz > len(data):
+                    cur_off += sz
+                    continue
+                fl = sz + 7
+                adts = bytes([
+                    0xFF,
+                    0xF1,
+                    (profile << 6) | ((freq_idx & 0x0F) << 2) | ((chan_cfg >> 2) & 0x01),
+                    ((chan_cfg & 0x03) << 6) | ((fl >> 11) & 0x03),
+                    (fl >> 3) & 0xFF,
+                    ((fl & 0x07) << 5) | 0x1F,
+                    0xFC,
+                ])
+                out.extend(adts)
+                out.extend(data[cur_off : cur_off + sz])
+                cur_off += sz
+
+        if out:
+            out_aac.write_bytes(bytes(out))
+            return True, dur_sec
+
+    return False, dur_sec
 
 
 def _extract_video_keyframes(video_path: Path, out_dir: Path, max_frames: int = 5) -> list[Path]:
@@ -1689,7 +1873,7 @@ async def api_extract_from_url(
     out_tpl = str(jdir / "video.%(ext)s")
     dl_cmd = [*ytdlp, "--no-playlist", "--no-check-certificates", "--write-info-json"]
     if ffmpeg_bin:
-        dl_cmd.extend(["--ffmpeg-location", str(Path(ffmpeg_bin).parent), "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", "--merge-output-format", "mp4"])
+        dl_cmd.extend(["--ffmpeg-location", ffmpeg_bin, "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", "--merge-output-format", "mp4"])
     else:
         dl_cmd.extend(["-f", "b[ext=mp4]/b"])
     dl_cmd.extend(["-o", out_tpl, url])
@@ -1718,23 +1902,39 @@ async def api_extract_from_url(
         except Exception:
             pass
 
-    # 2. Extract audio (ffmpeg/imageio-ffmpeg primary, yt-dlp bestaudio fallback)
+    # 2. Extract audio (ffmpeg -> PyAV -> pure-Python MP4 AAC demux -> yt-dlp bestaudio)
     audio_mp3: Optional[Path] = None
     audio_wav: Optional[Path] = None
     if ffmpeg_bin:
         wav_p = jdir / "audio.wav"
         mp3_p = jdir / "audio.mp3"
+        m4a_p = jdir / "audio.m4a"
         r1 = await asyncio.to_thread(_run_subprocess, [ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), "-vn", "-ac", "1", "-ar", "16000", str(wav_p)], 120)
-        if r1.returncode == 0 and wav_p.exists():
+        if duration <= 0.0:
+            duration = _parse_ffmpeg_duration(r1.stderr or "")
+        if r1.returncode == 0 and wav_p.exists() and wav_p.stat().st_size > 100:
             audio_wav = wav_p
         r2 = await asyncio.to_thread(_run_subprocess, [ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), "-vn", "-b:a", "128k", str(mp3_p)], 120)
-        if r2.returncode == 0 and mp3_p.exists():
+        if r2.returncode == 0 and mp3_p.exists() and mp3_p.stat().st_size > 100:
             audio_mp3 = mp3_p
-    else:
+        else:
+            r3 = await asyncio.to_thread(_run_subprocess, [ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), "-vn", "-c:a", "copy", str(m4a_p)], 120)
+            if r3.returncode == 0 and m4a_p.exists() and m4a_p.stat().st_size > 100:
+                audio_mp3 = m4a_p
+
+    if not audio_mp3 and not audio_wav and video_file.suffix.lower() in {".mp4", ".m4v", ".mov"}:
+        aac_p = jdir / "audio.aac"
+        ok_aac, mp4_dur = await asyncio.to_thread(_demux_mp4_aac_and_duration, video_file, aac_p)
+        if duration <= 0.0 and mp4_dur > 0.0:
+            duration = mp4_dur
+        if ok_aac and aac_p.exists() and aac_p.stat().st_size > 100:
+            audio_mp3 = aac_p
+
+    if not audio_mp3 and not audio_wav:
         aud_tpl = str(jdir / "audio_only.%(ext)s")
-        await asyncio.to_thread(_run_subprocess, [*ytdlp, "--no-playlist", "-f", "ba[ext=m4a]/ba", "-o", aud_tpl, url], 120)
+        await asyncio.to_thread(_run_subprocess, [*ytdlp, "--no-playlist", "-f", "ba[ext=m4a]/ba[acodec!=none]/ba", "-o", aud_tpl, url], 120)
         aud_dl = next((f for f in jdir.iterdir() if f.name.startswith("audio_only.")), None)
-        if aud_dl:
+        if aud_dl and aud_dl.stat().st_size > 100:
             audio_mp3 = aud_dl
 
     audio_for_ai = audio_mp3 or audio_wav or video_file
@@ -1742,6 +1942,7 @@ async def api_extract_from_url(
         ".mp3": "audio/mpeg",
         ".wav": "audio/wav",
         ".m4a": "audio/mp4",
+        ".aac": "audio/aac",
         ".webm": "audio/webm",
         ".mp4": "video/mp4",
         ".ogg": "audio/ogg",

@@ -810,8 +810,12 @@
       if (playAud) {
         $('extAudioPreview').src = playAud;
         $('extAudioPreview').classList.remove('hidden');
+      } else {
+        $('extAudioPreview').classList.add('hidden');
       }
       if (res.audio_mp3_url) {
+        const extLabel = res.audio_mp3_url.endsWith('.aac') ? 'AAC' : (res.audio_mp3_url.endsWith('.m4a') ? 'M4A' : 'MP3');
+        $('extDlMp3Link').textContent = `⬇ ${extLabel}`;
         $('extDlMp3Link').href = `${res.audio_mp3_url}?download=1`;
         $('extDlMp3Link').classList.remove('hidden');
       } else {
