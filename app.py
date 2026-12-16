@@ -34,7 +34,6 @@ from typing import Any, Optional
 
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -442,12 +441,6 @@ def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None
 # ---------------------------------------------------------------------------
 # Request Schemas
 # ---------------------------------------------------------------------------
-class GoogleOAuthConfigReq(BaseModel):
-    client_id: str = Field(..., min_length=8)
-    client_secret: str = Field(..., min_length=4)
-    project_id: str = Field("", max_length=120)
-
-
 class ConnectModelReq(BaseModel):
     provider: str
     model: Optional[str] = None
@@ -479,8 +472,10 @@ class ExtractUrlReq(BaseModel):
 # ---------------------------------------------------------------------------
 # Routes: Home & Real Google OAuth 2.0 Authentication
 # ---------------------------------------------------------------------------
-@app.get("/")
-async def index():
+@app.api_route("/", methods=["GET", "HEAD"])
+async def index(request: Request):
+    if request.method == "HEAD":
+        return Response(status_code=200, headers={"Cache-Control": "no-store"})
     return FileResponse(str(BASE_DIR / "index.html"), headers={"Cache-Control": "no-store"})
 
 
