@@ -12,7 +12,7 @@ services:
       - key: GOOGLE_CLIENT_SECRET
         sync: false
       - key: GOOGLE_ENABLE_GEMINI_OAUTH
-        value: "1"
+        value: "0"
       - key: GEMINI_API_KEY
         sync: false
       - key: ANTHROPIC_API_KEY

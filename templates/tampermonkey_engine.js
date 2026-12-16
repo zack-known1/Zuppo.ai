@@ -1785,6 +1785,12 @@ __RENDER_SCENES_JS__
         btn.onclick = () => switchStudioTab(btn.dataset.tab);
     });
 
+    function notifyEditorState() {
+        const isOpen = studioDrawer.classList.contains('is-open');
+        const w = isOpen ? Math.round(studioDrawer.getBoundingClientRect().width) : 0;
+        notifyParent('EDITOR_STATE', { open: isOpen, width: w });
+    }
+
     function toggleSettingsPanel(forceState = null) {
         const willOpen = forceState !== null ? forceState : !studioDrawer.classList.contains('is-open');
         studioDrawer.classList.toggle('is-open', willOpen);
@@ -1795,6 +1801,7 @@ __RENDER_SCENES_JS__
             renderInShotTimeline();
             renderSubtitleLinesEditor();
         }
+        notifyEditorState();
     }
 
     // Drag to resize right-side Editor width (kam/zyada width)
@@ -1809,17 +1816,21 @@ __RENDER_SCENES_JS__
                 const maxW = Math.min(680, Math.round(window.innerWidth * 0.78));
                 const nextW = Math.max(250, Math.min(maxW, Math.round(startW + delta)));
                 studioDrawer.style.width = `${nextW}px`;
+                notifyEditorState();
             };
             const onUp = () => {
                 drawerResizer.classList.remove('dragging');
                 window.removeEventListener('mousemove', onMove);
                 window.removeEventListener('mouseup', onUp);
                 renderInShotTimeline();
+                notifyEditorState();
             };
             window.addEventListener('mousemove', onMove);
             window.addEventListener('mouseup', onUp);
         });
     }
+
+    window.addEventListener('resize', () => notifyEditorState());
 
     // =========================================================================
     // 11. UNIVERSAL ISO-BMFF (.MP4) MUXER (H.264 + AAC)
@@ -2725,5 +2736,6 @@ __RENDER_SCENES_JS__
         loadAudioFromUrl(window.__AUTO_AUDIO_URL__);
     }
     notifyParent('READY', { title: STORY.title, duration: getTotalVideoDuration(), aspectRatio: studioState.aspectRatio });
+    requestAnimationFrame(() => notifyEditorState());
     requestAnimationFrame(animate);
 })();

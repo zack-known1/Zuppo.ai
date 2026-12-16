@@ -312,8 +312,8 @@
 
     $('modelModalTitle').textContent = `${p.name} Settings`;
     $('modelModalSub').textContent = p.id === 'gemini'
-      ? 'Google OAuth se Gemini direct connect hota hai. Agar aapke Google Cloud project mein Generative Language API on nahi hai toh optional Gemini API key bhi daal sakte hain.'
-      : `${p.name} connect karne ke liye API key daalein (agar server par pehle se set nahi hai).`;
+      ? 'Apni Gemini API key daalein (aapki key sirf aapke account mein private rahegi, kisi aur user ke saath share nahi hogi).'
+      : `${p.name} connect karne ke liye apni private API key daalein.`;
 
     $('modalBaseUrlWrap').classList.toggle('hidden', !p.supports_custom_base_url);
     $('modalBaseUrlInput').value = p.base_url || p.default_base_url || '';
@@ -406,7 +406,7 @@
       if (frame) frame.style.pointerEvents = 'none';
 
       const onMove = mv => {
-        const nextW = Math.max(260, Math.min(680, Math.round(startW + (mv.clientX - startX))));
+        const nextW = Math.max(220, Math.min(500, Math.round(startW + (mv.clientX - startX))));
         sb.style.width = `${nextW}px`;
       };
       const onUp = () => {
@@ -435,6 +435,7 @@
     state.attachedMediaRefs.forEach((item, idx) => {
       const chip = document.createElement('div');
       chip.className = 'ref-chip';
+      chip.title = item.name;
       if (item.thumbUrl) {
         const img = document.createElement('img');
         img.src = item.thumbUrl;
@@ -546,7 +547,7 @@
     const f = e.target.files && e.target.files[0];
     if (f) {
       state.attachedAudioFile = f;
-      $('attachAudioBtn').textContent = '🎵 ✓';
+      $('attachAudioBtn').style.color = '#4ade80';
       $('attachAudioBtn').title = `Attached: ${f.name}`;
     }
   };
@@ -579,13 +580,13 @@
       if (provider === 'gemini') {
         setStatusLog(
           $('promptStatusLog'),
-          'Gemini ko Google account permission se connect karne ke liye Reconnect dabayein (Allow click karein).',
+          'Gemini key set nahi hai — bottom-left Profile avatar -> API Keys mein apni Gemini API key connect karein.',
           'error'
         );
       } else {
         setStatusLog(
           $('promptStatusLog'),
-          `${activeProv ? activeProv.name : provider} connected nahi hai — Profile (M) -> API Keys se connect karein.`,
+          `${activeProv ? activeProv.name : provider} connected nahi hai — bottom-left Profile avatar -> API Keys se connect karein.`,
           'error'
         );
       }
@@ -665,12 +666,32 @@
   }
 
   // =========================================================================
-  // 4. RIGHT PREVIEW PANEL & MP4 DOWNLOAD CONTROLS
+  // 4. RIGHT PREVIEW PANEL, UNIFIED RIGHT POPUP & MP4 DOWNLOAD CONTROLS
   // =========================================================================
+  if ($('studioActionsBtn') && $('studioActionsPopup')) {
+    $('studioActionsBtn').onclick = e => {
+      e.stopPropagation();
+      $('studioActionsPopup').classList.toggle('hidden');
+    };
+    document.addEventListener('click', e => {
+      if ($('studioActionsPopup') && !e.target.closest('#studioActionsWrap')) {
+        $('studioActionsPopup').classList.add('hidden');
+      }
+    });
+  }
+
+  function closeActionsPopup() {
+    if ($('studioActionsPopup')) $('studioActionsPopup').classList.add('hidden');
+  }
+
   function setPreviewToolbarEnabled(enabled) {
     $('previewEditorBtn').disabled = !enabled;
     $('previewDownload1080Btn').disabled = !enabled;
     $('previewDownload4kBtn').disabled = !enabled;
+    if ($('actionsPopupHint')) $('actionsPopupHint').classList.toggle('hidden', enabled);
+    if (!enabled && $('studioActionsWrap')) {
+      $('studioActionsWrap').style.setProperty('--editor-offset', '0px');
+    }
   }
 
   function loadPreviewRun(run) {
@@ -700,14 +721,19 @@
     }
   };
 
-  $('previewEditorBtn').onclick = () => sendToPreview({ type: 'TOGGLE_EDITOR' });
+  $('previewEditorBtn').onclick = () => {
+    closeActionsPopup();
+    sendToPreview({ type: 'TOGGLE_EDITOR' });
+  };
   $('previewDownload1080Btn').onclick = () => {
+    closeActionsPopup();
     $('exportBar').classList.remove('hidden');
     $('exportBarText').textContent = 'Starting 1080p MP4 export...';
     $('exportBarFill').style.width = '3%';
     sendToPreview({ type: 'EXPORT_MP4', quality: '1080p' });
   };
   $('previewDownload4kBtn').onclick = () => {
+    closeActionsPopup();
     $('exportBar').classList.remove('hidden');
     $('exportBarText').textContent = 'Starting 4K MP4 export...';
     $('exportBarFill').style.width = '3%';
@@ -717,7 +743,12 @@
   window.addEventListener('message', e => {
     const msg = e.data;
     if (!msg || msg.source !== 'zuppo-studio-preview') return;
-    if (msg.type === 'ASPECT_CHANGED' && msg.aspectRatio) {
+    if (msg.type === 'EDITOR_STATE') {
+      const off = msg.open ? Math.max(0, Number(msg.width) || 0) : 0;
+      if ($('studioActionsWrap')) {
+        $('studioActionsWrap').style.setProperty('--editor-offset', `${off}px`);
+      }
+    } else if (msg.type === 'ASPECT_CHANGED' && msg.aspectRatio) {
       $('storyAspectSelect').value = msg.aspectRatio;
     } else if (msg.type === 'EXPORT_PROGRESS') {
       $('exportBar').classList.remove('hidden');
@@ -739,6 +770,7 @@
   // 5. HEADER URL EXTRACTOR POPUP (YT / REEL -> VIDEO, AUDIO, STORY)
   // =========================================================================
   $('openUrlExtractorBtn').onclick = () => {
+    closeActionsPopup();
     $('urlExtractorModal').classList.remove('hidden');
     $('extractUrlInput').focus();
   };

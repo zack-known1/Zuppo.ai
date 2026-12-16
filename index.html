@@ -76,33 +76,7 @@
        VIEW 2: AUTHENTICATED STUDIO WORKSPACE
        ===================================================================== -->
   <section class="studio-view hidden" id="studioView">
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-logo">🎬</div>
-        <div class="brand-title">Zuppo AI</div>
-      </div>
-
-      <div class="header-video-controls">
-        <button class="btn secondary sm" id="openUrlExtractorBtn" type="button" title="URL se Video, Audio &amp; Story nikalein">🔗 URL</button>
-        <button class="btn secondary sm" id="previewEditorBtn" disabled>✂ Edit</button>
-        <button class="btn accent sm" id="previewDownload1080Btn" disabled>⬇ 1080p MP4</button>
-        <button class="btn green sm" id="previewDownload4kBtn" disabled>⬇ 4K MP4</button>
-      </div>
-
-      <div class="user-menu-wrap">
-        <button class="user-avatar-btn" id="userAvatarBtn" type="button" title="Account">
-          <span id="userAvatar">M</span>
-        </button>
-        <div class="user-dropdown hidden" id="userDropdown">
-          <div class="user-dd-name" id="userDisplayName">Account</div>
-          <div class="user-dd-email" id="userDisplayEmail">user@gmail.com</div>
-          <button class="btn secondary sm" id="openModelSettingsBtn" type="button" style="width:100%; margin-top:8px;">⚙ API Keys / Models</button>
-          <button class="btn danger sm" id="logoutBtn" style="width:100%; margin-top:6px;">Logout</button>
-        </div>
-      </div>
-    </header>
-
-    <!-- HEADER URL EXTRACTOR POPUP MODAL -->
+    <!-- URL EXTRACTOR POPUP MODAL -->
     <div class="modal-backdrop hidden" id="urlExtractorModal">
       <div class="modal-card modal-wide">
         <div class="modal-hdr">
@@ -157,40 +131,53 @@
     </div>
 
     <div class="studio-split">
-      <!-- VERTICAL RAIL BELOW HEADER (NEVER BEHIND/BESIDE LOGO) -->
-      <nav class="left-rail" aria-label="Prompt Sidebar Controls">
+      <!-- LEFT VERTICAL RAIL: BRAND, SIDEBAR TOGGLES & BOTTOM-LEFT USER AVATAR -->
+      <nav class="left-rail" aria-label="Studio Navigation">
+        <div class="rail-brand" title="Zuppo AI Video Studio">🎬</div>
         <button class="rail-btn" id="togglePromptSidebarBtn" type="button" title="Prompt Sidebar Band / Chalu Karein">◧</button>
         <button class="rail-btn" id="railNewPromptBtn" type="button" title="Story Prompt kholein">✨</button>
+
+        <div class="user-menu-wrap">
+          <button class="user-avatar-btn" id="userAvatarBtn" type="button" title="Account">
+            <span id="userAvatar">M</span>
+          </button>
+          <div class="user-dropdown hidden" id="userDropdown">
+            <div class="user-dd-name" id="userDisplayName">Account</div>
+            <div class="user-dd-email" id="userDisplayEmail">user@gmail.com</div>
+            <button class="btn secondary sm" id="openModelSettingsBtn" type="button" style="width:100%; margin-top:8px;">⚙ API Keys / Models</button>
+            <button class="btn danger sm" id="logoutBtn" style="width:100%; margin-top:6px;">Logout</button>
+          </div>
+        </div>
       </nav>
 
-      <!-- LEFT PANEL: RESIZABLE & COLLAPSIBLE STORY PROMPT SIDEBAR -->
+      <!-- LEFT PANEL: SLIM COLLAPSIBLE PROMPT SIDEBAR (ANTIGRAVITY-STYLE COMPOSER) -->
       <aside class="left-panel" id="leftPromptSidebar">
-        <div class="composer-shell" id="composerDropZone">
-          <div class="composer-top">
-            <span class="composer-label">✨ Prompt</span>
-            <div class="composer-dropdowns">
-              <select id="samplePromptSelect" class="mini-select" title="Load sample story">
-                <option value="">Samples ▾</option>
-                <option value="kisan">Garib Kisan &amp; Jadui Kulhadi</option>
-                <option value="chai">Motu &amp; Pappu Chai Comedy</option>
-                <option value="dosti">Dost aur Bhalu</option>
-              </select>
-              <select id="historySelect" class="mini-select" title="Previous videos">
-                <option value="">History (0) ▾</option>
-              </select>
-              <button class="icon-btn" id="closePromptSidebarBtn" type="button" title="Hide Sidebar" style="width:26px; height:26px; font-size:12px; flex-shrink:0;">✕</button>
-            </div>
+        <div class="sidebar-top-hdr">
+          <span class="sidebar-brand-text">Zuppo AI</span>
+          <div class="composer-dropdowns">
+            <select id="samplePromptSelect" class="mini-select" title="Load sample story">
+              <option value="">Samples ▾</option>
+              <option value="kisan">Garib Kisan &amp; Jadui Kulhadi</option>
+              <option value="chai">Motu &amp; Pappu Chai Comedy</option>
+              <option value="dosti">Dost aur Bhalu</option>
+            </select>
+            <select id="historySelect" class="mini-select" title="Previous videos">
+              <option value="">History (0) ▾</option>
+            </select>
+            <button class="icon-btn" id="closePromptSidebarBtn" type="button" title="Hide Sidebar" style="width:24px; height:24px; font-size:11px; flex-shrink:0;">✕</button>
           </div>
+        </div>
 
-          <textarea
-            id="storyPromptInput"
-            placeholder="Story likhein, ya Video/Image/Screenshot attach/paste (Ctrl+V) karke likhein: 'same to same clone banao'..."
-          ></textarea>
-
+        <div class="composer-shell" id="composerDropZone">
           <!-- ATTACHED REFERENCE VIDEOS / IMAGES / SCREENSHOTS -->
           <div class="ref-media-strip hidden" id="refMediaStrip"></div>
 
-          <!-- SINGLE-LINE COMPACT SETTINGS ROW -->
+          <textarea
+            id="storyPromptInput"
+            placeholder="Story likhein, ya Video/Image attach/paste (Ctrl+V) karein..."
+          ></textarea>
+
+          <!-- COMPACT SETTINGS PILLS -->
           <div class="composer-options">
             <select id="storyAspectSelect" class="opt-select opt-ratio" title="Video Aspect Ratio">
               <option value="9:16" selected>9:16</option>
@@ -212,17 +199,18 @@
               <option value="90 sec"></option>
             </datalist>
             <input type="text" id="storyHandleInput" class="opt-handle" value="@zuppo.ai4" title="Watermark Handle" />
-            <button class="btn secondary sm opt-audio-btn" id="attachAudioBtn" type="button" title="Attach optional audio/voiceover">🎵</button>
-            <input type="file" id="attachAudioInput" accept="audio/*,video/*" style="display:none;" />
           </div>
 
-          <!-- UNIFIED BOTTOM BAR: MEDIA ATTACH + SINGLE MODEL DROPDOWN + SEND -->
+          <!-- ANTIGRAVITY-STYLE BOTTOM BAR: + | ✦ MODEL | AUDIO | BLUE → -->
           <div class="composer-bottom-bar">
-            <button class="gear-btn" id="attachRefMediaBtn" type="button" title="Video, Image ya Screenshot attach karein (Clone karne ke liye)">📎</button>
+            <button class="plus-attach-btn" id="attachRefMediaBtn" type="button" title="Video, Image ya Screenshot attach karein">+</button>
             <input type="file" id="attachRefMediaInput" accept="image/*,video/*" multiple style="display:none;" />
             <div class="model-picker-wrap">
+              <span class="model-sparkle" aria-hidden="true">✦</span>
               <select id="unifiedModelSelect" class="unified-model-select" title="Select AI Model"></select>
             </div>
+            <button class="composer-icon-btn" id="attachAudioBtn" type="button" title="Attach optional audio/voiceover">🎵</button>
+            <input type="file" id="attachAudioInput" accept="audio/*,video/*" style="display:none;" />
             <button class="run-arrow-btn" id="generateVideoBtn" title="Generate &amp; Run Video (Ctrl+Enter)">→</button>
           </div>
 
@@ -234,8 +222,37 @@
 
       <div class="split-resizer" id="leftResizer" title="Drag left/right to resize Prompt sidebar"></div>
 
-      <!-- RIGHT PANEL: FULL-HEIGHT LIVE VIDEO PREVIEW -->
+      <!-- RIGHT PANEL: FULL-HEIGHT (TOP: 0) LIVE VIDEO PREVIEW + EDITOR + RIGHT POPUP MENU -->
       <main class="right-panel">
+        <!-- RIGHT-SIDE SINGLE POPUP FOR URL, EDIT & MP4 DOWNLOAD -->
+        <div class="right-actions-wrap" id="studioActionsWrap">
+          <button class="actions-trigger-btn" id="studioActionsBtn" type="button" title="URL, Edit &amp; Download Options">
+            <span>⚡ Tools &amp; Download</span>
+            <span style="font-size:10px; opacity:0.8;">▾</span>
+          </button>
+          <div class="actions-popup hidden" id="studioActionsPopup">
+            <div class="actions-popup-hdr">Studio Tools &amp; Export</div>
+            <button class="actions-popup-item" id="openUrlExtractorBtn" type="button">
+              <span>🔗</span>
+              <span>URL Extractor (YT / Reel)</span>
+            </button>
+            <div class="actions-popup-sep"></div>
+            <button class="actions-popup-item" id="previewEditorBtn" type="button" disabled>
+              <span>✂</span>
+              <span>Edit Video Panel</span>
+            </button>
+            <button class="actions-popup-item accent-item" id="previewDownload1080Btn" type="button" disabled>
+              <span>⬇</span>
+              <span>Download 1080p MP4</span>
+            </button>
+            <button class="actions-popup-item green-item" id="previewDownload4kBtn" type="button" disabled>
+              <span>⬇</span>
+              <span>Download 4K MP4</span>
+            </button>
+            <div class="actions-popup-hint" id="actionsPopupHint">Video generate hone ke baad Edit aur Download active honge.</div>
+          </div>
+        </div>
+
         <div class="export-bar hidden" id="exportBar">
           <span id="exportBarText">Encoding MP4...</span>
           <div class="export-track"><div class="export-fill" id="exportBarFill"></div></div>
@@ -246,7 +263,7 @@
             <div class="empty-icon">🎥</div>
             <h3>Live Video Preview</h3>
             <p>
-              Left side mein apni story ya reference video/screenshot dein aur <strong>→</strong> dabayein. Video yahin chalega aur upar header se <strong>Edit</strong> aur <strong>1080p / 4K MP4 Download</strong> karein.
+              Left side mein apni story ya reference video/screenshot dein aur <strong>→</strong> dabayein. Video yahin chalega aur right corner se <strong>URL, Edit aur 1080p / 4K MP4 Download</strong> karein.
             </p>
           </div>
           <iframe id="previewFrame" class="hidden" title="Video Preview Player"></iframe>

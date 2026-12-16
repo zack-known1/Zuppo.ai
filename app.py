@@ -64,11 +64,10 @@ GOOGLE_BASE_SCOPES = "openid email profile"
 GOOGLE_GEMINI_SCOPE = "https://www.googleapis.com/auth/generative-language.retriever"
 
 
-def get_google_scopes() -> str:
-    flag = os.environ.get("GOOGLE_ENABLE_GEMINI_OAUTH", "1").strip().lower()
-    if flag in {"0", "false", "no"}:
-        return GOOGLE_BASE_SCOPES
-    return f"{GOOGLE_BASE_SCOPES} {GOOGLE_GEMINI_SCOPE}"
+def get_google_scopes(include_gemini: bool = False) -> str:
+    if include_gemini:
+        return f"{GOOGLE_BASE_SCOPES} {GOOGLE_GEMINI_SCOPE}"
+    return GOOGLE_BASE_SCOPES
 
 app = FastAPI(title="Zuppo AI Video Studio", version="2.1.0")
 
@@ -78,12 +77,6 @@ async def global_exception_handler(_request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"detail": f"{type(exc).__name__}: {exc}"})
 
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -135,16 +128,17 @@ def unseal_oauth_cookie(cookie_val: str) -> Optional[dict[str, Any]]:
 
 def load_config() -> dict[str, Any]:
     if not CONFIG_FILE.exists():
-        return {"oauth": {}, "models": {}}
+        return {"oauth": {}, "models": {}, "user_models": {}}
     try:
         data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
-            return {"oauth": {}, "models": {}}
+            return {"oauth": {}, "models": {}, "user_models": {}}
         data.setdefault("oauth", {})
         data.setdefault("models", {})
+        data.setdefault("user_models", {})
         return data
     except Exception:
-        return {"oauth": {}, "models": {}}
+        return {"oauth": {}, "models": {}, "user_models": {}}
 
 
 def save_config(cfg: dict[str, Any]) -> None:
@@ -187,10 +181,30 @@ def verify_token(token: str) -> Optional[dict[str, Any]]:
         return None
 
 
+def is_https_request(request: Optional[Request]) -> bool:
+    if not request:
+        return False
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").split(",")[0].strip().lower()
+    return proto == "https"
+
+
+def sanitize_public_user(user: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    if not user:
+        return None
+    return {
+        "name": str(user.get("name") or ""),
+        "email": str(user.get("email") or ""),
+        "picture": str(user.get("picture") or ""),
+        "auth_mode": str(user.get("auth_mode") or "google_oauth"),
+    }
+
+
 def get_current_user(request: Request) -> Optional[dict[str, Any]]:
     token = request.cookies.get(SESSION_COOKIE)
     user = verify_token(token or "")
-    if user and request.cookies.get(OAUTH_TOKEN_COOKIE):
+    if not user or not user.get("email") or not user.get("sid"):
+        return None
+    if request.cookies.get(OAUTH_TOKEN_COOKIE):
         user["_cookie_tok"] = unseal_oauth_cookie(request.cookies.get(OAUTH_TOKEN_COOKIE) or "")
     return user
 
@@ -202,7 +216,7 @@ def require_user(request: Request) -> dict[str, Any]:
     return user
 
 
-def set_session_cookie(resp: Response, user: dict[str, Any]) -> None:
+def set_session_cookie(resp: Response, user: dict[str, Any], secure: bool = False) -> None:
     max_age_sec = 30 * 24 * 3600
     payload = {
         "sid": user["sid"],
@@ -217,12 +231,17 @@ def set_session_cookie(resp: Response, user: dict[str, Any]) -> None:
         value=sign_token(payload),
         httponly=True,
         samesite="lax",
+        secure=secure,
         max_age=max_age_sec,
         path="/",
     )
 
 
-def maybe_update_oauth_cookie(response: Optional[Response], user: Optional[dict[str, Any]]) -> None:
+def maybe_update_oauth_cookie(
+    response: Optional[Response],
+    user: Optional[dict[str, Any]],
+    request: Optional[Request] = None,
+) -> None:
     if not response or not user:
         return
     updated = user.get("_updated_oauth_tok")
@@ -232,6 +251,7 @@ def maybe_update_oauth_cookie(response: Optional[Response], user: Optional[dict[
             value=seal_oauth_cookie(updated),
             httponly=True,
             samesite="lax",
+            secure=is_https_request(request),
             max_age=30 * 24 * 3600,
             path="/",
         )
@@ -382,8 +402,9 @@ def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None
     if provider not in MODEL_CATALOG:
         raise HTTPException(status_code=400, detail=f"Unsupported model provider: {provider}")
     meta = MODEL_CATALOG[provider]
-    cfg_models = load_config().get("models", {})
-    saved = cfg_models.get(provider, {})
+    user_email = (user.get("email") or "").strip().lower() if user else ""
+    cfg_user_models = load_config().get("user_models", {})
+    saved = cfg_user_models.get(user_email, {}).get(provider, {}) if user_email else {}
     env_key = os.environ.get(meta["env_var"], "").strip()
     if provider == "arena" and not env_key:
         env_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
@@ -399,8 +420,10 @@ def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None
     )
 
     connected = bool(api_key) or (provider == "gemini" and has_google_oauth)
-    if api_key:
-        source = "saved" if saved.get("api_key") else "env"
+    if saved.get("api_key"):
+        source = "saved"
+    elif env_key:
+        source = "env"
     elif provider == "gemini" and has_google_oauth:
         source = "google_oauth"
     else:
@@ -533,16 +556,18 @@ async def terms_of_service():
 
 @app.get("/api/auth/status")
 async def api_auth_status(request: Request, response: Response = None):
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, private"
     user = get_current_user(request)
     needs_google_reauth = False
     if user:
         tok_rec = get_user_oauth_tokens(user)
-        if tok_rec:
+        if tok_rec and "generative-language" in (tok_rec.get("scope") or ""):
             if tok_rec.get("expires_at", 0) <= time.time() + 120:
                 if tok_rec.get("refresh_token"):
                     ref = await refresh_google_access_token(user["sid"], tok_rec, user=user)
                     if ref:
-                        maybe_update_oauth_cookie(response, user)
+                        maybe_update_oauth_cookie(response, user, request)
                     elif not os.environ.get("GEMINI_API_KEY", "").strip():
                         needs_google_reauth = True
                 elif not os.environ.get("GEMINI_API_KEY", "").strip():
@@ -551,7 +576,7 @@ async def api_auth_status(request: Request, response: Response = None):
     redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
     return {
         "authenticated": user is not None,
-        "user": user,
+        "user": sanitize_public_user(user),
         "google_oauth_configured": bool(cid and csec),
         "google_project_configured": bool(gcp_proj),
         "needs_google_reauth": needs_google_reauth,
@@ -559,20 +584,13 @@ async def api_auth_status(request: Request, response: Response = None):
     }
 
 
-@app.post("/api/auth/google/config")
-async def api_save_google_oauth_config(req: GoogleOAuthConfigReq):
-    cfg = load_config()
-    cfg["oauth"] = {
-        "client_id": req.client_id.strip(),
-        "client_secret": req.client_secret.strip(),
-        "project_id": req.project_id.strip(),
-    }
-    save_config(cfg)
-    return {"ok": True, "google_oauth_configured": True}
-
-
 @app.get("/api/auth/google/login")
-async def api_google_oauth_login(request: Request, redirect: int = 1, reconsent: int = 0):
+async def api_google_oauth_login(
+    request: Request,
+    redirect: int = 1,
+    reconsent: int = 0,
+    include_gemini: int = 0,
+):
     cid, csec, _ = get_google_oauth_creds()
     redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
     if not cid or not csec:
@@ -584,19 +602,25 @@ async def api_google_oauth_login(request: Request, redirect: int = 1, reconsent:
             return RedirectResponse(url=f"/?auth_error={urllib.parse.quote(msg)}", status_code=302)
         return JSONResponse({"needs_setup": True, "google_oauth_configured": False, "redirect_uri": redirect_uri})
 
-    prev_tok = unseal_oauth_cookie(request.cookies.get(OAUTH_TOKEN_COOKIE) or "") or {}
-    needs_consent = bool(reconsent) or not bool(prev_tok.get("refresh_token"))
+    want_gemini_scope = bool(include_gemini)
     state = secrets.token_urlsafe(24)
-    params = urllib.parse.urlencode({
+    auth_params: dict[str, str] = {
         "client_id": cid,
         "redirect_uri": redirect_uri,
         "response_type": "code",
-        "scope": get_google_scopes(),
-        "access_type": "offline",
+        "scope": get_google_scopes(include_gemini=want_gemini_scope),
         "include_granted_scopes": "true",
-        "prompt": "consent select_account" if needs_consent else "select_account",
         "state": state,
-    })
+    }
+    if want_gemini_scope:
+        prev_tok = unseal_oauth_cookie(request.cookies.get(OAUTH_TOKEN_COOKIE) or "") or {}
+        needs_consent = bool(reconsent) or not bool(prev_tok.get("refresh_token"))
+        auth_params["access_type"] = "offline"
+        auth_params["prompt"] = "consent select_account" if needs_consent else "select_account"
+    else:
+        auth_params["prompt"] = "select_account"
+
+    params = urllib.parse.urlencode(auth_params)
     auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
     if redirect:
         resp = RedirectResponse(url=auth_url, status_code=302)
@@ -607,7 +631,9 @@ async def api_google_oauth_login(request: Request, redirect: int = 1, reconsent:
         sign_token({"state": state, "exp": int(time.time()) + 600}),
         httponly=True,
         samesite="lax",
+        secure=is_https_request(request),
         max_age=600,
+        path="/",
     )
     return resp
 
@@ -615,9 +641,15 @@ async def api_google_oauth_login(request: Request, redirect: int = 1, reconsent:
 @app.get("/api/auth/google/callback")
 async def api_google_oauth_callback(request: Request, code: str = "", state: str = "", error: str = ""):
     if error:
+        if error == "access_denied":
+            msg = (
+                "Google Sign-In blocked (access_denied). Google Cloud Console -> APIs & Services -> "
+                "OAuth consent screen par jakar 'PUBLISH APP' button dabayein (Testing mode se Production karein)."
+            )
+            return RedirectResponse(url=f"/?auth_error={urllib.parse.quote(msg)}")
         return RedirectResponse(url=f"/?auth_error={urllib.parse.quote(error)}")
     state_cookie = verify_token(request.cookies.get(OAUTH_STATE_COOKIE) or "")
-    if not state_cookie or state_cookie.get("state") != state:
+    if not state_cookie or not state or state_cookie.get("state") != state:
         return RedirectResponse(url="/?auth_error=Invalid+OAuth+state")
 
     cid, csec, _ = get_google_oauth_creds()
@@ -651,42 +683,52 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
             return RedirectResponse(url="/?auth_error=Failed+to+verify+Google+profile")
         profile = info_resp.json()
 
-    if not profile.get("email") or not profile.get("verified_email", True):
+    if not profile.get("email") or profile.get("verified_email") is not True:
         return RedirectResponse(url="/?auth_error=Google+account+email+not+verified")
 
     sid = secrets.token_urlsafe(24)
-    email_key = f"email:{profile['email'].strip().lower()}"
-    store = load_tokens_store()
-    prev_tok = unseal_oauth_cookie(request.cookies.get(OAUTH_TOKEN_COOKIE) or "") or store.get(email_key) or {}
-    tok_record = {
-        "email": profile["email"],
-        "access_token": access_token,
-        "refresh_token": refresh_token or prev_tok.get("refresh_token", ""),
-        "expires_at": int(time.time()) + expires_in - 60,
-        "scope": tok_data.get("scope", ""),
-    }
-    store[sid] = tok_record
-    store[email_key] = tok_record
-    save_tokens_store(store)
+    email_norm = profile["email"].strip().lower()
+    email_key = f"email:{email_norm}"
+    granted_scope = tok_data.get("scope", "")
+    is_https = is_https_request(request)
 
     resp = RedirectResponse(url="/", status_code=302)
-    resp.delete_cookie(OAUTH_STATE_COOKIE)
-    resp.set_cookie(
-        key=OAUTH_TOKEN_COOKIE,
-        value=seal_oauth_cookie(tok_record),
-        httponly=True,
-        samesite="lax",
-        max_age=30 * 24 * 3600,
-        path="/",
-    )
+    resp.delete_cookie(OAUTH_STATE_COOKIE, path="/")
+
+    if "generative-language" in granted_scope and access_token:
+        store = load_tokens_store()
+        prev_tok = unseal_oauth_cookie(request.cookies.get(OAUTH_TOKEN_COOKIE) or "") or store.get(email_key) or {}
+        tok_record = {
+            "email": email_norm,
+            "access_token": access_token,
+            "refresh_token": refresh_token or prev_tok.get("refresh_token", ""),
+            "expires_at": int(time.time()) + expires_in - 60,
+            "scope": granted_scope,
+        }
+        store[sid] = tok_record
+        store[email_key] = tok_record
+        save_tokens_store(store)
+        resp.set_cookie(
+            key=OAUTH_TOKEN_COOKIE,
+            value=seal_oauth_cookie(tok_record),
+            httponly=True,
+            samesite="lax",
+            secure=is_https,
+            max_age=30 * 24 * 3600,
+            path="/",
+        )
+    else:
+        resp.delete_cookie(OAUTH_TOKEN_COOKIE, path="/")
+
     set_session_cookie(
         resp,
         {
             "sid": sid,
-            "email": profile["email"],
-            "name": profile.get("name") or profile["email"],
+            "email": email_norm,
+            "name": profile.get("name") or email_norm,
             "picture": profile.get("picture", ""),
         },
+        secure=is_https,
     )
     return resp
 
@@ -694,12 +736,19 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
 @app.post("/api/auth/logout")
 async def api_logout(request: Request, response: Response):
     user = get_current_user(request)
-    if user and user.get("sid"):
+    if user:
         store = load_tokens_store()
-        if store.pop(user["sid"], None) is not None:
+        changed = False
+        if user.get("sid") and store.pop(user["sid"], None) is not None:
+            changed = True
+        email_norm = (user.get("email") or "").strip().lower()
+        if email_norm and store.pop(f"email:{email_norm}", None) is not None:
+            changed = True
+        if changed:
             save_tokens_store(store)
     response.delete_cookie(SESSION_COOKIE, path="/")
     response.delete_cookie(OAUTH_TOKEN_COOKIE, path="/")
+    response.delete_cookie(OAUTH_STATE_COOKIE, path="/")
     return {"ok": True}
 
 
@@ -707,10 +756,18 @@ async def api_logout(request: Request, response: Response):
 # Routes: Unified Model Catalog & Optional Key Connections
 # ---------------------------------------------------------------------------
 @app.get("/api/models/catalog")
-async def api_models_catalog(user: dict = Depends(require_user)):
+async def api_models_catalog(user: dict = Depends(require_user), response: Response = None):
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, private"
     items = []
     for pid, meta in MODEL_CATALOG.items():
         conn = get_provider_connection(pid, user)
+        if conn["source"] == "google_oauth":
+            hint = "Google OAuth Verified"
+        elif conn["source"] == "env":
+            hint = "Server Connected"
+        else:
+            hint = mask_key(conn["api_key"])
         items.append({
             "id": pid,
             "name": meta["name"],
@@ -722,7 +779,7 @@ async def api_models_catalog(user: dict = Depends(require_user)):
             "base_url": conn["base_url"],
             "selected_model": conn["model"],
             "connected": conn["connected"],
-            "key_hint": "Google OAuth Verified" if conn["source"] == "google_oauth" else mask_key(conn["api_key"]),
+            "key_hint": hint,
             "source": conn["source"],
         })
     return {"providers": items}
@@ -783,7 +840,11 @@ async def api_connect_model(req: ConnectModelReq, user: dict = Depends(require_u
     msg = await verify_provider_connection(req.provider, api_key, model, base_url)
 
     cfg = load_config()
-    cfg["models"][req.provider] = {
+    user_email = (user.get("email") or "").strip().lower()
+    if not user_email:
+        raise HTTPException(status_code=401, detail="User session invalid.")
+    user_models = cfg.setdefault("user_models", {}).setdefault(user_email, {})
+    user_models[req.provider] = {
         "api_key": api_key,
         "model": model,
         "base_url": base_url,
@@ -802,9 +863,10 @@ async def api_connect_model(req: ConnectModelReq, user: dict = Depends(require_u
 
 
 @app.post("/api/models/disconnect")
-async def api_disconnect_model(req: DisconnectModelReq, _user: dict = Depends(require_user)):
+async def api_disconnect_model(req: DisconnectModelReq, user: dict = Depends(require_user)):
     cfg = load_config()
-    cfg.get("models", {}).pop(req.provider, None)
+    user_email = (user.get("email") or "").strip().lower()
+    cfg.get("user_models", {}).get(user_email, {}).pop(req.provider, None)
     save_config(cfg)
     return {"ok": True, "provider": req.provider}
 
@@ -1210,7 +1272,7 @@ async def call_connected_model(
         if not api_key:
             raise HTTPException(
                 status_code=400,
-                detail=f"{MODEL_CATALOG[provider]['name']} server key configured nahi hai. Profile menu (top-right avatar) se API key connect karein.",
+                detail=f"{MODEL_CATALOG[provider]['name']} server key configured nahi hai. Profile avatar (bottom-left) -> API Keys se connect karein.",
             )
 
         if provider == "claude":
@@ -1330,7 +1392,12 @@ async def api_upload_reference_media(file: UploadFile = File(...), user: dict = 
 
 
 @app.post("/api/studio/generate")
-async def api_studio_generate(req: GenerateVideoReq, user: dict = Depends(require_user), response: Response = None):
+async def api_studio_generate(
+    req: GenerateVideoReq,
+    request: Request,
+    user: dict = Depends(require_user),
+    response: Response = None,
+):
     run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
     handle = (req.handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
     lang = req.lang if req.lang in {"hinglish", "hindi", "english"} else "hinglish"
@@ -1396,7 +1463,7 @@ async def api_studio_generate(req: GenerateVideoReq, user: dict = Depends(requir
         "audio_file": None,
     }
     (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    maybe_update_oauth_cookie(response, user)
+    maybe_update_oauth_cookie(response, user, request)
 
     return {
         "run_id": run_id,
@@ -1436,7 +1503,9 @@ async def api_get_attached_audio(run_id: str, _user: dict = Depends(require_user
 
 
 @app.get("/api/studio/runs")
-async def api_list_runs(_user: dict = Depends(require_user)):
+async def api_list_runs(_user: dict = Depends(require_user), response: Response = None):
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, private"
     caller = (_user.get("email") or "").strip().lower()
     runs = []
     for p in sorted(PROJECTS_DIR.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
@@ -1559,7 +1628,12 @@ def _format_srt_from_beats(beats: list[dict[str, Any]]) -> str:
 
 
 @app.post("/api/extract/run")
-async def api_extract_from_url(req: ExtractUrlReq, user: dict = Depends(require_user), response: Response = None):
+async def api_extract_from_url(
+    req: ExtractUrlReq,
+    request: Request,
+    user: dict = Depends(require_user),
+    response: Response = None,
+):
     url = req.url.strip()
     if not re.match(r"^https?://", url, re.I):
         raise HTTPException(status_code=400, detail="Valid http/https YouTube ya Instagram Reel URL daalein.")
@@ -1688,7 +1762,7 @@ async def api_extract_from_url(req: ExtractUrlReq, user: dict = Depends(require_
     srt_text = _format_srt_from_beats(beats) if beats else ""
     srt_path = jdir / "subtitles.srt"
     srt_path.write_text(srt_text or "1\n00:00:00,000 --> 00:00:03,000\n" + (transcript_text or "No speech detected") + "\n", encoding="utf-8")
-    maybe_update_oauth_cookie(response, user)
+    maybe_update_oauth_cookie(response, user, request)
 
     return {
         "job_id": job_id,
