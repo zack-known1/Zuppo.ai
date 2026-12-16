@@ -80,6 +80,14 @@ async def global_exception_handler(_request: Request, exc: Exception):
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+@app.middleware("http")
+async def add_static_no_cache(request: Request, call_next):
+    resp = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return resp
+
+
 # ---------------------------------------------------------------------------
 # Secrets, Config, Token Store & Signed Cookie Sessions
 # ---------------------------------------------------------------------------

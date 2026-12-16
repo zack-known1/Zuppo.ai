@@ -253,7 +253,7 @@
       p.models.forEach(m => {
         const opt = document.createElement('option');
         opt.value = `${p.id}::${m}`;
-        opt.textContent = `${p.connected ? '✦ ' : '🔒 '}${p.badge}: ${m}`;
+        opt.textContent = `${p.connected ? '' : '🔒 '}${p.badge}: ${m}`;
         if (opt.value === prevVal) matchedPrev = true;
         grp.appendChild(opt);
       });
