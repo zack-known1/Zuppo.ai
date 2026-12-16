@@ -173,6 +173,7 @@
           showAccessGate(auth.user);
         } else {
           hideAccessGate();
+          renderQuotaPill(auth.quota);
           await enterStudioWorkspace(auth.user);
           if (auth.needs_google_reauth) {
             setStatusLog($('promptStatusLog'), 'Your Google session expired — click to reconnect in 1 click.', 'error');
@@ -266,6 +267,17 @@
       modal.classList.add('hidden');
       modal.style.display = '';
     }
+  }
+
+  function renderQuotaPill(quota) {
+    const pill = $('userQuotaPill');
+    if (!pill || !quota) return;
+    const rem = Number(quota.remaining_today ?? 10);
+    const lim = Number(quota.daily_limit ?? 10);
+    const days = Number(quota.days_left ?? 30);
+    pill.textContent = `⚡ ${rem}/${lim} today • ${days}d left`;
+    pill.classList.toggle('low', rem <= 2 || days <= 3);
+    pill.classList.remove('hidden');
   }
 
   function showHomeAuthView() {
@@ -421,7 +433,9 @@
     let matchedPrev = false;
     state.providers.forEach(p => {
       const grp = document.createElement('optgroup');
-      const statusTxt = p.connected ? (p.source === 'google_oauth' ? 'Google OAuth ✓' : 'Connected ✓') : 'Key Needed';
+      const statusTxt = p.connected
+        ? (p.source === 'local' ? 'Unlimited ✓' : (p.source === 'saved' ? 'Your Key ✓' : (p.source === 'google_oauth' ? 'Google OAuth ✓' : 'Server Pool ✓')))
+        : 'Optional Key';
       grp.label = `${p.name} (${statusTxt})`;
 
       p.models.forEach(m => {
@@ -492,14 +506,16 @@
     if (!p) return;
 
     $('modelModalTitle').textContent = `${p.name} Settings`;
-    $('modelModalSub').textContent = p.id === 'gemini'
-      ? 'Enter your Gemini API key if not already server-connected (keys stay private to your own account).'
-      : `Enter your private API key to connect ${p.name}.`;
+    $('modelModalSub').textContent = p.id === 'zuppo_local'
+      ? 'Built-in Zero-API Story Engine is always active and unlimited (no API key needed).'
+      : 'Optional: Add your own private API key here. Your personal key is ALWAYS used first before the shared server pool, and stays private to your account.';
 
     $('modalBaseUrlWrap').classList.toggle('hidden', !p.supports_custom_base_url);
     $('modalBaseUrlInput').value = p.base_url || p.default_base_url || '';
     $('modalKeyHint').textContent = p.key_hint ? `(${p.key_hint})` : '';
     $('modalApiKeyInput').value = '';
+    $('modalApiKeyInput').disabled = p.id === 'zuppo_local';
+    $('modalConnectBtn').disabled = p.id === 'zuppo_local';
     $('modalApiKeyInput').placeholder = p.key_placeholder || 'Paste API key...';
     $('modalDisconnectBtn').classList.toggle('hidden', !(p.connected && p.source === 'saved'));
     $('modalModelStatus').classList.add('hidden');
@@ -762,20 +778,13 @@
 
     const { provider, model } = getActiveModelPayload();
     const activeProv = state.providers.find(x => x.id === provider);
-    if (!activeProv || !activeProv.connected) {
-      if (provider === 'gemini') {
-        setStatusLog(
-          $('promptStatusLog'),
-          'Gemini is not configured yet — contact the administrator or add your Gemini API key in Account -> API Keys.',
-          'error'
-        );
-      } else {
-        setStatusLog(
-          $('promptStatusLog'),
-          `${activeProv ? activeProv.name : provider} is not connected — add your API key from the Account menu -> API Keys.`,
-          'error'
-        );
-      }
+    const hasAnyCloudConnected = state.providers.some(x => x.connected && x.id !== 'zuppo_local');
+    if (state.attachedMediaRefs.length && (!activeProv || !activeProv.connected) && !hasAnyCloudConnected) {
+      setStatusLog(
+        $('promptStatusLog'),
+        'Vision model required for attached video/image — add an API key in Account -> API Keys or ask the admin to configure one.',
+        'error'
+      );
       return;
     }
 
@@ -812,9 +821,11 @@
         await apiJson(`/api/studio/runs/${res.run_id}/audio`, { method: 'POST', body: fd });
       }
 
+      if (res.quota) renderQuotaPill(res.quota);
+      const usedTag = res.provider === 'zuppo_local' ? 'Smart Engine (Zero-API)' : `${res.provider}/${res.model}`;
       setStatusLog(
         $('promptStatusLog'),
-        `✓ Ready (${res.duration}s • ${res.clips_count} scenes). Preview on the right or export MP4 from Tools & Download.`,
+        `✓ Ready (${res.duration}s • ${res.clips_count} scenes via ${usedTag}). Preview on the right or export MP4 from Tools & Download.`,
         'ok'
       );
       loadPreviewRun(res);

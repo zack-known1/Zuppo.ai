@@ -28,7 +28,7 @@ import sys
 import time
 import urllib.parse
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
@@ -42,6 +42,7 @@ from engine_builder import (
     BASE_STORY_SPEC,
     build_llm_story_prompt,
     compile_runner_js,
+    generate_local_story_spec,
     normalize_and_validate_spec,
 )
 
@@ -267,13 +268,64 @@ def sanitize_public_user(user: Optional[dict[str, Any]]) -> Optional[dict[str, A
     }
 
 
-def is_user_access_verified(request: Request, user: Optional[dict[str, Any]]) -> bool:
-    if not user:
+def _is_pass_expired(rec: Optional[dict[str, Any]]) -> bool:
+    if not isinstance(rec, dict):
         return False
+    exp = str(rec.get("expires_at") or "").strip()
+    if not exp:
+        return False
+    try:
+        return datetime.now() > datetime.fromisoformat(exp)
+    except Exception:
+        return False
+
+
+def _get_pass_quota_info(rec: Optional[dict[str, Any]]) -> dict[str, Any]:
+    if not isinstance(rec, dict):
+        return {
+            "daily_used": 0,
+            "daily_limit": 10,
+            "remaining_today": 10,
+            "total_used": 0,
+            "expires_at": None,
+            "days_left": 30,
+            "expired": False,
+        }
+    today = datetime.now().strftime("%Y-%m-%d")
+    daily_limit = max(1, int(rec.get("daily_limit") or 10))
+    daily_used = int(rec.get("daily_used") or 0) if rec.get("usage_date") == today else 0
+    remaining_today = max(0, daily_limit - daily_used)
+    exp_str = str(rec.get("expires_at") or "").strip() or None
+    days_left = int(rec.get("validity_days") or 30)
+    expired = False
+    if exp_str:
+        try:
+            delta_sec = (datetime.fromisoformat(exp_str) - datetime.now()).total_seconds()
+            expired = delta_sec <= 0
+            days_left = max(0, int((delta_sec + 86399) // 86400)) if not expired else 0
+        except Exception:
+            pass
+    return {
+        "daily_used": daily_used,
+        "daily_limit": daily_limit,
+        "remaining_today": remaining_today,
+        "total_used": int(rec.get("total_used") or 0),
+        "expires_at": exp_str,
+        "days_left": days_left,
+        "expired": expired,
+    }
+
+
+def _resolve_user_pass_record(
+    request: Request,
+    user: Optional[dict[str, Any]],
+) -> Optional[dict[str, Any]]:
+    if not user:
+        return None
     email = str(user.get("email") or "").strip().lower()
     sid = str(user.get("sid") or "")
     if not email or not sid:
-        return False
+        return None
 
     store = load_access_store()
     passes = store.get("passes", {})
@@ -291,11 +343,58 @@ def is_user_access_verified(request: Request, user: Optional[dict[str, Any]]) ->
             code_norm = str(gate_tok.get("code") or "").strip().upper()
 
     if not code_norm:
-        return False
+        return None
     rec = passes.get(code_norm)
     if not isinstance(rec, dict) or rec.get("revoked"):
+        return None
+    if str(rec.get("bound_email") or "").strip().lower() != email:
+        return None
+    return rec
+
+
+def is_user_access_verified(request: Request, user: Optional[dict[str, Any]]) -> bool:
+    rec = _resolve_user_pass_record(request, user)
+    if not rec:
         return False
-    return str(rec.get("bound_email") or "").strip().lower() == email
+    return not _is_pass_expired(rec)
+
+
+def check_user_generation_quota(user: dict[str, Any]) -> dict[str, Any]:
+    email = str(user.get("email") or "").strip().lower()
+    store = load_access_store()
+    code_norm = str(store.get("email_to_code", {}).get(email) or "").strip().upper()
+    rec = store.get("passes", {}).get(code_norm) if code_norm else None
+    if not isinstance(rec, dict):
+        raise HTTPException(status_code=403, detail="Access locked: please verify your Name and Unique ID.")
+    if rec.get("revoked"):
+        raise HTTPException(status_code=403, detail="Your access has been blocked by the administrator.")
+    if _is_pass_expired(rec):
+        raise HTTPException(status_code=403, detail="Your 1-month access has expired. Contact the administrator to renew your ID.")
+    q = _get_pass_quota_info(rec)
+    if q["daily_used"] >= q["daily_limit"]:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily limit reached ({q['daily_limit']}/{q['daily_limit']} videos used today). Please try again tomorrow.",
+        )
+    return q
+
+
+def increment_user_generation_quota(user: dict[str, Any]) -> dict[str, Any]:
+    email = str(user.get("email") or "").strip().lower()
+    store = load_access_store()
+    code_norm = str(store.get("email_to_code", {}).get(email) or "").strip().upper()
+    rec = store.get("passes", {}).get(code_norm) if code_norm else None
+    if not isinstance(rec, dict):
+        return _get_pass_quota_info(None)
+    today = datetime.now().strftime("%Y-%m-%d")
+    if rec.get("usage_date") != today:
+        rec["usage_date"] = today
+        rec["daily_used"] = 0
+    rec["daily_used"] = int(rec.get("daily_used") or 0) + 1
+    rec["total_used"] = int(rec.get("total_used") or 0) + 1
+    rec["last_login_at"] = datetime.now().isoformat(timespec="seconds")
+    save_access_store(store)
+    return _get_pass_quota_info(rec)
 
 
 def get_current_user(request: Request) -> Optional[dict[str, Any]]:
@@ -423,8 +522,50 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "badge": "Gemini",
         "env_var": "GEMINI_API_KEY",
         "default_base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "models": ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"],
-        "key_placeholder": "AIzaSy... (optional if Google OAuth has Gemini API enabled)",
+        "models": ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash"],
+        "key_placeholder": "AIzaSy... (optional — uses server pool if blank)",
+        "supports_custom_base_url": False,
+    },
+    "groq": {
+        "id": "groq",
+        "name": "Groq (Free Fast Llama)",
+        "badge": "Groq",
+        "env_var": "GROQ_API_KEY",
+        "default_base_url": "https://api.groq.com/openai/v1",
+        "models": [
+            "llama-3.3-70b-versatile",
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            "qwen/qwen3-32b",
+            "llama-3.1-8b-instant",
+        ],
+        "key_placeholder": "gsk_... (free at console.groq.com)",
+        "supports_custom_base_url": True,
+    },
+    "arena": {
+        "id": "arena",
+        "name": "OpenRouter / Arena",
+        "badge": "OpenRouter",
+        "env_var": "OPENROUTER_API_KEY",
+        "default_base_url": "https://openrouter.ai/api/v1",
+        "models": [
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "deepseek/deepseek-r1:free",
+            "qwen/qwen-2.5-72b-instruct:free",
+            "google/gemini-2.5-flash",
+            "anthropic/claude-sonnet-4",
+            "openai/gpt-4o",
+        ],
+        "key_placeholder": "sk-or-v1-... (free & paid models)",
+        "supports_custom_base_url": True,
+    },
+    "zuppo_local": {
+        "id": "zuppo_local",
+        "name": "Zuppo Smart Engine (Unlimited Zero-API)",
+        "badge": "Zero-API",
+        "env_var": "",
+        "default_base_url": "",
+        "models": ["zuppo-story-unlimited"],
+        "key_placeholder": "No API key needed — 100% unlimited local compiler",
         "supports_custom_base_url": False,
     },
     "claude": {
@@ -436,22 +577,6 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "models": ["claude-sonnet-4-20250514", "claude-3-7-sonnet-20250219", "claude-3-5-haiku-20241022"],
         "key_placeholder": "sk-ant-...",
         "supports_custom_base_url": False,
-    },
-    "arena": {
-        "id": "arena",
-        "name": "Arena.ai (LMArena)",
-        "badge": "Arena.ai",
-        "env_var": "ARENA_API_KEY",
-        "default_base_url": "https://openrouter.ai/api/v1",
-        "models": [
-            "google/gemini-2.5-pro",
-            "anthropic/claude-sonnet-4",
-            "x-ai/grok-3",
-            "deepseek/deepseek-r1",
-            "openai/gpt-4o",
-        ],
-        "key_placeholder": "sk-or-v1-... or Arena gateway key",
-        "supports_custom_base_url": True,
     },
     "grok": {
         "id": "grok",
@@ -484,6 +609,73 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "supports_custom_base_url": True,
     },
 }
+
+_POOL_RR_INDEX: dict[str, int] = {}
+_KEY_COOLDOWNS: dict[str, float] = {}
+
+
+def _split_api_keys_blob(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        items = [str(x).strip() for x in raw]
+    else:
+        items = [x.strip() for x in re.split(r"[\s,;]+", str(raw or ""))]
+    seen: set[str] = set()
+    out: list[str] = []
+    for k in items:
+        if k and len(k) >= 8 and k not in seen:
+            seen.add(k)
+            out.append(k)
+    return out
+
+
+def get_server_key_pool(provider: str) -> list[str]:
+    meta = MODEL_CATALOG.get(provider)
+    if not meta or not meta["env_var"]:
+        return []
+    cfg = load_config()
+    raw_items: list[str] = []
+    pools = cfg.get("server_key_pools") or {}
+    if isinstance(pools, dict) and pools.get(provider):
+        raw_items.extend(_split_api_keys_blob(pools.get(provider)))
+    if provider == "gemini" and cfg.get("server_gemini_key"):
+        raw_items.extend(_split_api_keys_blob(cfg.get("server_gemini_key")))
+
+    env_single = meta["env_var"]
+    for env_name in (f"{env_single}S", env_single):
+        if os.environ.get(env_name):
+            raw_items.extend(_split_api_keys_blob(os.environ.get(env_name)))
+    if provider == "arena":
+        for env_name in ("ARENA_API_KEYS", "ARENA_API_KEY", "OPENROUTER_API_KEYS", "OPENROUTER_API_KEY"):
+            if os.environ.get(env_name):
+                raw_items.extend(_split_api_keys_blob(os.environ.get(env_name)))
+
+    seen: set[str] = set()
+    unique: list[str] = []
+    for k in raw_items:
+        if k not in seen:
+            seen.add(k)
+            unique.append(k)
+    return unique
+
+
+def _ordered_pool_keys(provider: str) -> list[str]:
+    keys = get_server_key_pool(provider)
+    if len(keys) <= 1:
+        return keys
+    idx = _POOL_RR_INDEX.get(provider, 0) % len(keys)
+    _POOL_RR_INDEX[provider] = (idx + 1) % len(keys)
+    rotated = keys[idx:] + keys[:idx]
+    now = time.time()
+    healthy = [k for k in rotated if _KEY_COOLDOWNS.get(hashlib.sha256(k.encode()).hexdigest()[:16], 0) <= now]
+    cooling = [k for k in rotated if k not in healthy]
+    return healthy + cooling
+
+
+def _mark_key_cooldown(api_key: str, seconds: float = 60.0) -> None:
+    if not api_key:
+        return
+    kh = hashlib.sha256(api_key.encode()).hexdigest()[:16]
+    _KEY_COOLDOWNS[kh] = time.time() + seconds
 
 
 def mask_key(key: str) -> str:
@@ -523,15 +715,25 @@ def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None
     if provider not in MODEL_CATALOG:
         raise HTTPException(status_code=400, detail=f"Unsupported model provider: {provider}")
     meta = MODEL_CATALOG[provider]
+    if provider == "zuppo_local":
+        return {
+            "api_key": "",
+            "user_api_key": "",
+            "pool_keys": [],
+            "google_oauth_token": "",
+            "base_url": "",
+            "model": meta["models"][0],
+            "connected": True,
+            "source": "local",
+        }
+
     cfg = load_config()
     user_email = (user.get("email") or "").strip().lower() if user else ""
     cfg_user_models = cfg.get("user_models", {})
     saved = cfg_user_models.get(user_email, {}).get(provider, {}) if user_email else {}
-    env_key = os.environ.get(meta["env_var"], "").strip()
-    if provider == "arena" and not env_key:
-        env_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-    shared_server_key = str(cfg.get("server_gemini_key") or "").strip() if provider == "gemini" else ""
-    api_key = (saved.get("api_key") or env_key or shared_server_key or "").strip()
+    user_key = str(saved.get("api_key") or "").strip()
+    pool_keys = get_server_key_pool(provider)
+    api_key = user_key or (pool_keys[0] if pool_keys else "")
     base_url = (saved.get("base_url") or meta["default_base_url"]).strip()
     selected_model = (saved.get("model") or meta["models"][0]).strip()
 
@@ -542,10 +744,10 @@ def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None
         and "generative-language" in (oauth_tok.get("scope") or "")
     )
 
-    connected = bool(api_key) or (provider == "gemini" and has_google_oauth)
-    if saved.get("api_key"):
+    connected = bool(user_key or pool_keys) or (provider == "gemini" and has_google_oauth)
+    if user_key:
         source = "saved"
-    elif env_key or shared_server_key:
+    elif pool_keys:
         source = "env"
     elif provider == "gemini" and has_google_oauth:
         source = "google_oauth"
@@ -554,6 +756,8 @@ def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None
 
     return {
         "api_key": api_key,
+        "user_api_key": user_key,
+        "pool_keys": pool_keys,
         "google_oauth_token": oauth_tok.get("access_token", "") if oauth_tok else "",
         "base_url": base_url,
         "model": selected_model,
@@ -578,10 +782,26 @@ class VerifyAccessReq(BaseModel):
 class AdminCreatePassReq(BaseModel):
     name: str = Field(..., min_length=2, max_length=80)
     code: Optional[str] = Field(None, max_length=64)
+    daily_limit: int = Field(10, ge=1, le=500)
+    validity_days: int = Field(30, ge=1, le=3650)
+
+
+class AdminRenewPassReq(BaseModel):
+    days: int = Field(30, ge=1, le=3650)
 
 
 class AdminGeminiKeyReq(BaseModel):
-    api_key: str = Field("", max_length=200)
+    api_key: str = Field("", max_length=4000)
+
+
+class AdminKeyPoolsReq(BaseModel):
+    gemini: str = Field("", max_length=8000)
+    groq: str = Field("", max_length=8000)
+    arena: str = Field("", max_length=8000)
+    deepseek: str = Field("", max_length=8000)
+    openai: str = Field("", max_length=8000)
+    grok: str = Field("", max_length=8000)
+    claude: str = Field("", max_length=8000)
 class ConnectModelReq(BaseModel):
     provider: str
     model: Optional[str] = None
@@ -717,10 +937,14 @@ async def api_auth_status(request: Request, response: Response = None):
                     needs_google_reauth = True
     cid, csec, gcp_proj = get_google_oauth_creds()
     redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
+    pass_rec = _resolve_user_pass_record(request, user)
+    verified = bool(pass_rec and not _is_pass_expired(pass_rec))
+    quota = _get_pass_quota_info(pass_rec) if verified else None
     return {
         "authenticated": user is not None,
         "user": sanitize_public_user(user),
-        "access_verified": is_user_access_verified(request, user),
+        "access_verified": verified,
+        "quota": quota,
         "google_oauth_configured": bool(cid and csec),
         "google_project_configured": bool(gcp_proj),
         "needs_google_reauth": needs_google_reauth,
@@ -959,6 +1183,8 @@ async def api_verify_access_pass(
         raise HTTPException(status_code=403, detail="This Unique ID has been blocked by the administrator.")
     if rec.get("name_norm") != name_norm:
         raise HTTPException(status_code=403, detail="Name and Unique ID do not match. Please enter the exact Name.")
+    if _is_pass_expired(rec):
+        raise HTTPException(status_code=403, detail="Your 1-month access has expired. Contact the administrator to renew your ID.")
 
     bound_email = str(rec.get("bound_email") or "").strip().lower()
     if bound_email and bound_email != email:
@@ -974,12 +1200,19 @@ async def api_verify_access_pass(
             detail="Your account is already bound to an existing Unique ID. A new ID cannot be used; please sign in with your original ID.",
         )
 
-    now_iso = datetime.now().isoformat(timespec="seconds")
+    now_dt = datetime.now()
+    now_iso = now_dt.isoformat(timespec="seconds")
     if not bound_email:
+        validity_days = max(1, int(rec.get("validity_days") or 30))
         rec["bound_email"] = email
         rec["status"] = "locked"
         rec["activated_at"] = now_iso
+        rec["expires_at"] = (now_dt + timedelta(days=validity_days)).isoformat(timespec="seconds")
+        rec["daily_limit"] = max(1, int(rec.get("daily_limit") or 10))
         email_to_code[email] = code_norm
+    elif not rec.get("expires_at"):
+        validity_days = max(1, int(rec.get("validity_days") or 30))
+        rec["expires_at"] = (now_dt + timedelta(days=validity_days)).isoformat(timespec="seconds")
     rec["last_login_at"] = now_iso
 
     store["verified_sessions"][sid] = {
@@ -1165,28 +1398,43 @@ async def admin_page(request: Request):
   <main class="wrap">
     <div class="grid-2">
       <section class="card">
-        <h2>➕ Generate User Name &amp; Unique ID</h2>
-        <p class="sub">1 ID = 1 User = 1 Google Account. The first account to sign in with this Name + Unique ID permanently locks &amp; burns it. Shared IDs or other accounts will be rejected.</p>
+        <h2>➕ Generate User Pass (Name + Unique ID)</h2>
+        <p class="sub">1 ID = 1 Google Account forever. Default limit is <strong>10 videos/day</strong> and <strong>30 days (1 month)</strong> validity from first activation until Admin renews.</p>
         <div class="row">
           <input type="text" id="newUserName" placeholder="User full name (e.g. John Doe)" />
         </div>
         <div class="row">
           <input type="text" id="newUserCode" placeholder="Unique ID (leave blank or click Generate ID)" />
           <button class="btn sec" id="genCodeBtn" type="button">🎲 Generate ID</button>
-          <button class="btn amber" id="createPassBtn" type="button">Create Pass</button>
+        </div>
+        <div class="row">
+          <label style="font-size:12px;color:#94a3b8;">Daily Limit:
+            <input type="number" id="newDailyLimit" value="10" min="1" max="500" style="width:76px;min-width:76px;margin-left:4px;" />
+          </label>
+          <label style="font-size:12px;color:#94a3b8;">Validity (days):
+            <input type="number" id="newValidityDays" value="30" min="1" max="3650" style="width:80px;min-width:80px;margin-left:4px;" />
+          </label>
+          <button class="btn amber" id="createPassBtn" type="button" style="margin-left:auto;">Create Pass</button>
         </div>
         <div class="msg hidden" id="createMsg"></div>
       </section>
 
       <section class="card">
-        <h2>✦ Shared Gemini Key (No User API Key Required)</h2>
-        <p class="sub">Configure a single server-wide Gemini API key so all verified users can access Gemini models automatically without entering an API key. Users never see this key.</p>
-        <div class="msg" id="gemStatusMsg">Checking status...</div>
+        <h2>✦ Multi-Provider Free Key Pool (Auto-Failover)</h2>
+        <p class="sub">Add comma or newline-separated keys per provider. User's own private key always runs first; otherwise the server rotates across these keys and auto-fails over across free providers + Zero-API fallback.</p>
+        <div class="msg" id="gemStatusMsg">Checking pool status...</div>
         <div class="row">
-          <input type="password" id="serverGemKeyInput" placeholder="AIzaSy... (server-wide Gemini key)" />
-          <button class="btn green" id="saveGemKeyBtn" type="button">Save Key</button>
-          <button class="btn danger sm" id="clearGemKeyBtn" type="button">Clear</button>
+          <select id="poolProviderSelect" style="background:#090d18;color:#f8fafc;border:1px solid rgba(148,163,184,0.28);border-radius:9px;padding:8px 10px;font-size:12.5px;">
+            <option value="gemini">Google Gemini Keys</option>
+            <option value="groq">Groq Keys (Free Fast Llama)</option>
+            <option value="arena">OpenRouter / Arena Keys (:free)</option>
+            <option value="deepseek">DeepSeek Keys</option>
+            <option value="openai">OpenAI Keys</option>
+          </select>
+          <button class="btn green" id="savePoolKeyBtn" type="button">Save Pool</button>
+          <button class="btn danger sm" id="clearPoolKeyBtn" type="button">Clear</button>
         </div>
+        <textarea id="serverPoolInput" rows="2" placeholder="Paste 1 or multiple API keys (comma or new line separated)..." style="width:100%;background:#090d18;border:1px solid rgba(148,163,184,0.28);color:#f8fafc;border-radius:9px;padding:8px 10px;font-size:12px;font-family:ui-monospace,monospace;"></textarea>
       </section>
     </div>
 
@@ -1203,7 +1451,8 @@ async def admin_page(request: Request):
               <th>Unique ID</th>
               <th>Status</th>
               <th>Locked Google Email</th>
-              <th>Activated / Last Login</th>
+              <th>Today Quota</th>
+              <th>Expires</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -1238,21 +1487,23 @@ async def admin_page(request: Request):
       const data = await api('/api/admin/passes');
       if (!data) return;
       $('passCount').textContent = data.passes.length;
-      $('gemStatusMsg').textContent = data.gemini_env_configured
-        ? '✓ Active via Server Environment Variable (GEMINI_API_KEY)'
-        : (data.gemini_admin_configured ? '✓ Active via Admin Server Key (All Users Connected)' : '⚠ No Server Gemini Key set yet — configure above or in Render Env Vars.');
-      $('gemStatusMsg').className = 'msg ' + ((data.gemini_env_configured || data.gemini_admin_configured) ? 'ok' : 'err');
+      const pc = data.pool_counts || {};
+      const poolSummary = Object.entries(pc).filter(([,v]) => v > 0).map(([k,v]) => `${k.toUpperCase()}: ${v} key(s)`).join(' • ');
+      $('gemStatusMsg').textContent = poolSummary
+        ? `✓ Active Server Pool: ${poolSummary} (+ Zero-API Unlimited Fallback)`
+        : '⚠ No Server API Keys configured yet — Zero-API Smart Engine is active, or add Gemini/Groq/OpenRouter keys below.';
+      $('gemStatusMsg').className = 'msg ' + (poolSummary ? 'ok' : 'err');
 
       const tb = $('passesTbody');
       tb.innerHTML = '';
       if (!data.passes.length) {
-        tb.innerHTML = '<tr><td colspan="6" style="color:#64748b;text-align:center;padding:24px;">No user passes have been generated yet.</td></tr>';
+        tb.innerHTML = '<tr><td colspan="7" style="color:#64748b;text-align:center;padding:24px;">No user passes have been generated yet.</td></tr>';
         return;
       }
       data.passes.forEach(p => {
         const tr = document.createElement('tr');
-        const stCls = p.revoked ? 'revoked' : (p.bound_email ? 'locked' : 'unused');
-        const stTxt = p.revoked ? 'REVOKED' : (p.bound_email ? 'LOCKED & BURNED' : 'UNUSED');
+        const stCls = p.revoked ? 'revoked' : (p.expired ? 'revoked' : (p.bound_email ? 'locked' : 'unused'));
+        const stTxt = p.revoked ? 'BLOCKED' : (p.expired ? 'EXPIRED' : (p.bound_email ? 'LOCKED & ACTIVE' : 'UNUSED'));
         const tdName = document.createElement('td'); tdName.textContent = p.name;
         const tdCode = document.createElement('td');
         const codeEl = document.createElement('code'); codeEl.className = 'id-code'; codeEl.textContent = p.code;
@@ -1261,7 +1512,10 @@ async def admin_page(request: Request):
         const pill = document.createElement('span'); pill.className = 'pill ' + stCls; pill.textContent = stTxt;
         tdSt.appendChild(pill);
         const tdMail = document.createElement('td'); tdMail.textContent = p.bound_email || '— (Available for first user)';
-        const tdTime = document.createElement('td'); tdTime.textContent = p.last_login_at || p.activated_at || p.created_at || '—';
+        const tdQuota = document.createElement('td');
+        tdQuota.textContent = `${p.daily_used || 0} / ${p.daily_limit || 10} today`;
+        const tdExp = document.createElement('td');
+        tdExp.textContent = p.expires_at ? `${p.expires_at.slice(0, 10)} (${p.days_left}d left)` : `${p.validity_days || 30}d on first login`;
         const tdAct = document.createElement('td');
         tdAct.className = 'row';
 
@@ -1273,6 +1527,20 @@ async def admin_page(request: Request):
         };
         tdAct.appendChild(cpBtn);
 
+        const rnBtn = document.createElement('button');
+        rnBtn.className = 'btn amber sm'; rnBtn.textContent = '↻ +30d';
+        rnBtn.title = 'Renew access for 30 days';
+        rnBtn.onclick = async () => {
+          await api(`/api/admin/passes/${encodeURIComponent(p.code)}/renew`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ days: 30 })
+          });
+          showMsg(`Renewed ${p.name} for +30 days.`, 'ok');
+          loadAll();
+        };
+        tdAct.appendChild(rnBtn);
+
         const rvBtn = document.createElement('button');
         rvBtn.className = 'btn sm ' + (p.revoked ? 'green' : 'danger');
         rvBtn.textContent = p.revoked ? 'Unblock' : 'Block';
@@ -1282,17 +1550,17 @@ async def admin_page(request: Request):
         };
         tdAct.appendChild(rvBtn);
 
-        if (!p.bound_email) {
-          const delBtn = document.createElement('button');
-          delBtn.className = 'btn sec sm'; delBtn.textContent = '🗑';
-          delBtn.onclick = async () => {
-            await api(`/api/admin/passes/${encodeURIComponent(p.code)}`, { method: 'DELETE' });
-            loadAll();
-          };
-          tdAct.appendChild(delBtn);
-        }
+        const delBtn = document.createElement('button');
+        delBtn.className = 'btn sec sm'; delBtn.textContent = '🗑 Delete';
+        delBtn.onclick = async () => {
+          if (!confirm(`Delete pass for ${p.name} (${p.code})? They will immediately lose access.`)) return;
+          await api(`/api/admin/passes/${encodeURIComponent(p.code)}`, { method: 'DELETE' });
+          showMsg(`Deleted ${p.name} (${p.code}).`, 'ok');
+          loadAll();
+        };
+        tdAct.appendChild(delBtn);
 
-        tr.append(tdName, tdCode, tdSt, tdMail, tdTime, tdAct);
+        tr.append(tdName, tdCode, tdSt, tdMail, tdQuota, tdExp, tdAct);
         tb.appendChild(tr);
       });
     }
@@ -1300,43 +1568,48 @@ async def admin_page(request: Request):
     $('createPassBtn').onclick = async () => {
       const name = $('newUserName').value.trim();
       const code = $('newUserCode').value.trim();
+      const daily_limit = parseInt($('newDailyLimit').value || '10', 10);
+      const validity_days = parseInt($('newValidityDays').value || '30', 10);
       if (name.length < 2) return showMsg('Please enter a user name (at least 2 characters).', 'err');
       try {
         const res = await api('/api/admin/passes', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, code: code || null })
+          body: JSON.stringify({ name, code: code || null, daily_limit, validity_days })
         });
         $('newUserName').value = '';
         $('newUserCode').value = '';
-        showMsg(`✓ Created: Name="${res.pass.name}" | ID="${res.pass.code}"`, 'ok');
+        showMsg(`✓ Created: Name="${res.pass.name}" | ID="${res.pass.code}" (${res.pass.daily_limit}/day, ${res.pass.validity_days}d)`, 'ok');
         await loadAll();
       } catch (e) {
         showMsg(e.message, 'err');
       }
     };
 
-    $('saveGemKeyBtn').onclick = async () => {
-      const k = $('serverGemKeyInput').value.trim();
-      if (!k) return;
+    $('savePoolKeyBtn').onclick = async () => {
+      const pid = $('poolProviderSelect').value;
+      const keys = $('serverPoolInput').value.trim();
+      if (!keys) return;
       try {
-        await api('/api/admin/gemini-key', {
+        await api('/api/admin/key-pools', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ api_key: k })
+          body: JSON.stringify({ [pid]: keys })
         });
-        $('serverGemKeyInput').value = '';
+        $('serverPoolInput').value = '';
+        showMsg(`✓ Saved ${pid.toUpperCase()} server key pool.`, 'ok');
         await loadAll();
       } catch (e) {
         alert(e.message);
       }
     };
 
-    $('clearGemKeyBtn').onclick = async () => {
-      await api('/api/admin/gemini-key', {
+    $('clearPoolKeyBtn').onclick = async () => {
+      const pid = $('poolProviderSelect').value;
+      await api('/api/admin/key-pools', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ api_key: '' })
+        body: JSON.stringify({ [pid]: '__CLEAR__' })
       });
       await loadAll();
     };
@@ -1359,16 +1632,30 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
     if response is not None:
         response.headers["Cache-Control"] = "no-store, private"
     store = load_access_store()
-    passes = sorted(
+    raw_passes = sorted(
         store.get("passes", {}).values(),
         key=lambda x: str(x.get("created_at") or ""),
         reverse=True,
     )
-    cfg = load_config()
+    passes = []
+    for p in raw_passes:
+        q = _get_pass_quota_info(p)
+        passes.append({
+            **p,
+            "daily_used": q["daily_used"],
+            "daily_limit": q["daily_limit"],
+            "days_left": q["days_left"],
+            "expired": q["expired"],
+        })
+    pool_counts = {
+        pid: len(get_server_key_pool(pid))
+        for pid in ("gemini", "groq", "arena", "deepseek", "openai", "grok", "claude")
+    }
     return {
         "passes": passes,
-        "gemini_env_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
-        "gemini_admin_configured": bool(str(cfg.get("server_gemini_key") or "").strip()),
+        "pool_counts": pool_counts,
+        "gemini_env_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GEMINI_API_KEYS", "").strip()),
+        "gemini_admin_configured": pool_counts.get("gemini", 0) > 0,
     }
 
 
@@ -1392,14 +1679,44 @@ async def api_admin_create_pass(req: AdminCreatePassReq, admin: dict = Depends(r
         "bound_email": None,
         "status": "unused",
         "revoked": False,
+        "daily_limit": max(1, int(req.daily_limit or 10)),
+        "validity_days": max(1, int(req.validity_days or 30)),
+        "daily_used": 0,
+        "usage_date": "",
+        "total_used": 0,
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "created_by": admin["admin_id"],
         "activated_at": None,
+        "expires_at": None,
         "last_login_at": None,
     }
     passes[code] = rec
     save_access_store(store)
     return {"ok": True, "pass": rec}
+
+
+@app.post("/api/admin/passes/{code}/renew")
+async def api_admin_renew_pass(code: str, req: AdminRenewPassReq, _admin: dict = Depends(require_admin)):
+    code_norm = _normalize_access_code(code)
+    store = load_access_store()
+    rec = store["passes"].get(code_norm)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Pass not found.")
+    now_dt = datetime.now()
+    base_dt = now_dt
+    old_exp = str(rec.get("expires_at") or "").strip()
+    if old_exp:
+        try:
+            parsed = datetime.fromisoformat(old_exp)
+            if parsed > now_dt:
+                base_dt = parsed
+        except Exception:
+            pass
+    new_exp = base_dt + timedelta(days=max(1, int(req.days or 30)))
+    rec["expires_at"] = new_exp.isoformat(timespec="seconds")
+    rec["revoked"] = False
+    save_access_store(store)
+    return {"ok": True, "expires_at": rec["expires_at"]}
 
 
 @app.post("/api/admin/passes/{code}/revoke")
@@ -1425,25 +1742,62 @@ async def api_admin_delete_pass(code: str, _admin: dict = Depends(require_admin)
     rec = store["passes"].get(code_norm)
     if not rec:
         raise HTTPException(status_code=404, detail="Pass not found.")
-    if rec.get("bound_email"):
-        raise HTTPException(status_code=400, detail="Bound/burned IDs cannot be deleted; you can Block it instead.")
+    bound_email = str(rec.get("bound_email") or "").strip().lower()
     store["passes"].pop(code_norm, None)
+    if bound_email and store.get("email_to_code", {}).get(bound_email) == code_norm:
+        store["email_to_code"].pop(bound_email, None)
+    to_del = [
+        sid for sid, s in store.get("verified_sessions", {}).items()
+        if s.get("code") == code_norm or (bound_email and s.get("email") == bound_email)
+    ]
+    for sid in to_del:
+        store["verified_sessions"].pop(sid, None)
     save_access_store(store)
     return {"ok": True}
 
 
+@app.post("/api/admin/key-pools")
+async def api_admin_set_key_pools(req: AdminKeyPoolsReq, _admin: dict = Depends(require_admin)):
+    cfg = load_config()
+    pools = cfg.setdefault("server_key_pools", {})
+    payload = req.model_dump()
+    for pid, raw_val in payload.items():
+        val = str(raw_val or "").strip()
+        if not val:
+            continue
+        if val == "__CLEAR__":
+            pools.pop(pid, None)
+            if pid == "gemini":
+                cfg.pop("server_gemini_key", None)
+        else:
+            keys = _split_api_keys_blob(val)
+            if not keys:
+                raise HTTPException(status_code=400, detail=f"No valid keys provided for {pid}.")
+            pools[pid] = keys
+            if pid == "gemini":
+                cfg["server_gemini_key"] = keys[0]
+    save_config(cfg)
+    return {
+        "ok": True,
+        "pool_counts": {p: len(get_server_key_pool(p)) for p in ("gemini", "groq", "arena", "deepseek", "openai", "grok", "claude")},
+    }
+
+
 @app.post("/api/admin/gemini-key")
 async def api_admin_set_gemini_key(req: AdminGeminiKeyReq, _admin: dict = Depends(require_admin)):
-    key = req.api_key.strip()
-    if key:
-        await verify_provider_connection("gemini", key, MODEL_CATALOG["gemini"]["models"][0], MODEL_CATALOG["gemini"]["default_base_url"])
+    keys = _split_api_keys_blob(req.api_key)
+    if keys:
+        await verify_provider_connection("gemini", keys[0], MODEL_CATALOG["gemini"]["models"][0], MODEL_CATALOG["gemini"]["default_base_url"])
     cfg = load_config()
-    if key:
-        cfg["server_gemini_key"] = key
+    pools = cfg.setdefault("server_key_pools", {})
+    if keys:
+        cfg["server_gemini_key"] = keys[0]
+        pools["gemini"] = keys
     else:
         cfg.pop("server_gemini_key", None)
+        pools.pop("gemini", None)
     save_config(cfg)
-    return {"ok": True, "configured": bool(key)}
+    return {"ok": True, "configured": bool(keys), "count": len(keys)}
 
 
 # ---------------------------------------------------------------------------
@@ -1456,12 +1810,17 @@ async def api_models_catalog(user: dict = Depends(require_verified_access), resp
     items = []
     for pid, meta in MODEL_CATALOG.items():
         conn = get_provider_connection(pid, user)
-        if conn["source"] == "google_oauth":
+        if conn["source"] == "local":
+            hint = "Unlimited • Zero-API"
+        elif conn["source"] == "google_oauth":
             hint = "Google OAuth Verified"
         elif conn["source"] == "env":
-            hint = "Server Connected"
+            n_keys = len(conn.get("pool_keys") or [])
+            hint = f"Server Pool ({n_keys} key{'s' if n_keys != 1 else ''})" if n_keys > 1 else "Server Connected"
+        elif conn["source"] == "saved":
+            hint = f"Your Key ({mask_key(conn['api_key'])})"
         else:
-            hint = mask_key(conn["api_key"])
+            hint = ""
         items.append({
             "id": pid,
             "name": meta["name"],
@@ -1690,125 +2049,89 @@ async def _call_gemini_raw(
     use_model: str,
     payload: dict[str, Any],
     user: dict[str, Any],
+    override_keys: Optional[list[str]] = None,
 ) -> tuple[dict[str, Any], str]:
     conn = get_provider_connection("gemini", user)
-    api_key = conn["api_key"]
+    if override_keys is not None:
+        keys_to_try = list(override_keys)
+    else:
+        keys_to_try = []
+        if conn.get("user_api_key"):
+            keys_to_try.append(conn["user_api_key"])
+        for pk in _ordered_pool_keys("gemini"):
+            if pk not in keys_to_try:
+                keys_to_try.append(pk)
+
     oauth_token = conn.get("google_oauth_token", "")
-    if not api_key and not oauth_token:
+    if not keys_to_try and not oauth_token:
         raise HTTPException(
             status_code=400,
             detail="Gemini is not configured on the server yet. Contact the administrator or add your Gemini API key.",
         )
 
-    headers: dict[str, str] = {}
-    if not api_key and oauth_token:
-        tok_rec = get_user_oauth_tokens(user) or {}
-        if "generative-language" not in (tok_rec.get("scope") or ""):
-            raise HTTPException(
-                status_code=403,
-                detail="Gemini permission is not approved for your Google session. Please sign out and sign in again with Google.",
-            )
-        if tok_rec.get("expires_at", 0) <= time.time() + 30:
-            refreshed = await refresh_google_access_token(user["sid"], tok_rec, user=user)
-            if refreshed:
-                oauth_token = refreshed
-        _, _, gcp_proj = get_google_oauth_creds()
-        headers = {"Authorization": f"Bearer {oauth_token}"}
-        if gcp_proj:
-            headers["x-goog-user-project"] = gcp_proj
-
     static_fallbacks = [
         use_model,
-        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
-        "gemini-3.5-flash",
         "gemini-2.0-flash",
         "gemini-2.5-pro",
+        "gemini-3.5-flash-lite",
     ]
-    candidates: list[str] = []
+    base_candidates: list[str] = []
     for m in static_fallbacks:
-        if m and m not in candidates:
-            candidates.append(m)
+        if m and m not in base_candidates:
+            base_candidates.append(m)
 
     async with httpx.AsyncClient(timeout=120.0) as client:
-        async def _post(mname: str) -> httpx.Response:
-            ep = f"https://generativelanguage.googleapis.com/v1beta/models/{mname}:generateContent"
-            if api_key:
-                return await client.post(ep, params={"key": api_key}, json=payload)
-            r = await client.post(ep, headers=headers, json=payload)
-            if r.status_code == 401:
-                ref = await refresh_google_access_token(user["sid"], get_user_oauth_tokens(user), user=user)
-                if ref:
-                    headers["Authorization"] = f"Bearer {ref}"
-                    r = await client.post(ep, headers=headers, json=payload)
-            return r
+        last_resp: Optional[httpx.Response] = None
 
-        resp: Optional[httpx.Response] = None
-        used_model = use_model
-        discovered_added = False
+        for api_key in keys_to_try:
+            candidates = list(base_candidates)
+            discovered_added = False
+            idx = 0
+            while idx < len(candidates):
+                candidate = candidates[idx]
+                idx += 1
+                ep = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate}:generateContent"
+                resp = await client.post(ep, params={"key": api_key}, json=payload)
+                last_resp = resp
+                if resp.status_code == 200:
+                    return resp.json(), candidate
+                if resp.status_code in {401, 403, 429}:
+                    _mark_key_cooldown(api_key, 60.0)
+                    # Rate limit / auth error on this key -> immediately rotate to next key in pool
+                    if resp.status_code != 404:
+                        break
+                if resp.status_code in {404, 500, 503}:
+                    if not discovered_added:
+                        discovered_added = True
+                        live_models = await _list_available_gemini_models(client, api_key, {})
+                        for lm in live_models:
+                            if lm not in candidates:
+                                candidates.append(lm)
+                    if idx < len(candidates):
+                        await asyncio.sleep(0.2 if resp.status_code != 404 else 0.0)
+                        continue
 
-        idx = 0
-        while idx < len(candidates):
-            candidate = candidates[idx]
-            idx += 1
-            used_model = candidate
-            resp = await _post(candidate)
-            if resp.status_code == 200:
-                return resp.json(), used_model
+        if oauth_token:
+            tok_rec = get_user_oauth_tokens(user) or {}
+            if "generative-language" in (tok_rec.get("scope") or ""):
+                if tok_rec.get("expires_at", 0) <= time.time() + 30:
+                    refreshed = await refresh_google_access_token(user["sid"], tok_rec, user=user)
+                    if refreshed:
+                        oauth_token = refreshed
+                _, _, gcp_proj = get_google_oauth_creds()
+                headers = {"Authorization": f"Bearer {oauth_token}"}
+                if gcp_proj:
+                    headers["x-goog-user-project"] = gcp_proj
+                ep = f"https://generativelanguage.googleapis.com/v1beta/models/{base_candidates[0]}:generateContent"
+                resp = await client.post(ep, headers=headers, json=payload)
+                last_resp = resp
+                if resp.status_code == 200:
+                    return resp.json(), base_candidates[0]
 
-            if resp.status_code == 403 and not api_key:
-                url_match = re.search(r"https://console\.[^\s\"']+", resp.text or "")
-                enable_url = url_match.group(0) if url_match else "https://console.cloud.google.com/apis/library/generativelanguage.googleapis.com"
-                raise HTTPException(
-                    status_code=403,
-                    detail=(
-                        "Google account connected, but 'Generative Language API' is disabled in your Google Cloud Project. "
-                        f"Open this link and click ENABLE: {enable_url}"
-                    ),
-                )
-
-            if resp.status_code in {404, 429, 500, 503}:
-                if not discovered_added:
-                    discovered_added = True
-                    live_models = await _list_available_gemini_models(client, api_key, headers)
-                    for lm in live_models:
-                        if lm not in candidates:
-                            candidates.append(lm)
-                if idx < len(candidates):
-                    await asyncio.sleep(0.35 if resp.status_code != 404 else 0.0)
-                    continue
-
-            break
-
-        # Final short retry on top transient-failed model before giving up
-        if resp is not None and resp.status_code in {429, 500, 503}:
-            await asyncio.sleep(1.0)
-            used_model = candidates[0]
-            resp = await _post(used_model)
-            if resp.status_code == 200:
-                return resp.json(), used_model
-            raise HTTPException(
-                status_code=resp.status_code,
-                detail="Gemini servers are experiencing temporary high load (503). Choose another Gemini model from the dropdown or retry in 5 seconds.",
-            )
-
-        if resp is not None and resp.status_code == 401 and not api_key:
-            env_fallback_key = os.environ.get("GEMINI_API_KEY", "").strip()
-            if env_fallback_key:
-                r_key = await client.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{candidates[0]}:generateContent",
-                    params={"key": env_fallback_key},
-                    json=payload,
-                )
-                if r_key.status_code == 200:
-                    return r_key.json(), candidates[0]
-            raise HTTPException(
-                status_code=401,
-                detail="Google OAuth token expire ho gaya hai (refresh token missing/expired). Reconnect Google dabayein.",
-            )
-
-        err_txt = resp.text[:400] if resp is not None else "No response"
-        err_code = resp.status_code if resp is not None else 502
+        err_txt = last_resp.text[:350] if last_resp is not None else "No active Gemini key"
+        err_code = last_resp.status_code if last_resp is not None else 502
         raise HTTPException(status_code=err_code, detail=f"Gemini error: {err_txt}")
 
 
@@ -2234,21 +2557,17 @@ def _extract_gemini_text(data: dict[str, Any]) -> str:
     return txt
 
 
-async def call_connected_model(
+async def _call_single_provider_with_key(
     provider: str,
-    model: str,
+    api_key: str,
+    use_model: str,
+    base_url: str,
     system_prompt: str,
     user_msg: str,
     user: dict[str, Any],
-    media_parts: Optional[list[dict[str, Any]]] = None,
-    reference_ids: Optional[list[str]] = None,
-) -> dict[str, Any]:
-    conn = get_provider_connection(provider, user)
-    api_key = conn["api_key"]
-    use_model = (model or conn["model"]).strip()
-    base_url = conn["base_url"].rstrip("/")
-    media_list = media_parts or []
-
+    media_list: list[dict[str, Any]],
+    reference_ids: Optional[list[str]],
+) -> tuple[dict[str, Any], str]:
     if provider == "gemini":
         def _gem_payload(mp_list: list[dict[str, Any]]) -> dict[str, Any]:
             gp: list[dict[str, Any]] = [{"text": user_msg}]
@@ -2257,28 +2576,21 @@ async def call_connected_model(
             return {
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": [{"role": "user", "parts": gp}],
-                "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json"},
+                "generationConfig": {"temperature": 0.35, "maxOutputTokens": 1800, "responseMimeType": "application/json"},
             }
 
         try:
-            data, _used = await _call_gemini_raw(use_model, _gem_payload(media_list), user)
+            data, used_m = await _call_gemini_raw(use_model, _gem_payload(media_list), user, override_keys=[api_key])
         except HTTPException as exc:
             has_video_mp = any(mp.get("kind") == "video" for mp in media_list)
             if exc.status_code == 400 and has_video_mp and reference_ids:
                 kf_parts = await asyncio.to_thread(_build_media_parts_for_refs, reference_ids, user, "gemini", True)
-                data, _used = await _call_gemini_raw(use_model, _gem_payload(kf_parts), user)
+                data, used_m = await _call_gemini_raw(use_model, _gem_payload(kf_parts), user, override_keys=[api_key])
             else:
                 raise
-        return parse_json_from_llm(_extract_gemini_text(data))
+        return parse_json_from_llm(_extract_gemini_text(data)), used_m
 
     async with httpx.AsyncClient(timeout=120.0) as client:
-
-        if not api_key:
-            raise HTTPException(
-                status_code=400,
-                detail=f"{MODEL_CATALOG[provider]['name']} server key is not configured. Connect your key via Account -> API Keys.",
-            )
-
         if provider == "claude":
             claude_content: Any = user_msg
             if media_list:
@@ -2300,17 +2612,19 @@ async def call_connected_model(
                 },
                 json={
                     "model": use_model,
-                    "max_tokens": 4096,
+                    "max_tokens": 1800,
                     "temperature": 0.35,
                     "system": system_prompt,
                     "messages": [{"role": "user", "content": claude_content}],
                 },
             )
             if resp.status_code != 200:
-                raise HTTPException(status_code=resp.status_code, detail=f"Claude error: {resp.text[:400]}")
+                if resp.status_code in {401, 403, 429, 503}:
+                    _mark_key_cooldown(api_key, 60.0)
+                raise HTTPException(status_code=resp.status_code, detail=f"Claude error: {resp.text[:350]}")
             data = resp.json()
             text = "".join(block.get("text", "") for block in data.get("content", []) if block.get("type") == "text")
-            return parse_json_from_llm(text)
+            return parse_json_from_llm(text), use_model
 
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -2335,6 +2649,7 @@ async def call_connected_model(
         payload = {
             "model": use_model,
             "temperature": 0.35,
+            "max_tokens": 1800,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": oai_user_content},
@@ -2346,10 +2661,71 @@ async def call_connected_model(
             payload.pop("response_format", None)
             resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
         if resp.status_code != 200:
-            raise HTTPException(status_code=resp.status_code, detail=f"{MODEL_CATALOG[provider]['name']} error: {resp.text[:400]}")
+            if resp.status_code in {401, 402, 403, 429, 503}:
+                _mark_key_cooldown(api_key, 60.0)
+            raise HTTPException(status_code=resp.status_code, detail=f"{MODEL_CATALOG[provider]['name']} error: {resp.text[:350]}")
         data = resp.json()
         text = data["choices"][0]["message"]["content"]
-        return parse_json_from_llm(text)
+        return parse_json_from_llm(text), use_model
+
+
+async def call_connected_model(
+    provider: str,
+    model: str,
+    system_prompt: str,
+    user_msg: str,
+    user: dict[str, Any],
+    media_parts: Optional[list[dict[str, Any]]] = None,
+    reference_ids: Optional[list[str]] = None,
+) -> tuple[dict[str, Any], str, str]:
+    """Run user's own API key FIRST, then rotate Admin's key pool, then cascade free providers."""
+    media_list = media_parts or []
+    cascade_order = [provider] + [
+        p for p in ("gemini", "groq", "arena", "deepseek", "openai", "grok", "claude")
+        if p != provider
+    ]
+
+    last_err: Optional[Exception] = None
+    for pid in cascade_order:
+        if pid == "zuppo_local":
+            continue
+        conn = get_provider_connection(pid, user)
+        use_model = (model.strip() if pid == provider and model else conn["model"]).strip()
+        base_url = conn["base_url"].rstrip("/")
+
+        keys_to_try: list[str] = []
+        # Priority 1: User's own private API key FIRST
+        if conn.get("user_api_key"):
+            keys_to_try.append(conn["user_api_key"])
+        # Priority 2: Admin's server key pool (rotated round-robin)
+        for pk in _ordered_pool_keys(pid):
+            if pk not in keys_to_try:
+                keys_to_try.append(pk)
+
+        for api_key in keys_to_try:
+            try:
+                raw, used_m = await _call_single_provider_with_key(
+                    pid,
+                    api_key,
+                    use_model,
+                    base_url,
+                    system_prompt,
+                    user_msg,
+                    user,
+                    media_list,
+                    reference_ids,
+                )
+                return raw, pid, used_m
+            except HTTPException as exc:
+                last_err = exc
+                continue
+            except Exception as exc:
+                last_err = exc
+                continue
+
+    if last_err is not None and media_list:
+        raise last_err if isinstance(last_err, HTTPException) else HTTPException(status_code=502, detail=str(last_err))
+    return {}, "zuppo_local", "zuppo-story-unlimited"
 
 
 # ---------------------------------------------------------------------------
@@ -2402,6 +2778,7 @@ async def api_studio_generate(
     user: dict = Depends(require_verified_access),
     response: Response = None,
 ):
+    check_user_generation_quota(user)
     run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
     handle = (req.handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
     lang = req.lang if req.lang in {"hinglish", "hindi", "english"} else "hinglish"
@@ -2422,31 +2799,54 @@ async def api_studio_generate(
             raise HTTPException(status_code=400, detail="Please enter a story or upload a reference video/image.")
         if req.provider not in MODEL_CATALOG:
             raise HTTPException(status_code=400, detail="Select a supported model.")
-        media_parts = (
-            await asyncio.to_thread(_build_media_parts_for_refs, req.reference_ids, user, req.provider)
-            if req.reference_ids
-            else []
-        )
-        effective_prompt = prompt_txt or "Clone the attached reference video/image scene style, characters, colors, actions and pacing."
-        sys_prompt, user_msg = build_llm_story_prompt(
-            effective_prompt,
-            lang,
-            req.target_duration,
-            handle,
-            has_media=bool(media_parts),
-        )
-        ai_raw = await call_connected_model(
-            req.provider,
-            req.model or "",
-            sys_prompt,
-            user_msg,
-            user,
-            media_parts=media_parts,
-            reference_ids=req.reference_ids,
-        )
-        spec = normalize_and_validate_spec(ai_raw, lang=lang, handle=handle, run_id=run_id, aspect_ratio=aspect_ratio)
-        provider_used = req.provider
-        model_used = (req.model or get_provider_connection(req.provider, user)["model"]).strip()
+
+        if req.provider == "zuppo_local" and not req.reference_ids:
+            spec = generate_local_story_spec(
+                prompt_txt,
+                lang=lang,
+                target_duration=req.target_duration,
+                handle=handle,
+                run_id=run_id,
+                aspect_ratio=aspect_ratio,
+            )
+            provider_used = "zuppo_local"
+            model_used = "zuppo-story-unlimited"
+        else:
+            media_parts = (
+                await asyncio.to_thread(_build_media_parts_for_refs, req.reference_ids, user, req.provider)
+                if req.reference_ids
+                else []
+            )
+            effective_prompt = prompt_txt or "Clone the attached reference video/image scene style, characters, colors, actions and pacing."
+            sys_prompt, user_msg = build_llm_story_prompt(
+                effective_prompt,
+                lang,
+                req.target_duration,
+                handle,
+                has_media=bool(media_parts),
+            )
+            ai_raw, provider_used, model_used = await call_connected_model(
+                req.provider,
+                req.model or "",
+                sys_prompt,
+                user_msg,
+                user,
+                media_parts=media_parts,
+                reference_ids=req.reference_ids,
+            )
+            if provider_used == "zuppo_local" or not ai_raw:
+                spec = generate_local_story_spec(
+                    effective_prompt,
+                    lang=lang,
+                    target_duration=req.target_duration,
+                    handle=handle,
+                    run_id=run_id,
+                    aspect_ratio=aspect_ratio,
+                )
+                provider_used = "zuppo_local"
+                model_used = "zuppo-story-unlimited"
+            else:
+                spec = normalize_and_validate_spec(ai_raw, lang=lang, handle=handle, run_id=run_id, aspect_ratio=aspect_ratio)
 
     compiled_js = compile_runner_js(spec)
 
@@ -2471,6 +2871,7 @@ async def api_studio_generate(
         "audio_file": None,
     }
     (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    quota = increment_user_generation_quota(user)
     maybe_update_oauth_cookie(response, user, request)
 
     return {
@@ -2482,6 +2883,7 @@ async def api_studio_generate(
         "beats_count": meta["beats_count"],
         "provider": provider_used,
         "model": model_used,
+        "quota": quota,
         "preview_url": f"/preview/{run_id}",
     }
 

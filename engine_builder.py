@@ -347,106 +347,59 @@ def build_llm_story_prompt(
     handle: str,
     has_media: bool = False,
 ) -> tuple[str, str]:
-    """Return (system_prompt, user_message) that strictly instructs the LLM to
-    edit/adapt the Tampermonkey v38 video script engine for the user's story.
-    """
-    dur_hint = f"Target total video duration: approximately {target_duration:.1f} seconds." if target_duration else "Target total video duration: 15 to 28 seconds (natural pacing for the story)."
+    """Return a compact, low-token (system_prompt, user_message) for structured StorySpec JSON."""
+    dur_hint = (
+        f"Total duration ~{target_duration:.1f}s."
+        if target_duration
+        else "Total duration 15-26s."
+    )
     lang_label = {"hinglish": "Hinglish (Roman Hindi)", "hindi": "Hindi (Devanagari)", "english": "English"}.get(lang, "Hinglish")
 
-    system_prompt = """You are a strict Video Script & Cartoon Animation Compiler for an animated Canvas 2D studio engine (Tampermonkey v38 InShot Studio).
-Your ONLY job is to adapt the Tampermonkey v38 script's CHARACTERS, SCENE_TEMPLATES, CLIPS, SUBTITLE BEATS, SFX, and renderSceneByType Canvas 2D code to faithfully and richly animate the user's story/prompt.
-Do NOT output markdown explanations or tutorials. Return ONLY valid JSON matching the exact schema below.
+    render_field_spec = ""
+    if has_media:
+        render_field_spec = (
+            ',\n  "renderScenesJs": "optional Canvas 2D JS if needed for clone fidelity (use ctx, lt, clipSrcDur, CHARACTERS, drawCartoonTree, drawFluffyCloud, drawChakuKnife, drawKulhadiAxe, drawCharacterActor, drawZuppoWatermark only; never use window/document/fetch/eval)"'
+        )
 
-Engine Contract (virtual canvas size is 360 x 640):
-1. Available built-in JS helpers inside renderSceneByType(ctx, sceneType, lt, clipSrcDur, zoom):
-   - `ctx`: CanvasRenderingContext2D (360 wide x 640 tall)
-   - `lt`: local time in seconds inside the current clip (0 to clipSrcDur)
-   - `clipSrcDur`: clip source duration in seconds
-   - `CHARACTERS`: object containing your defined character objects
-   - DO NOT draw any top title box/pill banner on the screen (keep top area clean sky/scene).
-   - `drawZuppoWatermark(ctx, 180, 584)`
-   - `drawCartoonTree(ctx, x, groundY, scale)`  (cartoon tree with brown trunk + 3 green crown circles)
-   - `drawFluffyCloud(ctx, x, y, scale)`
-   - `drawChakuKnife(ctx, x, y, angle, scale)`
-   - `drawKulhadiAxe(ctx, x, y, angle, scale)`
-   - `drawCharacterActor(ctx, CHARACTERS.someId, { x, y, facing, scale, pose, emotion, isSleeping, holdBag, holdRose, holdProp, activeAction }, lt)`
-     - `x`: horizontal position (typically 95–265), `y`: ground feet position (typically 385–415 so character stands naturally on the hill/ground!)
-     - `facing`: 1 (right) or -1 (left), `scale`: 0.95 to 1.15
-     - `pose`: 'idle' | 'walk' | 'chakuSaw' | 'kulhadiChop' | 'bothWeapons' | 'waveBye' | 'cheer' | 'point' | 'think' | 'sleepWave'
-     - `emotion`: 'happy' | 'sad' | 'crying'
-     - `holdProp`: null | 'lamp' | 'coin' | 'book' | 'stick'
-   - `lerp(a, b, f)`
-2. Visual Quality & Character Location Guidelines (CRITICAL):
-   - Always build rich, crisp 2D cartoon environments matching the story's exact locations (village huts with roofs & windows, curved rolling green hills via `quadraticCurveTo`, roads with white dashes, rivers with water ripples, sun radial glow or starry night moon, flowers, buckets, water drops, coins, etc.).
-   - Place characters cleanly on the ground (`y` around `385–412`) with clear separation (`x` around `115` and `235` for two characters, or `138` next to a big tree at `x: 268, y: 412, scale: 1.28`, or `180` for solo focus).
-   - Animate objects and characters smoothly using `lt` (walking `x` with `lt`, falling water drops, growing tree/plant, rising sun, swaying, cheering, crying tears, etc.).
-   - Gold-standard style example for one branch of `renderScenesJs`:
-     ```
-     if (sceneType === 'sc1_intro') {
-       const sky = ctx.createLinearGradient(0, 0, 0, 340);
-       sky.addColorStop(0, '#38bdf8'); sky.addColorStop(1, '#bae6fd');
-       ctx.fillStyle = sky; ctx.fillRect(0, 0, 360, 340);
-       drawFluffyCloud(ctx, 68 + (lt * 4) % 30, 92, 1.0);
-       drawFluffyCloud(ctx, 275, 118, 0.85);
-       ctx.fillStyle = '#4ca638';
-       ctx.beginPath(); ctx.moveTo(0, 340); ctx.quadraticCurveTo(95, 305, 195, 330);
-       ctx.quadraticCurveTo(285, 350, 360, 315); ctx.lineTo(360, 640); ctx.lineTo(0, 640); ctx.closePath(); ctx.fill();
-       drawCartoonTree(ctx, 52, 348, 0.72);
-       drawCartoonTree(ctx, 268, 412, 1.28);
-       drawCharacterActor(ctx, CHARACTERS.hero, { x: 138, y: 388, facing: 1, scale: 1.05, pose: 'walk', emotion: 'happy', activeAction: true }, lt);
-       drawZuppoWatermark(ctx, 180, 584);
-     }
-     ```
-3. Character schema fields:
-   `id, name, skin, skinShade, hair, top, topShade, apron, hem, sandal, outline, bodyW (16-24), headR (20-25), moustache (bool), apronWear (bool), hasBun (bool), hasGlasses (bool), hasCrown (bool), hasHat (bool), hasBeard (bool), voiceHz (140-250)`
-4. Available `sfx` types:
-   `'knifeScrape' | 'ting' | 'axeChop' | 'heartBreak' | 'nightChime' | 'sparkle' | 'splash' | 'cheer' | 'whoosh'`
-5. `renderScenesJs` rules:
-   - Must be ONLY the `if (sceneType === '...') { ... } else if (...) { ... } else { ... }` body inside `renderSceneByType`.
-   - Must handle EVERY `sceneType` defined in `clips`.
-   - Must ALWAYS call `drawZuppoWatermark(ctx, 180, 584)` at the end of each scene branch.
-   - NEVER use `window`, `document`, `fetch`, `eval`, `Function`, `import`, `require`, or DOM APIs — ONLY `ctx`, `lt`, `clipSrcDur`, `CHARACTERS`, and the helper drawing functions listed above!
+    system_prompt = f"""You are a compact Video Story Compiler. Output ONLY valid JSON (no markdown, no code fences).
+Notice: The video is animated in code from your structured JSON, so DO NOT waste tokens writing JavaScript unless reference media cloning requires it.
 
-Exact JSON output schema:
-{
-  "title": "Short catchy video title",
-  "characters": {
-    "char1": { "id": "char1", "name": "Name", "skin": "#f2b880", "skinShade": "#dc995d", "hair": "#1a1412", "top": "#facc15", "topShade": "#eab308", "apron": "#f8fafc", "hem": "#1e293b", "sandal": "#78350f", "outline": "#14100c", "bodyW": 18, "headR": 22, "moustache": false, "apronWear": false, "hasBun": false, "hasGlasses": false, "hasCrown": false, "hasHat": false, "hasBeard": false, "voiceHz": 180 }
-  },
-  "sceneTemplates": {
-    "sc1_intro": { "label": "SCENE 1", "color": "#0284c7", "defaultDur": 4.0 }
-  },
+Allowed enum values:
+- env: "day" | "forest" | "river" | "village" | "sunset" | "night" | "city" | "rain"
+- pose / pose2: "idle" | "walk" | "chakuSaw" | "kulhadiChop" | "bothWeapons" | "waveBye" | "cheer" | "point" | "think" | "sleepWave"
+- emotion / emotion2: "happy" | "sad" | "crying"
+- prop / prop2: null | "lamp" | "coin" | "book" | "stick" | "knife" | "axe"
+- sfx.type: "knifeScrape" | "ting" | "axeChop" | "heartBreak" | "nightChime" | "sparkle" | "splash" | "cheer" | "whoosh"
+
+Exact compact JSON schema:
+{{
+  "title": "Short title",
+  "characters": {{
+    "char1": {{"id":"char1","name":"Name","skin":"#f2b880","skinShade":"#dc995d","hair":"#1a1412","top":"#38bdf8","topShade":"#0284c7","hem":"#1e293b","bodyW":18,"headR":22,"moustache":false,"hasBun":false,"hasGlasses":false,"hasCrown":false,"hasBeard":false,"voiceHz":180}}
+  }},
   "clips": [
-    { "uid": "c_1", "sceneType": "sc1_intro", "title": "SCENE 1", "srcStart": 0.0, "srcDuration": 4.0, "speed": 1.0, "zoom": 1.0 }
+    {{"uid":"c_1","sceneType":"sc_1","title":"SCENE 1","srcDuration":4.0,"env":"village","pose":"walk","emotion":"happy","prop":null,"pose2":"waveBye","emotion2":"happy","prop2":null}}
   ],
   "beats": [
-    { "uid": "b_1", "start": 0.0, "end": 2.0, "hinglish": "...", "hindi": "...", "english": "..." }
+    {{"uid":"b_1","start":0.0,"end":2.0,"hinglish":"...","hindi":"...","english":"..."}}
   ],
-  "sfx": [
-    { "at": 0.5, "type": "ting" }
-  ],
-  "renderScenesJs": "if (sceneType === 'sc1_intro') { ... } else { ... }"
-}"""
+  "sfx": [{{"at":0.5,"type":"ting"}}]{render_field_spec}
+}}"""
 
     media_hint = ""
     if has_media:
         media_hint = (
-            "\n- REFERENCE MEDIA / CLONE MODE ATTACHED: Carefully inspect every attached image, screenshot, or video frame! "
-            "If the user asks to clone/copy/match the reference (or recreate it same-to-same), replicate its exact color palette, sky/room/ground background, "
-            "objects, character outfits/colors/positions, motion/actions, pacing, scene sequence, and dialogue/subtitle style as faithfully as possible in `CHARACTERS`, `clips`, `beats`, and `renderScenesJs`."
+            "\n- REFERENCE MEDIA ATTACHED: Match its visual style, palette, setting, characters, poses, pacing, and subtitles faithfully."
         )
 
-    user_msg = f"""Story / Prompt from user:
+    user_msg = f"""Story:
 \"\"\"{user_prompt.strip()}\"\"\"
 
-Requirements:
-- Primary subtitle language focus: {lang_label} (populate all three: hinglish, hindi, and english in every beat so language switching works).
-- Watermark handle: {handle or '@zuppo.ai4'}
-- {dur_hint}
-- Sum of clip `srcDuration` values MUST equal the end time of the final beat in `beats` (non-overlapping sequential timestamps from 0.0).
-- Do NOT draw any top rectangular title pill/box over the video scene.
-- The richer and more detailed the user's prompt is, the more detailed your scenes, custom props, character positions, poses, and animations must be. Create 4 to 6 distinct visual scenes telling every part of this story clearly.{media_hint}
-Return ONLY the JSON object."""
+Rules:
+- Focus language: {lang_label} (fill hinglish, hindi, and english on every beat cleanly).
+- Watermark handle: {handle or '@zuppo.ai4'} | {dur_hint}
+- Create 4 to 6 sequential clips covering the full story; sum of clip srcDuration must match the final beat end time.{media_hint}
+Return ONLY valid JSON."""
 
     return system_prompt, user_msg
 
@@ -478,18 +431,22 @@ def _sanitize_character(cid: str, raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: dict[str, Any]) -> str:
-    """Deterministic safe fallback renderScenesJs if LLM JS fails syntax/safety checks."""
+    """Deterministic rich Canvas 2D renderer compiled from compact clip descriptors (saves ~80% AI tokens)."""
     char_keys = list(characters.keys()) or ["char1"]
     c1 = char_keys[0]
     c2 = char_keys[1] if len(char_keys) > 1 else None
-    palettes = [
-        ("#38bdf8", "#bae6fd", "#4ca638", "#facc15"),
-        ("#0284c7", "#7dd3fc", "#3f9142", "#f59e0b"),
-        ("#f97316", "#fde047", "#4ca638", "#fb923c"),
-        ("#1e1b4b", "#312e81", "#2d4a26", "#bae6fd"),
-        ("#0f172a", "#1e293b", "#3b7a33", "#4ade80"),
-    ]
-    poses = ["idle", "walk", "point", "think", "cheer"]
+    env_palettes = {
+        "day": ("#38bdf8", "#bae6fd", "#4ca638", False, False, False),
+        "forest": ("#0284c7", "#7dd3fc", "#2f7d32", False, False, False),
+        "river": ("#0ea5e9", "#bae6fd", "#3f9142", False, True, False),
+        "village": ("#38bdf8", "#e0f2fe", "#4ca638", True, False, False),
+        "sunset": ("#ea580c", "#fde047", "#3f6212", False, False, False),
+        "night": ("#0f172a", "#312e81", "#1e3a2f", False, False, True),
+        "city": ("#1d4ed8", "#93c5fd", "#475569", False, False, False),
+        "rain": ("#334155", "#64748b", "#2d5a36", False, True, False),
+    }
+    fallback_envs = ["village", "forest", "river", "sunset", "night"]
+    default_poses = ["walk", "kulhadiChop", "think", "point", "cheer"]
     branches = []
     seen = set()
     for idx, clip in enumerate(clips):
@@ -497,14 +454,57 @@ def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: di
         if st in seen:
             continue
         seen.add(st)
-        sky_top, sky_bot, gnd, pill_bg = palettes[idx % len(palettes)]
-        pose = poses[idx % len(poses)]
-        label = json.dumps(str(clip.get("title") or st).upper()[:18])
-        char2_draw = (
-            f"drawCharacterActor(ctx, CHARACTERS[{json.dumps(c2)}], {{ x: 238, y: 400, facing: -1, scale: 1.02, pose: 'waveBye', emotion: 'happy' }}, lt);"
-            if c2
-            else ""
+        env = str(clip.get("env") or fallback_envs[idx % len(fallback_envs)]).lower()
+        if env not in env_palettes:
+            env = fallback_envs[idx % len(fallback_envs)]
+        sky_top, sky_bot, gnd, has_hut, has_water, is_night = env_palettes[env]
+        pose1 = str(clip.get("pose") or default_poses[idx % len(default_poses)])
+        emo1 = str(clip.get("emotion") or "happy")
+        prop1 = clip.get("prop")
+        pose2 = str(clip.get("pose2") or ("cheer" if idx == len(clips) - 1 else "waveBye"))
+        emo2 = str(clip.get("emotion2") or "happy")
+        prop2 = clip.get("prop2")
+        prop_js = ""
+        if prop1 == "knife":
+            prop_js = "drawChakuKnife(ctx, 185, 318 + Math.sin(lt * 4) * 5, -0.35 + Math.sin(lt * 5) * 0.25, 1.05);"
+        elif prop1 == "axe":
+            prop_js = "drawKulhadiAxe(ctx, 192, 312 + Math.sin(lt * 5) * 6, -0.4 + Math.sin(lt * 6) * 0.35, 1.05);"
+        hold_prop1 = prop1 if prop1 in {"lamp", "coin", "book", "stick"} else None
+        hold_prop2 = prop2 if prop2 in {"lamp", "coin", "book", "stick"} else None
+
+        hut_js = ""
+        if has_hut:
+            hut_js = (
+                "ctx.fillStyle='#fef3c7';ctx.fillRect(24,272,72,62);"
+                "ctx.fillStyle='#b45309';ctx.beginPath();ctx.moveTo(16,272);ctx.lineTo(60,236);ctx.lineTo(104,272);ctx.closePath();ctx.fill();"
+                "ctx.fillStyle='#78350f';ctx.fillRect(50,302,18,32);"
+            )
+        water_js = ""
+        if has_water:
+            water_js = (
+                "ctx.fillStyle='#0284c7';ctx.fillRect(0,405,360,235);"
+                "ctx.strokeStyle='rgba(255,255,255,0.45)';ctx.lineWidth=2;"
+                "for(let i=0;i<5;i++){const rx=(30+i*75+(lt*22))%340;ctx.beginPath();ctx.moveTo(rx,430+i*24);ctx.lineTo(rx+28,430+i*24);ctx.stroke();}"
+            )
+        rain_js = ""
+        if env == "rain":
+            rain_js = (
+                "ctx.strokeStyle='rgba(186,230,253,0.55)';ctx.lineWidth=1.5;"
+                "for(let r=0;r<16;r++){const rx=(r*29)%360;const ry=((r*47+lt*220)%360);ctx.beginPath();ctx.moveTo(rx,ry);ctx.lineTo(rx-4,ry+14);ctx.stroke();}"
+            )
+        sky_body = (
+            "ctx.fillStyle='#fde68a';ctx.beginPath();ctx.arc(285,112,28,0,Math.PI*2);ctx.fill();"
+            "ctx.fillStyle='#0f172a';ctx.beginPath();ctx.arc(296,104,24,0,Math.PI*2);ctx.fill();"
+            if is_night else
+            "const sunG=ctx.createRadialGradient(285,120,8,285,120,56);sunG.addColorStop(0,'#fef08a');sunG.addColorStop(1,'rgba(254,240,138,0)');"
+            "ctx.fillStyle=sunG;ctx.beginPath();ctx.arc(285,120,56,0,Math.PI*2);ctx.fill();"
+            "drawFluffyCloud(ctx,68+(lt*8)%50,90,0.95);drawFluffyCloud(ctx,258-(lt*5)%30,118,0.82);"
         )
+        char2_draw = (
+            f"drawCharacterActor(ctx, CHARACTERS[{json.dumps(c2)}], {{ x: 238, y: 396, facing: -1, scale: 1.02, pose: {json.dumps(pose2)}, emotion: {json.dumps(emo2)}, holdProp: {json.dumps(hold_prop2)}, activeAction: true }}, lt);"
+            if c2 else ""
+        )
+        x1 = 132 if c2 else "152 + Math.sin(lt * 1.4) * 16"
         kw = "if" if not branches else "else if"
         branches.append(
             f"""{kw} (sceneType === {json.dumps(st)}) {{
@@ -512,21 +512,19 @@ def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: di
             sky.addColorStop(0, {json.dumps(sky_top)});
             sky.addColorStop(1, {json.dumps(sky_bot)});
             ctx.fillStyle = sky; ctx.fillRect(0, 0, 360, 345);
-            const sunG = ctx.createRadialGradient(285, 130, 8, 285, 130, 58);
-            sunG.addColorStop(0, '#fef08a');
-            sunG.addColorStop(1, 'rgba(254, 240, 138, 0)');
-            ctx.fillStyle = sunG; ctx.beginPath(); ctx.arc(285, 130, 58, 0, Math.PI * 2); ctx.fill();
-            drawFluffyCloud(ctx, 68 + (lt * 8) % 50, 92, 0.95);
-            drawFluffyCloud(ctx, 258, 118, 0.85);
+            {sky_body}
+            {hut_js}
             ctx.fillStyle = {json.dumps(gnd)};
             ctx.beginPath();
             ctx.moveTo(0, 340); ctx.quadraticCurveTo(95, 308, 195, 330);
             ctx.quadraticCurveTo(285, 350, 360, 318); ctx.lineTo(360, 640); ctx.lineTo(0, 640);
             ctx.closePath(); ctx.fill();
-            drawCartoonTree(ctx, 52, 352, 0.74);
-            drawCartoonTree(ctx, 272, 412, 1.24);
-            drawTopBadgePill(ctx, {label}, {json.dumps(pill_bg)}, '#090d16');
-            drawCharacterActor(ctx, CHARACTERS[{json.dumps(c1)}], {{ x: {136 if c2 else 142}, y: 390, facing: 1, scale: 1.05, pose: {json.dumps(pose)}, emotion: 'happy' }}, lt);
+            {water_js}
+            {rain_js}
+            drawCartoonTree(ctx, 48, 354, 0.72);
+            drawCartoonTree(ctx, 276, 408, 1.2);
+            {prop_js}
+            drawCharacterActor(ctx, CHARACTERS[{json.dumps(c1)}], {{ x: {x1}, y: 392, facing: 1, scale: 1.05, pose: {json.dumps(pose1)}, emotion: {json.dumps(emo1)}, holdProp: {json.dumps(hold_prop1)}, activeAction: true }}, lt);
             {char2_draw}
             drawZuppoWatermark(ctx, 180, 584);
         }}"""
@@ -652,6 +650,13 @@ def normalize_and_validate_spec(
             "srcDuration": dur,
             "speed": _to_float(c.get("speed"), 1.0, 0.5, 2.0),
             "zoom": _to_float(c.get("zoom"), 1.0, 1.0, 1.5),
+            "env": str(c.get("env") or "").lower(),
+            "pose": str(c.get("pose") or ""),
+            "emotion": str(c.get("emotion") or ""),
+            "prop": c.get("prop"),
+            "pose2": str(c.get("pose2") or ""),
+            "emotion2": str(c.get("emotion2") or ""),
+            "prop2": c.get("prop2"),
         })
 
     if not clips:
@@ -760,3 +765,167 @@ def compile_runner_js(spec: dict[str, Any]) -> str:
         spec["renderScenesJs"] = fallback_js
         compiled = _fill(fallback_js)
     return compiled
+
+
+def generate_local_story_spec(
+    prompt_txt: str,
+    lang: str = "hinglish",
+    target_duration: float | None = None,
+    handle: str = "@zuppo.ai4",
+    run_id: str = "run_local",
+    aspect_ratio: str = "9:16",
+) -> dict[str, Any]:
+    """100% unlimited zero-API story compiler turning any text prompt into an animated StorySpec."""
+    clean_text = re.sub(r"\s+", " ", str(prompt_txt or "").strip())
+    raw_parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+|\n+", clean_text) if len(p.strip()) >= 4]
+    if len(raw_parts) < 2:
+        words = clean_text.split()
+        chunk_sz = max(4, (len(words) + 3) // 4)
+        raw_parts = [" ".join(words[i : i + chunk_sz]) for i in range(0, len(words), chunk_sz) if words[i : i + chunk_sz]]
+    if not raw_parts:
+        raw_parts = ["A wonderful story begins here."]
+
+    # Merge or cap segments into 4 to 6 clean scenes
+    while len(raw_parts) > 6:
+        raw_parts[-2] = f"{raw_parts[-2]} {raw_parts[-1]}"
+        raw_parts.pop()
+    if len(raw_parts) < 4:
+        while len(raw_parts) < 4:
+            longest_idx = max(range(len(raw_parts)), key=lambda i: len(raw_parts[i]))
+            words = raw_parts[longest_idx].split()
+            if len(words) < 4:
+                break
+            mid = len(words) // 2
+            raw_parts[longest_idx : longest_idx + 1] = [" ".join(words[:mid]), " ".join(words[mid:])]
+
+    low_all = clean_text.lower()
+    has_two = any(k in low_all for k in ("dost", "friend", "two", "pappu", "motu", "customer", "bhai", "queen", "spirit", "fairy", "pari", "she", "he "))
+    char1_name = "Hero"
+    if any(k in low_all for k in ("kisan", "woodcutter", "lakadhara", "farmer")):
+        char1_name = "Woodcutter"
+    elif "motu" in low_all:
+        char1_name = "Motu"
+    elif "ram" in low_all:
+        char1_name = "Ram"
+
+    characters: dict[str, Any] = {
+        "char1": {
+            "id": "char1",
+            "name": char1_name,
+            "skin": "#f2b880",
+            "skinShade": "#dc995d",
+            "hair": "#1a1412",
+            "top": "#38bdf8",
+            "topShade": "#0284c7",
+            "hem": "#1e293b",
+            "bodyW": 18,
+            "headR": 22,
+            "moustache": "kisan" in low_all or "motu" in low_all,
+            "voiceHz": 172,
+        }
+    }
+    if has_two:
+        characters["char2"] = {
+            "id": "char2",
+            "name": "Friend" if "fairy" not in low_all and "pari" not in low_all else "Spirit",
+            "skin": "#f4be86",
+            "skinShade": "#dc9b5c",
+            "hair": "#1a1412",
+            "top": "#f472b6" if any(w in low_all for w in ("fairy", "pari", "girl", "she")) else "#10b981",
+            "topShade": "#db2777" if any(w in low_all for w in ("fairy", "pari", "girl", "she")) else "#059669",
+            "hem": "#27272a",
+            "bodyW": 17,
+            "headR": 21,
+            "hasBun": any(w in low_all for w in ("fairy", "pari", "girl", "she")),
+            "voiceHz": 215,
+        }
+
+    clips: list[dict[str, Any]] = []
+    beats: list[dict[str, Any]] = []
+    sfx: list[dict[str, Any]] = []
+    cur_t = 0.0
+    total_chars = max(1, sum(len(p) for p in raw_parts))
+    desired_total = float(target_duration) if target_duration else max(14.0, min(32.0, total_chars / 10.5))
+
+    for i, line in enumerate(raw_parts, start=1):
+        seg_dur = round(max(2.4, desired_total * (len(line) / total_chars)), 2)
+        low = line.lower()
+        env = "village"
+        if any(w in low for w in ("river", "nadi", "water", "paani", "lake")):
+            env = "river"
+        elif any(w in low for w in ("forest", "jungle", "tree", "ped")):
+            env = "forest"
+        elif any(w in low for w in ("night", "raat", "moon", "sleep", "goodnight")):
+            env = "night"
+        elif any(w in low for w in ("rain", "baarish", "storm")):
+            env = "rain"
+        elif any(w in low for w in ("evening", "sunset", "shaam")):
+            env = "sunset"
+        elif any(w in low for w in ("city", "shop", "market", "stall", "chai")):
+            env = "city"
+
+        pose = "walk" if i == 1 else ("cheer" if i == len(raw_parts) else "point")
+        emotion = "happy"
+        prop: Any = None
+        if any(w in low for w in ("axe", "kulhadi", "cut", "tree")):
+            pose = "kulhadiChop"
+            prop = "axe"
+            sfx.append({"at": round(cur_t + 0.5, 2), "type": "axeChop"})
+        elif any(w in low for w in ("knife", "chaku")):
+            pose = "chakuSaw"
+            prop = "knife"
+            sfx.append({"at": round(cur_t + 0.4, 2), "type": "knifeScrape"})
+        elif any(w in low for w in ("cry", "rone", "sad", "heart", "broken", "lost", "fell", "gir")):
+            emotion = "crying"
+            pose = "think"
+            sfx.append({"at": round(cur_t + 0.5, 2), "type": "heartBreak" if "heart" in low else "splash"})
+        elif any(w in low for w in ("gold", "coin", "reward", "gift", "inaam", "sone")):
+            prop = "coin"
+            pose = "cheer"
+            sfx.append({"at": round(cur_t + 0.4, 2), "type": "sparkle"})
+        elif any(w in low for w in ("book", "read", "study", "school")):
+            prop = "book"
+        elif i == len(raw_parts):
+            sfx.append({"at": round(cur_t + 0.4, 2), "type": "cheer"})
+        else:
+            sfx.append({"at": round(cur_t + 0.3, 2), "type": "ting"})
+
+        clips.append({
+            "uid": f"c_{i}",
+            "sceneType": f"sc_{i}",
+            "title": f"SCENE {i}",
+            "srcStart": 0.0,
+            "srcDuration": seg_dur,
+            "speed": 1.0,
+            "zoom": 1.0,
+            "env": env,
+            "pose": pose,
+            "emotion": emotion,
+            "prop": prop,
+            "pose2": "cheer" if i == len(raw_parts) else "waveBye",
+            "emotion2": "happy" if emotion == "happy" else "sad",
+        })
+        beats.append({
+            "uid": f"b_{i}",
+            "start": round(cur_t, 2),
+            "end": round(cur_t + seg_dur, 2),
+            "hinglish": line,
+            "hindi": line,
+            "english": line,
+        })
+        cur_t += seg_dur
+
+    title_words = " ".join(clean_text.split()[:5])
+    return normalize_and_validate_spec(
+        {
+            "title": title_words or "AI Story Video",
+            "characters": characters,
+            "clips": clips,
+            "beats": beats,
+            "sfx": sfx,
+        },
+        lang=lang,
+        handle=handle,
+        run_id=run_id,
+        aspect_ratio=aspect_ratio,
+    )
