@@ -64,7 +64,8 @@ GOOGLE_GEMINI_SCOPE = "https://www.googleapis.com/auth/generative-language.retri
 
 
 def get_google_scopes(include_gemini: bool = False) -> str:
-    if include_gemini:
+    flag = os.environ.get("GOOGLE_ENABLE_GEMINI_OAUTH", "0").strip().lower()
+    if include_gemini and flag in {"1", "true", "yes"}:
         return f"{GOOGLE_BASE_SCOPES} {GOOGLE_GEMINI_SCOPE}"
     return GOOGLE_BASE_SCOPES
 
@@ -204,7 +205,11 @@ def get_current_user(request: Request) -> Optional[dict[str, Any]]:
     if not user or not user.get("email") or not user.get("sid"):
         return None
     if request.cookies.get(OAUTH_TOKEN_COOKIE):
-        user["_cookie_tok"] = unseal_oauth_cookie(request.cookies.get(OAUTH_TOKEN_COOKIE) or "")
+        cookie_tok = unseal_oauth_cookie(request.cookies.get(OAUTH_TOKEN_COOKIE) or "")
+        user_email = str(user.get("email") or "").strip().lower()
+        tok_email = str((cookie_tok or {}).get("email") or "").strip().lower()
+        if cookie_tok and (not tok_email or tok_email == user_email):
+            user["_cookie_tok"] = cookie_tok
     return user
 
 
@@ -382,9 +387,13 @@ def get_user_oauth_tokens(user: Optional[dict[str, Any]]) -> Optional[dict[str, 
     if user.get("_updated_oauth_tok"):
         return user["_updated_oauth_tok"]
     store = load_tokens_store()
-    tok = store.get(user["sid"])
-    cookie_tok = user.get("_cookie_tok")
     email = (user.get("email") or "").strip().lower()
+    tok = store.get(user["sid"])
+    if tok and (tok.get("email") or "").strip().lower() not in {"", email}:
+        tok = None
+    cookie_tok = user.get("_cookie_tok")
+    if cookie_tok and (cookie_tok.get("email") or "").strip().lower() not in {"", email}:
+        cookie_tok = None
     email_tok = store.get(f"email:{email}") if email else None
     merged = dict(tok or cookie_tok or email_tok or {})
     if not merged:
@@ -477,6 +486,13 @@ async def index(request: Request):
     if request.method == "HEAD":
         return Response(status_code=200, headers={"Cache-Control": "no-store"})
     return FileResponse(str(BASE_DIR / "index.html"), headers={"Cache-Control": "no-store"})
+
+
+@app.api_route("/healthz", methods=["GET", "HEAD"])
+async def healthz(request: Request):
+    if request.method == "HEAD":
+        return Response(status_code=200, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/privacy", response_class=HTMLResponse)
@@ -597,7 +613,8 @@ async def api_google_oauth_login(
             return RedirectResponse(url=f"/?auth_error={urllib.parse.quote(msg)}", status_code=302)
         return JSONResponse({"needs_setup": True, "google_oauth_configured": False, "redirect_uri": redirect_uri})
 
-    want_gemini_scope = bool(include_gemini)
+    gemini_enabled = os.environ.get("GOOGLE_ENABLE_GEMINI_OAUTH", "0").strip().lower() in {"1", "true", "yes"}
+    want_gemini_scope = bool(include_gemini) and gemini_enabled
     state = secrets.token_urlsafe(24)
     auth_params: dict[str, str] = {
         "client_id": cid,
@@ -639,12 +656,12 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
         if error == "access_denied":
             msg = (
                 "Google Sign-In blocked (access_denied). Google Cloud Console -> APIs & Services -> "
-                "OAuth consent screen par jakar 'PUBLISH APP' button dabayein (Testing mode se Production karein)."
+                "OAuth consent screen -> Audience par jakar 'PUBLISH APP' dabayein (Testing mode se Production karein)."
             )
             return RedirectResponse(url=f"/?auth_error={urllib.parse.quote(msg)}")
         return RedirectResponse(url=f"/?auth_error={urllib.parse.quote(error)}")
     state_cookie = verify_token(request.cookies.get(OAUTH_STATE_COOKIE) or "")
-    if not state_cookie or not state or state_cookie.get("state") != state:
+    if not state_cookie or not state or state_cookie.get("state") != state or not code:
         return RedirectResponse(url="/?auth_error=Invalid+OAuth+state")
 
     cid, csec, _ = get_google_oauth_creds()
@@ -664,7 +681,15 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
             },
         )
         if tok_resp.status_code != 200:
-            return RedirectResponse(url="/?auth_error=Google+token+exchange+failed")
+            err_desc = "Google token exchange failed"
+            try:
+                err_json = tok_resp.json()
+                err_part = err_json.get("error_description") or err_json.get("error")
+                if err_part:
+                    err_desc = f"Google token exchange failed: {err_part}"
+            except Exception:
+                pass
+            return RedirectResponse(url=f"/?auth_error={urllib.parse.quote(err_desc)}")
         tok_data = tok_resp.json()
         access_token = tok_data.get("access_token", "")
         refresh_token = tok_data.get("refresh_token", "")
@@ -688,7 +713,7 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
     is_https = is_https_request(request)
 
     resp = RedirectResponse(url="/", status_code=302)
-    resp.delete_cookie(OAUTH_STATE_COOKIE, path="/")
+    resp.delete_cookie(OAUTH_STATE_COOKIE, path="/", secure=is_https, samesite="lax")
 
     if "generative-language" in granted_scope and access_token:
         store = load_tokens_store()
@@ -713,7 +738,7 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
             path="/",
         )
     else:
-        resp.delete_cookie(OAUTH_TOKEN_COOKIE, path="/")
+        resp.delete_cookie(OAUTH_TOKEN_COOKIE, path="/", secure=is_https, samesite="lax")
 
     set_session_cookie(
         resp,
@@ -741,9 +766,10 @@ async def api_logout(request: Request, response: Response):
             changed = True
         if changed:
             save_tokens_store(store)
-    response.delete_cookie(SESSION_COOKIE, path="/")
-    response.delete_cookie(OAUTH_TOKEN_COOKIE, path="/")
-    response.delete_cookie(OAUTH_STATE_COOKIE, path="/")
+    is_https = is_https_request(request)
+    response.delete_cookie(SESSION_COOKIE, path="/", secure=is_https, samesite="lax")
+    response.delete_cookie(OAUTH_TOKEN_COOKIE, path="/", secure=is_https, samesite="lax")
+    response.delete_cookie(OAUTH_STATE_COOKIE, path="/", secure=is_https, samesite="lax")
     return {"ok": True}
 
 
@@ -825,7 +851,8 @@ async def api_connect_model(req: ConnectModelReq, user: dict = Depends(require_u
         raise HTTPException(status_code=400, detail="Invalid model provider.")
     meta = MODEL_CATALOG[req.provider]
     existing = get_provider_connection(req.provider, user)
-    api_key = (req.api_key or "").strip() or existing["api_key"]
+    saved_key = existing["api_key"] if existing["source"] == "saved" else ""
+    api_key = (req.api_key or "").strip() or saved_key
     if not api_key:
         raise HTTPException(status_code=400, detail=f"Please enter an API key for {meta['name']}.")
 
@@ -1256,7 +1283,7 @@ async def call_connected_model(
         except HTTPException as exc:
             has_video_mp = any(mp.get("kind") == "video" for mp in media_list)
             if exc.status_code == 400 and has_video_mp and reference_ids:
-                kf_parts = _build_media_parts_for_refs(reference_ids, user, "gemini", force_keyframes=True)
+                kf_parts = await asyncio.to_thread(_build_media_parts_for_refs, reference_ids, user, "gemini", True)
                 data, _used = await _call_gemini_raw(use_model, _gem_payload(kf_parts), user)
             else:
                 raise
@@ -1413,7 +1440,11 @@ async def api_studio_generate(
             raise HTTPException(status_code=400, detail="Please enter a story or upload a reference video/image.")
         if req.provider not in MODEL_CATALOG:
             raise HTTPException(status_code=400, detail="Select a supported model.")
-        media_parts = _build_media_parts_for_refs(req.reference_ids, user, req.provider) if req.reference_ids else []
+        media_parts = (
+            await asyncio.to_thread(_build_media_parts_for_refs, req.reference_ids, user, req.provider)
+            if req.reference_ids
+            else []
+        )
         effective_prompt = prompt_txt or "Clone the attached reference video/image scene style, characters, colors, actions and pacing."
         sys_prompt, user_msg = build_llm_story_prompt(
             effective_prompt,
@@ -1494,7 +1525,7 @@ async def api_get_attached_audio(run_id: str, _user: dict = Depends(require_user
     audio_name = meta.get("audio_file")
     if not audio_name or not (rdir / audio_name).exists():
         raise HTTPException(status_code=404, detail="No custom audio attached.")
-    return FileResponse(str(rdir / audio_name))
+    return FileResponse(str(rdir / audio_name), headers={"Cache-Control": "no-store, private"})
 
 
 @app.get("/api/studio/runs")
@@ -1564,7 +1595,7 @@ async def preview_run_html(run_id: str, request: Request):
   <script src="/preview/{run_id}/engine.js"></script>
 </body>
 </html>"""
-    return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
+    return HTMLResponse(content=html, headers={"Cache-Control": "no-store, private"})
 
 
 @app.get("/preview/{run_id}/engine.js")
@@ -1580,7 +1611,7 @@ async def preview_run_engine_js(run_id: str, request: Request):
     return FileResponse(
         str(rfile),
         media_type="application/javascript; charset=utf-8",
-        headers={"Cache-Control": "no-store"},
+        headers={"Cache-Control": "no-store, private"},
     )
 
 
@@ -1654,7 +1685,7 @@ async def api_extract_from_url(
     else:
         dl_cmd.extend(["-f", "b[ext=mp4]/b"])
     dl_cmd.extend(["-o", out_tpl, url])
-    res = _run_subprocess(dl_cmd, timeout=240)
+    res = await asyncio.to_thread(_run_subprocess, dl_cmd, 240)
     if res.returncode != 0:
         shutil.rmtree(jdir, ignore_errors=True)
         err_msg = (res.stderr or res.stdout or "Download failed")[-700:]
@@ -1685,15 +1716,15 @@ async def api_extract_from_url(
     if ffmpeg_bin:
         wav_p = jdir / "audio.wav"
         mp3_p = jdir / "audio.mp3"
-        r1 = _run_subprocess([ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), "-vn", "-ac", "1", "-ar", "16000", str(wav_p)], timeout=120)
+        r1 = await asyncio.to_thread(_run_subprocess, [ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), "-vn", "-ac", "1", "-ar", "16000", str(wav_p)], 120)
         if r1.returncode == 0 and wav_p.exists():
             audio_wav = wav_p
-        r2 = _run_subprocess([ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), "-vn", "-b:a", "128k", str(mp3_p)], timeout=120)
+        r2 = await asyncio.to_thread(_run_subprocess, [ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), "-vn", "-b:a", "128k", str(mp3_p)], 120)
         if r2.returncode == 0 and mp3_p.exists():
             audio_mp3 = mp3_p
     else:
         aud_tpl = str(jdir / "audio_only.%(ext)s")
-        _run_subprocess([*ytdlp, "--no-playlist", "-f", "ba[ext=m4a]/ba", "-o", aud_tpl, url], timeout=120)
+        await asyncio.to_thread(_run_subprocess, [*ytdlp, "--no-playlist", "-f", "ba[ext=m4a]/ba", "-o", aud_tpl, url], 120)
         aud_dl = next((f for f in jdir.iterdir() if f.name.startswith("audio_only.")), None)
         if aud_dl:
             audio_mp3 = aud_dl
@@ -1782,5 +1813,5 @@ async def api_extract_get_file(job_id: str, filename: str, download: int = 0, _u
     if target.parent != jdir or not target.exists():
         raise HTTPException(status_code=404, detail="Extracted file not found.")
     if download:
-        return FileResponse(str(target), filename=clean_name)
-    return FileResponse(str(target))
+        return FileResponse(str(target), filename=clean_name, headers={"Cache-Control": "no-store, private"})
+    return FileResponse(str(target), headers={"Cache-Control": "no-store, private"})

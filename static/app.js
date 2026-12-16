@@ -179,10 +179,17 @@
     if ($('userDisplayName')) $('userDisplayName').textContent = user.name || 'Google User';
     $('userDisplayEmail').textContent = user.email || user.name || 'Google Account';
     const avatarEl = $('userAvatar');
+    const fallbackLetter = (user.name || user.email || 'M').trim().charAt(0).toUpperCase();
+    avatarEl.innerHTML = '';
     if (user.picture) {
-      avatarEl.innerHTML = `<img src="${user.picture}" alt="Avatar" />`;
+      const img = document.createElement('img');
+      img.src = user.picture;
+      img.alt = 'Avatar';
+      img.referrerPolicy = 'no-referrer';
+      img.onerror = () => { avatarEl.textContent = fallbackLetter; };
+      avatarEl.appendChild(img);
     } else {
-      avatarEl.textContent = (user.name || user.email || 'M').trim().charAt(0).toUpperCase();
+      avatarEl.textContent = fallbackLetter;
     }
 
     restorePromptDraft();
@@ -406,7 +413,7 @@
       if (frame) frame.style.pointerEvents = 'none';
 
       const onMove = mv => {
-        const nextW = Math.max(220, Math.min(500, Math.round(startW + (mv.clientX - startX))));
+        const nextW = Math.max(205, Math.min(480, Math.round(startW + (mv.clientX - startX))));
         sb.style.width = `${nextW}px`;
       };
       const onUp = () => {

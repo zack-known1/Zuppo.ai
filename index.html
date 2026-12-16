@@ -164,7 +164,7 @@
             <select id="historySelect" class="mini-select" title="Previous videos">
               <option value="">History (0) ▾</option>
             </select>
-            <button class="icon-btn" id="closePromptSidebarBtn" type="button" title="Hide Sidebar" style="width:24px; height:24px; font-size:11px; flex-shrink:0;">✕</button>
+            <button class="icon-btn" id="closePromptSidebarBtn" type="button" title="Hide Sidebar" style="width:22px; height:22px; font-size:11px; flex-shrink:0;">✕</button>
           </div>
         </div>
 
@@ -174,10 +174,10 @@
 
           <textarea
             id="storyPromptInput"
-            placeholder="Story likhein, ya Video/Image attach/paste (Ctrl+V) karein..."
+            placeholder="Story likhein, ya Video/Image/Screenshot attach/paste (Ctrl+V) karke likhein: 'same to same clone banao'..."
           ></textarea>
 
-          <!-- COMPACT SETTINGS PILLS -->
+          <!-- COMPACT SETTINGS ROW -->
           <div class="composer-options">
             <select id="storyAspectSelect" class="opt-select opt-ratio" title="Video Aspect Ratio">
               <option value="9:16" selected>9:16</option>
@@ -206,7 +206,16 @@
             <button class="plus-attach-btn" id="attachRefMediaBtn" type="button" title="Video, Image ya Screenshot attach karein">+</button>
             <input type="file" id="attachRefMediaInput" accept="image/*,video/*" multiple style="display:none;" />
             <div class="model-picker-wrap">
-              <span class="model-sparkle" aria-hidden="true">✦</span>
+              <svg class="model-sparkle" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+                <defs>
+                  <linearGradient id="agSparkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stop-color="#38bdf8"/>
+                    <stop offset="50%" stop-color="#818cf8"/>
+                    <stop offset="100%" stop-color="#f472b6"/>
+                  </linearGradient>
+                </defs>
+                <path fill="url(#agSparkGrad)" d="M12 2L14.6 9.4L22 12L14.6 14.6L12 22L9.4 14.6L2 12L9.4 9.4Z"/>
+              </svg>
               <select id="unifiedModelSelect" class="unified-model-select" title="Select AI Model"></select>
             </div>
             <button class="composer-icon-btn" id="attachAudioBtn" type="button" title="Attach optional audio/voiceover">🎵</button>

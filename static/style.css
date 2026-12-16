@@ -288,15 +288,15 @@ html, body {
 }
 
 .user-avatar-btn {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   border: 2px solid #e2e8f0;
   box-shadow: 0 0 0 2px #090d16, 0 0 0 3.5px rgba(148, 163, 184, 0.55);
   background: linear-gradient(135deg, #5c6bc0, #4f46e5);
   color: #fff;
   font-weight: 700;
-  font-size: 15px;
+  font-size: 14px;
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -318,7 +318,7 @@ html, body {
 
 .user-dropdown {
   position: absolute;
-  bottom: 44px;
+  bottom: 42px;
   left: 0;
   width: 230px;
   background: var(--surface);
@@ -354,7 +354,7 @@ html, body {
 }
 
 .left-rail {
-  width: 46px;
+  width: 42px;
   flex-shrink: 0;
   background: #090d16;
   border-right: 1px solid var(--border);
@@ -362,30 +362,30 @@ html, body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   z-index: 50;
 }
 
 .rail-brand {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 9px;
   background: linear-gradient(135deg, #f59e0b, #ea580c);
   display: grid;
   place-items: center;
-  font-size: 16px;
+  font-size: 15px;
   margin-bottom: 2px;
   box-shadow: 0 4px 14px rgba(245, 158, 11, 0.25);
 }
 
 .rail-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: #131929;
   color: #e2e8f0;
-  font-size: 14px;
+  font-size: 13px;
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -438,7 +438,7 @@ html, body {
     margin-left: auto;
   }
   .user-dropdown {
-    top: 44px;
+    top: 42px;
     bottom: auto;
     right: 0;
     left: auto;
@@ -465,16 +465,16 @@ html, body {
    LEFT PANEL: SLIM COLLAPSIBLE SIDEBAR & ANTIGRAVITY-STYLE PROMPT AREA
    ========================================================================= */
 .left-panel {
-  width: clamp(245px, 20vw, 305px);
-  min-width: 220px;
-  max-width: min(500px, 65vw);
+  width: clamp(224px, 18vw, 268px);
+  min-width: 205px;
+  max-width: min(460px, 60vw);
   flex-shrink: 0;
   background: #0b0e17;
   border-right: 1px solid var(--border);
-  padding: 10px;
+  padding: 9px;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
   min-height: 0;
   overflow: hidden;
 }
@@ -487,13 +487,13 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
-  padding: 2px 2px 0;
+  padding: 2px 1px 0;
 }
 
 .sidebar-brand-text {
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 800;
   color: #f8fafc;
   white-space: nowrap;
@@ -508,10 +508,10 @@ html, body {
   background: #141720;
   border: 1px solid rgba(255, 255, 255, 0.11);
   border-radius: 16px;
-  padding: 10px 11px;
+  padding: 10px 10px 9px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
   overflow: hidden;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
   transition: border-color 0.15s ease;
@@ -530,7 +530,7 @@ html, body {
 .ref-media-strip {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
   max-height: 92px;
   overflow-y: auto;
@@ -599,13 +599,13 @@ html, body {
 .mini-select {
   flex: 1 1 0;
   min-width: 0;
-  max-width: 86px;
+  max-width: 74px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.1);
   color: #cbd5e1;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
-  padding: 3px 5px;
+  padding: 3px 4px;
   border-radius: 99px;
   cursor: pointer;
   overflow: hidden;
@@ -614,7 +614,7 @@ html, body {
 
 textarea#storyPromptInput {
   flex: 1;
-  min-height: 160px;
+  min-height: 150px;
   width: 100%;
   background: transparent;
   border: none;
@@ -640,7 +640,7 @@ textarea#storyPromptInput:focus {
   flex-wrap: wrap;
   width: 100%;
   min-width: 0;
-  padding-top: 4px;
+  padding-top: 5px;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 
@@ -649,44 +649,44 @@ textarea#storyPromptInput:focus {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.09);
   color: #cbd5e1;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
-  padding: 4px 5px;
+  padding: 4px 4px;
   border-radius: 7px;
   cursor: pointer;
 }
 
 .opt-ratio {
-  width: 50px;
-  flex: 0 0 50px;
+  width: 48px;
+  flex: 0 0 48px;
 }
 
 .opt-lang {
-  flex: 1 1 62px;
-  min-width: 56px;
+  flex: 1 1 58px;
+  min-width: 52px;
 }
 
 .opt-dur {
-  flex: 0.8 1 54px;
-  min-width: 46px;
-  width: 54px;
+  flex: 0.8 1 48px;
+  min-width: 42px;
+  width: 48px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.09);
   color: #7dd3fc;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   padding: 4px 5px;
   border-radius: 7px;
 }
 
 .opt-handle {
-  flex: 1 1 66px;
-  min-width: 58px;
-  width: 66px;
+  flex: 1 1 60px;
+  min-width: 52px;
+  width: 60px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.09);
   color: #fbbf24;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   padding: 4px 5px;
   border-radius: 7px;
@@ -696,7 +696,7 @@ textarea#storyPromptInput:focus {
 .composer-bottom-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   padding-top: 4px;
 }
 
@@ -704,10 +704,10 @@ textarea#storyPromptInput:focus {
   background: transparent;
   border: none;
   color: #94a3b8;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 400;
   line-height: 1;
   cursor: pointer;
@@ -731,9 +731,8 @@ textarea#storyPromptInput:focus {
 }
 
 .model-sparkle {
-  color: #60a5fa;
-  font-size: 13px;
   flex-shrink: 0;
+  display: block;
 }
 
 .unified-model-select {
@@ -742,7 +741,7 @@ textarea#storyPromptInput:focus {
   background: transparent;
   border: none;
   color: #cbd5e1;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   padding: 4px 2px;
   cursor: pointer;
@@ -763,8 +762,8 @@ textarea#storyPromptInput:focus {
   background: transparent;
   border: none;
   color: #94a3b8;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   font-size: 13px;
   cursor: pointer;
@@ -780,13 +779,13 @@ textarea#storyPromptInput:focus {
 }
 
 .run-arrow-btn {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   border: none;
   background: #3b82f6;
   color: #ffffff;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 800;
   cursor: pointer;
   flex-shrink: 0;
