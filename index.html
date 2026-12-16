@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261216_5" />
+  <link rel="stylesheet" href="static/style.css?v=20261216_6" />
 </head>
 <body>
   <!-- =====================================================================
@@ -13,10 +13,10 @@
   <section class="home-auth-view" id="homeAuthView">
     <div class="auth-hero-card">
       <div class="hero-logo">🎬</div>
-      <div class="hero-badge">Verified Google Sign-In • 9:16 Video Studio</div>
+      <div class="hero-badge">Verified Google Sign-In • AI Video Studio</div>
       <h1>Sign in with Google</h1>
       <p>
-        Apne verified Google Account se connect karein. Login ke baad Gemini aapki Google ID se connect hoga aur aap direct story prompt se 1080p/4K video preview aur download kar sakte hain.
+        Connect with your verified Google account. After signing in and verifying your access credentials, you can generate, preview, and download 1080p/4K story videos directly from prompts.
       </p>
 
       <div class="auth-err-box hidden" id="homeAuthError"></div>
@@ -44,28 +44,24 @@
     </div>
   </section>
 
-  <!-- MANDATORY ONE-TIME ACCESS GATE MODAL (NAME + UNIQUE ID — CANNOT BE DISMISSED) -->
+  <!-- MANDATORY ACCESS GATE MODAL (NAME + UNIQUE ID ONLY — CANNOT BE DISMISSED) -->
   <div class="modal-backdrop access-gate-backdrop hidden" id="accessGateModal" data-gate="locked">
     <div class="modal-card access-gate-card">
       <div class="modal-hdr">
-        <h2>🔐 Verify User Access</h2>
-        <span class="gate-lock-badge">1 ID = 1 Email</span>
+        <h2>🔐 Access Verification</h2>
       </div>
-      <p style="margin:0; font-size:12.5px; color:#94a3b8; line-height:1.5;">
-        Tool unlock karne ke liye Admin se mila apna <strong>Name</strong> aur <strong>Unique ID</strong> daalein. Yeh ID aapke Google account (<strong id="accessGateEmail" style="color:#7dd3fc;"></strong>) par permanently lock ho jaayegi.
-      </p>
       <div class="field">
-        <label>Your Name (Exactly as issued by Admin)</label>
-        <input type="text" id="accessGateName" autocomplete="off" placeholder="e.g. Rahul Sharma" />
+        <label>Name</label>
+        <input type="text" id="accessGateName" autocomplete="off" placeholder="Enter your full name" />
       </div>
       <div class="field">
         <label>Unique ID</label>
-        <input type="text" id="accessGateCode" autocomplete="off" placeholder="e.g. ZUP-XXXX-XXXX-XXXX" style="text-transform:uppercase; letter-spacing:0.04em;" />
+        <input type="text" id="accessGateCode" autocomplete="off" placeholder="Enter your Unique ID (e.g. ZUP-XXXX-XXXX-XXXX)" style="text-transform:uppercase; letter-spacing:0.04em;" />
       </div>
       <div class="auth-err-box hidden" id="accessGateError"></div>
       <div class="row-actions" style="margin-top:4px;">
-        <button class="btn accent" id="accessGateSubmitBtn" type="button" style="flex:1;">🔓 Verify &amp; Open Studio</button>
-        <button class="btn secondary sm" id="accessGateLogoutBtn" type="button">Logout</button>
+        <button class="btn accent" id="accessGateSubmitBtn" type="button" style="flex:1;">🔓 Unlock Studio</button>
+        <button class="btn secondary sm" id="accessGateLogoutBtn" type="button">Sign Out</button>
       </div>
     </div>
   </div>
@@ -110,15 +106,15 @@
           <button class="icon-btn" id="closeUrlExtractorBtn" title="Close">✕</button>
         </div>
         <div class="extract-input-row">
-          <input type="text" id="extractUrlInput" autocomplete="off" placeholder="https://www.instagram.com/reel/... ya https://youtube.com/shorts/..." />
+          <input type="text" id="extractUrlInput" autocomplete="off" placeholder="https://www.instagram.com/reel/... or https://youtube.com/shorts/..." />
           <select id="extractLangSelect" style="max-width:130px;">
             <option value="auto">Auto Lang</option>
-            <option value="hi">Hindi (हिंदी)</option>
+            <option value="hi">Hindi</option>
             <option value="en">English</option>
           </select>
           <button class="btn accent" id="runExtractBtn" type="button">🚀 Extract All</button>
         </div>
-        <div class="status-log" id="extractStatusLog">YouTube ya Instagram Reel ka link paste karein — Video, Audio aur Story teeno alag-alag ready honge.</div>
+        <div class="status-log" id="extractStatusLog">Paste a YouTube or Instagram Reel link — Video, Audio, and Story will be extracted separately.</div>
 
         <div class="extract-grid">
           <div class="extract-box">
@@ -190,7 +186,7 @@
             <span>⬇</span>
             <span>Download 4K MP4</span>
           </button>
-          <div class="actions-popup-hint" id="actionsPopupHint">Video generate hone ke baad Edit aur Download active honge.</div>
+          <div class="actions-popup-hint" id="actionsPopupHint">Edit and Download unlock once a video is generated.</div>
         </div>
       </div>
     </header>
@@ -198,8 +194,8 @@
     <div class="studio-split">
       <!-- LEFT VERTICAL RAIL: SIDEBAR TOGGLES & BOTTOM-LEFT ACCOUNT AVATAR -->
       <nav class="left-rail" aria-label="Studio Navigation">
-        <button class="rail-btn" id="togglePromptSidebarBtn" type="button" title="Prompt Sidebar Band / Chalu Karein">◧</button>
-        <button class="rail-btn" id="railNewPromptBtn" type="button" title="Story Prompt kholein">✨</button>
+        <button class="rail-btn" id="togglePromptSidebarBtn" type="button" title="Toggle Prompt Sidebar">◧</button>
+        <button class="rail-btn" id="railNewPromptBtn" type="button" title="Open Story Prompt">✨</button>
 
         <div class="user-menu-wrap">
           <button class="user-avatar-btn" id="userAvatarBtn" type="button" title="Account">
@@ -208,9 +204,8 @@
           <div class="user-dropdown hidden" id="userDropdown">
             <div class="user-dd-name" id="userDisplayName">Account</div>
             <div class="user-dd-email" id="userDisplayEmail">user@gmail.com</div>
-            <a class="btn accent sm hidden" id="adminPanelLink" href="/admin" style="width:100%; margin-top:8px; text-decoration:none;">👑 Admin Panel</a>
-            <button class="btn secondary sm" id="openModelSettingsBtn" type="button" style="width:100%; margin-top:6px;">⚙ API Keys / Models</button>
-            <button class="btn danger sm" id="logoutBtn" style="width:100%; margin-top:6px;">Logout</button>
+            <button class="btn secondary sm" id="openModelSettingsBtn" type="button" style="width:100%; margin-top:8px;">⚙ API Keys / Models</button>
+            <button class="btn danger sm" id="logoutBtn" style="width:100%; margin-top:6px;">Sign Out</button>
           </div>
         </div>
       </nav>
@@ -221,9 +216,9 @@
           <div class="composer-dropdowns">
             <select id="samplePromptSelect" class="mini-select" title="Load sample story">
               <option value="">Samples</option>
-              <option value="kisan">Garib Kisan &amp; Jadui Kulhadi</option>
-              <option value="chai">Motu &amp; Pappu Chai Comedy</option>
-              <option value="dosti">Dost aur Bhalu</option>
+              <option value="kisan">The Honest Woodcutter</option>
+              <option value="chai">The Roadside Tea Stall Comedy</option>
+              <option value="dosti">Two Friends and the Bear</option>
             </select>
             <select id="historySelect" class="mini-select" title="Previous videos">
               <option value="">History (0)</option>
@@ -235,7 +230,7 @@
         <div class="sidebar-middle-space">
           <div class="sidebar-welcome-card">
             <div class="welcome-badge">AI Story Studio</div>
-            <p class="welcome-text">Apni story likhein ya reference image/video attach karke video banayein. Neeche composer type karne par apne aap bada hoga.</p>
+            <p class="welcome-text">Write your story or attach a reference image or video to generate a video. The prompt box expands smoothly as you type.</p>
           </div>
         </div>
 
@@ -256,7 +251,7 @@
               <option value="hindi">Hindi</option>
               <option value="english">English</option>
             </select>
-            <input type="text" id="storyDurationInput" list="durationPresets" class="opt-dur" placeholder="Auto" title="Duration likhein: jaise 30 sec, 1 min, 45" />
+            <input type="text" id="storyDurationInput" list="durationPresets" class="opt-dur" placeholder="Auto" title="Enter target duration, e.g. 30 sec, 1 min, 45" />
             <datalist id="durationPresets">
               <option value="15 sec"></option>
               <option value="30 sec"></option>
@@ -270,12 +265,12 @@
           <textarea
             id="storyPromptInput"
             rows="2"
-            placeholder="Story likhein, ya Video/Image paste (Ctrl+V) karein..."
+            placeholder="Write your story prompt, or paste a video/image (Ctrl+V)..."
           ></textarea>
 
           <!-- GEMINI/CHATGPT-STYLE BOTTOM BAR: + | ✦ MODEL | AUDIO | BLUE → -->
           <div class="composer-bottom-bar">
-            <button class="plus-attach-btn" id="attachRefMediaBtn" type="button" title="Video, Image ya Screenshot attach karein">+</button>
+            <button class="plus-attach-btn" id="attachRefMediaBtn" type="button" title="Attach reference video, image, or screenshot">+</button>
             <input type="file" id="attachRefMediaInput" accept="image/*,video/*" multiple style="display:none;" />
             <div class="model-picker-wrap">
               <svg class="model-sparkle" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
@@ -315,7 +310,7 @@
             <div class="empty-icon">🎥</div>
             <h3>Live Video Preview</h3>
             <p>
-              Left side mein apni story ya reference video/screenshot dein aur <strong>→</strong> dabayein. Video yahin chalega aur upar <strong>Tools &amp; Download</strong> se <strong>URL, Edit aur 1080p / 4K MP4 Download</strong> karein.
+              Enter your story or attach reference media on the left and click <strong>→</strong>. Your video plays here, and you can use <strong>Tools &amp; Download</strong> above for <strong>URL Extraction, Video Editing, and 1080p / 4K MP4 Export</strong>.
             </p>
           </div>
           <iframe id="previewFrame" class="hidden" title="Video Preview Player"></iframe>
@@ -327,6 +322,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261216_5"></script>
+  <script src="static/app.js?v=20261216_6"></script>
 </body>
 </html>

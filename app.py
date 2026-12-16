@@ -81,6 +81,7 @@ SESSION_COOKIE = "zuppo_studio_session"
 OAUTH_TOKEN_COOKIE = "zuppo_oauth_tok"
 OAUTH_STATE_COOKIE = "zuppo_oauth_state"
 ACCESS_GATE_COOKIE = "zuppo_access_gate"
+ADMIN_COOKIE = "zuppo_admin_session"
 
 GOOGLE_BASE_SCOPES = "openid email profile"
 GOOGLE_GEMINI_SCOPE = "https://www.googleapis.com/auth/generative-language.retriever"
@@ -210,13 +211,19 @@ def save_access_store(store: dict[str, Any]) -> None:
     ACCESS_FILE.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def get_admin_emails() -> set[str]:
-    raw = os.environ.get("ADMIN_EMAILS", "meharbanahmad555@gmail.com")
-    return {e.strip().lower() for e in raw.split(",") if e.strip()}
+def get_admin_credentials() -> tuple[str, str]:
+    aid = (os.environ.get("ADMIN_ID") or "zuppo-admin").strip()
+    apw = (os.environ.get("ADMIN_PASSWORD") or "Zuppo@Admin2026").strip()
+    return aid, apw
 
 
-def is_admin_email(email: Optional[str]) -> bool:
-    return bool(email and email.strip().lower() in get_admin_emails())
+def is_admin_authenticated(request: Request) -> bool:
+    tok = verify_token(request.cookies.get(ADMIN_COOKIE) or "")
+    if not tok or tok.get("role") != "admin":
+        return False
+    expected_id, _ = get_admin_credentials()
+    got_id = str(tok.get("admin_id") or "")
+    return bool(expected_id and got_id and hmac.compare_digest(got_id, expected_id))
 
 
 def sign_token(payload: dict[str, Any]) -> str:
@@ -257,7 +264,6 @@ def sanitize_public_user(user: Optional[dict[str, Any]]) -> Optional[dict[str, A
         "email": email,
         "picture": str(user.get("picture") or ""),
         "auth_mode": str(user.get("auth_mode") or "google_oauth"),
-        "is_admin": is_admin_email(email),
     }
 
 
@@ -268,8 +274,6 @@ def is_user_access_verified(request: Request, user: Optional[dict[str, Any]]) ->
     sid = str(user.get("sid") or "")
     if not email or not sid:
         return False
-    if is_admin_email(email):
-        return True
 
     store = load_access_store()
     passes = store.get("passes", {})
@@ -318,15 +322,15 @@ def require_user(request: Request) -> dict[str, Any]:
 def require_verified_access(request: Request) -> dict[str, Any]:
     user = require_user(request)
     if not is_user_access_verified(request, user):
-        raise HTTPException(status_code=403, detail="Access locked: apna Name aur Unique ID verify karein.")
+        raise HTTPException(status_code=403, detail="Access locked: please verify your Name and Unique ID.")
     return user
 
 
 def require_admin(request: Request) -> dict[str, Any]:
-    user = require_user(request)
-    if not is_admin_email(user.get("email")):
-        raise HTTPException(status_code=403, detail="Admin access required.")
-    return user
+    if not is_admin_authenticated(request):
+        raise HTTPException(status_code=401, detail="Admin authentication required.")
+    aid, _ = get_admin_credentials()
+    return {"admin_id": aid, "role": "admin"}
 
 
 def set_session_cookie(resp: Response, user: dict[str, Any], secure: bool = False) -> None:
@@ -405,7 +409,7 @@ def verify_dir_owner(rdir: Path, meta_filename: str, user: dict[str, Any]) -> di
     owner = str(meta.get("owner") or "").strip().lower()
     caller = str(user.get("email") or "").strip().lower()
     if not owner or not caller or owner != caller:
-        raise HTTPException(status_code=403, detail="Access denied: yeh story/video kisi aur account ki hai.")
+        raise HTTPException(status_code=403, detail="Access denied: this story/video belongs to a different account.")
     return meta
 
 
@@ -561,6 +565,11 @@ def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None
 # ---------------------------------------------------------------------------
 # Request Schemas
 # ---------------------------------------------------------------------------
+class AdminLoginReq(BaseModel):
+    admin_id: str = Field(..., min_length=1, max_length=80)
+    password: str = Field(..., min_length=1, max_length=160)
+
+
 class VerifyAccessReq(BaseModel):
     name: str = Field(..., min_length=2, max_length=80)
     code: str = Field(..., min_length=4, max_length=64)
@@ -712,7 +721,6 @@ async def api_auth_status(request: Request, response: Response = None):
         "authenticated": user is not None,
         "user": sanitize_public_user(user),
         "access_verified": is_user_access_verified(request, user),
-        "is_admin": is_admin_email(user.get("email")) if user else False,
         "google_oauth_configured": bool(cid and csec),
         "google_project_configured": bool(gcp_proj),
         "needs_google_reauth": needs_google_reauth,
@@ -731,8 +739,8 @@ async def api_google_oauth_login(
     redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
     if not cid or not csec:
         msg = (
-            f"Server par GOOGLE_CLIENT_ID aur GOOGLE_CLIENT_SECRET set nahi hain. "
-            f"Render Environment Variables me add karein (Redirect URI: {redirect_uri})."
+            f"GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not configured on the server. "
+            f"Add them in Render Environment Variables (Redirect URI: {redirect_uri})."
         )
         if redirect:
             return RedirectResponse(url=f"/?auth_error={urllib.parse.quote(msg)}", status_code=302)
@@ -780,8 +788,8 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
     if error:
         if error == "access_denied":
             msg = (
-                "Google Sign-In blocked (access_denied). Google Cloud Console -> APIs & Services -> "
-                "OAuth consent screen -> Audience par jakar 'PUBLISH APP' dabayein (Testing mode se Production karein)."
+                "Google Sign-In blocked (access_denied). Go to Google Cloud Console -> APIs & Services -> "
+                "OAuth consent screen -> Audience and click 'PUBLISH APP' (switch from Testing mode to Production)."
             )
             return RedirectResponse(url=f"/?auth_error={urllib.parse.quote(msg)}")
         return RedirectResponse(url=f"/?auth_error={urllib.parse.quote(error)}")
@@ -934,13 +942,11 @@ async def api_verify_access_pass(
     email = str(user.get("email") or "").strip().lower()
     sid = str(user.get("sid") or "")
     is_https = is_https_request(request)
-    if is_admin_email(email):
-        return {"ok": True, "access_verified": True, "is_admin": True}
 
     name_norm = _normalize_person_name(req.name)
     code_norm = _normalize_access_code(req.code)
     if len(name_norm) < 2 or len(code_norm) < 4:
-        raise HTTPException(status_code=400, detail="Valid Name aur Unique ID dono daalein.")
+        raise HTTPException(status_code=400, detail="Please enter both a valid Name and Unique ID.")
 
     store = load_access_store()
     passes = store["passes"]
@@ -948,24 +954,24 @@ async def api_verify_access_pass(
 
     rec = passes.get(code_norm)
     if not isinstance(rec, dict):
-        raise HTTPException(status_code=403, detail="Galat Unique ID. Admin se mili sahi ID daalein.")
+        raise HTTPException(status_code=403, detail="Invalid Unique ID. Please check the ID issued by the administrator.")
     if rec.get("revoked"):
-        raise HTTPException(status_code=403, detail="Yeh Unique ID Admin dwara block kar di gayi hai.")
+        raise HTTPException(status_code=403, detail="This Unique ID has been blocked by the administrator.")
     if rec.get("name_norm") != name_norm:
-        raise HTTPException(status_code=403, detail="Name aur Unique ID match nahi kar rahe. Sahi Name daalein.")
+        raise HTTPException(status_code=403, detail="Name and Unique ID do not match. Please enter the exact Name.")
 
     bound_email = str(rec.get("bound_email") or "").strip().lower()
     if bound_email and bound_email != email:
         raise HTTPException(
             status_code=403,
-            detail="Yeh Unique ID pehle hi kisi aur Google account par lock & burn ho chuki hai. Share ki gayi ID nahi chalegi.",
+            detail="This Unique ID is already permanently locked and burned to another Google account and cannot be shared.",
         )
 
     existing_user_code = str(email_to_code.get(email) or "").strip().upper()
     if existing_user_code and existing_user_code != code_norm:
         raise HTTPException(
             status_code=403,
-            detail="Aapka Google account pehle se ek Unique ID se locked hai. Nayi ID use nahi ho sakti, apni purani ID se hi login karein.",
+            detail="Your account is already bound to an existing Unique ID. A new ID cannot be used; please sign in with your original ID.",
         )
 
     now_iso = datetime.now().isoformat(timespec="seconds")
@@ -998,84 +1004,174 @@ async def api_verify_access_pass(
         max_age=30 * 24 * 3600,
         path="/",
     )
-    return {"ok": True, "access_verified": True, "is_admin": False}
+    return {"ok": True, "access_verified": True}
+
+
+@app.post("/api/admin/login")
+async def api_admin_login(req: AdminLoginReq, request: Request, response: Response):
+    expected_id, expected_pw = get_admin_credentials()
+    got_id = req.admin_id.strip()
+    got_pw = req.password.strip()
+    if not (hmac.compare_digest(got_id, expected_id) and hmac.compare_digest(got_pw, expected_pw)):
+        raise HTTPException(status_code=401, detail="Invalid Admin ID or Password.")
+    tok = sign_token({
+        "role": "admin",
+        "admin_id": expected_id,
+        "exp": int(time.time()) + 7 * 24 * 3600,
+    })
+    response.set_cookie(
+        key=ADMIN_COOKIE,
+        value=tok,
+        httponly=True,
+        samesite="lax",
+        secure=is_https_request(request),
+        max_age=7 * 24 * 3600,
+        path="/",
+    )
+    return {"ok": True}
+
+
+@app.post("/api/admin/logout")
+async def api_admin_logout(request: Request, response: Response):
+    response.delete_cookie(ADMIN_COOKIE, path="/", secure=is_https_request(request), samesite="lax")
+    return {"ok": True}
 
 
 @app.get("/admin", response_class=HTMLResponse)
 async def admin_page(request: Request):
-    user = get_current_user(request)
-    if not user:
-        return RedirectResponse(url="/?auth_error=Please+sign+in+as+Admin+first", status_code=302)
-    if not is_admin_email(user.get("email")):
-        return HTMLResponse(
-            "<html><body style='background:#070a12;color:#fca5a5;font-family:system-ui;padding:40px;text-align:center;'>"
-            "<h2>403 — Admin Access Only</h2><p>Yeh page sirf Admin account ke liye hai.</p>"
-            "<p><a href='/' style='color:#38bdf8;'>Return to Studio</a></p></body></html>",
-            status_code=403,
-        )
-    admin_email_esc = str(user.get("email") or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    html = f"""<!DOCTYPE html>
+    if not is_admin_authenticated(request):
+        login_html = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Sign In — Zuppo AI Video Studio</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; padding:20px; background:radial-gradient(circle at top,#16213e 0%,#070a12 70%); color:#f8fafc; }
+    .card { width:100%; max-width:400px; background:rgba(14,19,32,0.96); border:1px solid rgba(255,255,255,0.12); border-radius:18px; padding:24px; display:flex; flex-direction:column; gap:14px; box-shadow:0 24px 60px rgba(0,0,0,0.65); }
+    .hdr { display:flex; align-items:center; gap:10px; }
+    .logo { width:36px; height:36px; border-radius:10px; background:linear-gradient(135deg,#f59e0b,#ea580c); display:grid; place-items:center; font-size:18px; }
+    h1 { margin:0; font-size:18px; font-weight:800; }
+    label { display:block; font-size:11.5px; color:#94a3b8; font-weight:600; margin-bottom:5px; }
+    input { width:100%; background:#090d18; border:1px solid rgba(148,163,184,0.28); color:#f8fafc; border-radius:9px; padding:10px 12px; font-size:13.5px; }
+    input:focus { outline:none; border-color:#38bdf8; }
+    .btn { width:100%; background:linear-gradient(135deg,#f59e0b,#ea580c); border:none; color:#090d16; font-size:13.5px; font-weight:800; padding:11px 14px; border-radius:10px; cursor:pointer; }
+    .btn:hover { filter:brightness(1.08); }
+    .err { font-size:12px; padding:9px 11px; border-radius:9px; background:rgba(239,68,68,0.14); border:1px solid rgba(239,68,68,0.45); color:#fca5a5; display:none; }
+    a.back { text-align:center; font-size:12px; color:#7dd3fc; text-decoration:none; }
+  </style>
+</head>
+<body>
+  <form class="card" id="adminLoginForm">
+    <div class="hdr"><div class="logo">👑</div><h1>Admin Portal Sign In</h1></div>
+    <div>
+      <label for="adminIdInput">Admin ID</label>
+      <input type="text" id="adminIdInput" autocomplete="username" placeholder="Enter Admin ID" required />
+    </div>
+    <div>
+      <label for="adminPwInput">Admin Password</label>
+      <input type="password" id="adminPwInput" autocomplete="current-password" placeholder="Enter Admin Password" required />
+    </div>
+    <div class="err" id="errBox"></div>
+    <button class="btn" type="submit" id="loginBtn">🔓 Sign In to Admin Panel</button>
+    <a class="back" href="/">← Back to Studio</a>
+  </form>
+  <script>
+    const form = document.getElementById('adminLoginForm');
+    const errBox = document.getElementById('errBox');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errBox.style.display = 'none';
+      const btn = document.getElementById('loginBtn');
+      btn.disabled = true;
+      try {
+        const r = await fetch('/api/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            admin_id: document.getElementById('adminIdInput').value,
+            password: document.getElementById('adminPwInput').value
+          })
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.detail || 'Sign in failed');
+        window.location.reload();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = 'block';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>"""
+        return HTMLResponse(login_html, headers={"Cache-Control": "no-store, private"})
+
+    html = """<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Admin Access Control — Zuppo AI Studio</title>
   <style>
-    :root {{ color-scheme: dark; }}
-    * {{ box-sizing: border-box; font-family: "Inter", "Segoe UI", system-ui, sans-serif; }}
-    body {{ margin:0; background:#070a12; color:#f8fafc; min-height:100vh; }}
-    header {{ height:56px; background:#0a0e19; border-bottom:1px solid rgba(255,255,255,0.1); padding:0 20px; display:flex; align-items:center; justify-content:space-between; }}
-    .brand {{ display:flex; align-items:center; gap:10px; font-weight:800; font-size:16px; }}
-    .logo {{ width:34px; height:34px; border-radius:10px; background:linear-gradient(135deg,#f59e0b,#ea580c); display:grid; place-items:center; font-size:18px; }}
-    .wrap {{ max-width:1080px; margin:24px auto; padding:0 16px 48px; display:flex; flex-direction:column; gap:18px; }}
-    .grid-2 {{ display:grid; grid-template-columns:1.2fr 1fr; gap:16px; }}
-    @media (max-width:860px) {{ .grid-2 {{ grid-template-columns:1fr; }} }}
-    .card {{ background:#0e1320; border:1px solid rgba(255,255,255,0.12); border-radius:16px; padding:18px; display:flex; flex-direction:column; gap:12px; }}
-    h2 {{ margin:0; font-size:15px; font-weight:800; color:#f8fafc; }}
-    p.sub {{ margin:0; font-size:12.5px; color:#94a3b8; line-height:1.5; }}
-    .row {{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }}
-    input {{ flex:1; min-width:160px; background:#090d18; border:1px solid rgba(148,163,184,0.28); color:#f8fafc; border-radius:9px; padding:9px 11px; font-size:13px; }}
-    input:focus {{ outline:none; border-color:#38bdf8; }}
-    .btn {{ background:#2563eb; border:none; color:#fff; font-size:12.5px; font-weight:700; padding:9px 14px; border-radius:9px; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }}
-    .btn:hover {{ filter:brightness(1.1); }}
-    .btn.sec {{ background:#1e293b; border:1px solid rgba(255,255,255,0.14); }}
-    .btn.amber {{ background:linear-gradient(135deg,#f59e0b,#ea580c); color:#090d16; font-weight:800; }}
-    .btn.green {{ background:#15803d; }}
-    .btn.danger {{ background:#991b1b; }}
-    .btn.sm {{ padding:5px 10px; font-size:11.5px; }}
-    .msg {{ font-size:12px; padding:9px 12px; border-radius:9px; background:#090d18; border:1px solid rgba(255,255,255,0.12); color:#cbd5e1; }}
-    .msg.ok {{ border-color:rgba(34,197,94,0.5); color:#86efac; }}
-    .msg.err {{ border-color:rgba(239,68,68,0.5); color:#fca5a5; }}
-    .hidden {{ display:none !important; }}
-    .table-wrap {{ overflow-x:auto; }}
-    table {{ width:100%; border-collapse:collapse; font-size:12.5px; }}
-    th, td {{ text-align:left; padding:10px 10px; border-bottom:1px solid rgba(255,255,255,0.08); vertical-align:middle; }}
-    th {{ color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.04em; }}
-    .pill {{ display:inline-block; padding:3px 9px; border-radius:99px; font-size:11px; font-weight:700; }}
-    .pill.unused {{ background:rgba(56,189,248,0.15); color:#7dd3fc; border:1px solid rgba(56,189,248,0.35); }}
-    .pill.locked {{ background:rgba(245,158,11,0.16); color:#fde68a; border:1px solid rgba(245,158,11,0.35); }}
-    .pill.revoked {{ background:rgba(239,68,68,0.16); color:#fca5a5; border:1px solid rgba(239,68,68,0.35); }}
-    code.id-code {{ background:#151c2e; border:1px solid rgba(148,163,184,0.25); padding:3px 8px; border-radius:6px; font-family:ui-monospace,monospace; font-size:12px; color:#fbbf24; }}
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
+    body { margin:0; background:#070a12; color:#f8fafc; min-height:100vh; }
+    header { height:56px; background:#0a0e19; border-bottom:1px solid rgba(255,255,255,0.1); padding:0 20px; display:flex; align-items:center; justify-content:space-between; }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:800; font-size:16px; }
+    .logo { width:34px; height:34px; border-radius:10px; background:linear-gradient(135deg,#f59e0b,#ea580c); display:grid; place-items:center; font-size:18px; }
+    .wrap { max-width:1080px; margin:24px auto; padding:0 16px 48px; display:flex; flex-direction:column; gap:18px; }
+    .grid-2 { display:grid; grid-template-columns:1.2fr 1fr; gap:16px; }
+    @media (max-width:860px) { .grid-2 { grid-template-columns:1fr; } }
+    .card { background:#0e1320; border:1px solid rgba(255,255,255,0.12); border-radius:16px; padding:18px; display:flex; flex-direction:column; gap:12px; }
+    h2 { margin:0; font-size:15px; font-weight:800; color:#f8fafc; }
+    p.sub { margin:0; font-size:12.5px; color:#94a3b8; line-height:1.5; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+    input { flex:1; min-width:160px; background:#090d18; border:1px solid rgba(148,163,184,0.28); color:#f8fafc; border-radius:9px; padding:9px 11px; font-size:13px; }
+    input:focus { outline:none; border-color:#38bdf8; }
+    .btn { background:#2563eb; border:none; color:#fff; font-size:12.5px; font-weight:700; padding:9px 14px; border-radius:9px; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }
+    .btn:hover { filter:brightness(1.1); }
+    .btn.sec { background:#1e293b; border:1px solid rgba(255,255,255,0.14); }
+    .btn.amber { background:linear-gradient(135deg,#f59e0b,#ea580c); color:#090d16; font-weight:800; }
+    .btn.green { background:#15803d; }
+    .btn.danger { background:#991b1b; }
+    .btn.sm { padding:5px 10px; font-size:11.5px; }
+    .msg { font-size:12px; padding:9px 12px; border-radius:9px; background:#090d18; border:1px solid rgba(255,255,255,0.12); color:#cbd5e1; }
+    .msg.ok { border-color:rgba(34,197,94,0.5); color:#86efac; }
+    .msg.err { border-color:rgba(239,68,68,0.5); color:#fca5a5; }
+    .hidden { display:none !important; }
+    .table-wrap { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; font-size:12.5px; }
+    th, td { text-align:left; padding:10px 10px; border-bottom:1px solid rgba(255,255,255,0.08); vertical-align:middle; }
+    th { color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.04em; }
+    .pill { display:inline-block; padding:3px 9px; border-radius:99px; font-size:11px; font-weight:700; }
+    .pill.unused { background:rgba(56,189,248,0.15); color:#7dd3fc; border:1px solid rgba(56,189,248,0.35); }
+    .pill.locked { background:rgba(245,158,11,0.16); color:#fde68a; border:1px solid rgba(245,158,11,0.35); }
+    .pill.revoked { background:rgba(239,68,68,0.16); color:#fca5a5; border:1px solid rgba(239,68,68,0.35); }
+    code.id-code { background:#151c2e; border:1px solid rgba(148,163,184,0.25); padding:3px 8px; border-radius:6px; font-family:ui-monospace,monospace; font-size:12px; color:#fbbf24; }
   </style>
 </head>
 <body>
   <header>
     <div class="brand"><div class="logo">👑</div><span>Zuppo AI — Admin Panel</span></div>
     <div class="row">
-      <span style="font-size:12px;color:#94a3b8;">{admin_email_esc}</span>
       <a class="btn sec sm" href="/">← Back to Studio</a>
+      <button class="btn danger sm" id="adminLogoutBtn" type="button">Sign Out</button>
     </div>
   </header>
   <main class="wrap">
     <div class="grid-2">
       <section class="card">
         <h2>➕ Generate User Name &amp; Unique ID</h2>
-        <p class="sub">1 ID = 1 User = 1 Google Email. Pehli baar jis user ne is Name + ID se login kiya, yeh ID us email par permanently lock &amp; burn ho jaayegi. Koi aur user (ya share ki hui ID) kaam nahi karegi.</p>
+        <p class="sub">1 ID = 1 User = 1 Google Account. The first account to sign in with this Name + Unique ID permanently locks &amp; burns it. Shared IDs or other accounts will be rejected.</p>
         <div class="row">
-          <input type="text" id="newUserName" placeholder="User ka pura naam (e.g. Rahul Sharma)" />
+          <input type="text" id="newUserName" placeholder="User full name (e.g. John Doe)" />
         </div>
         <div class="row">
-          <input type="text" id="newUserCode" placeholder="Unique ID (blank chhodein ya Auto-Generate karein)" />
+          <input type="text" id="newUserCode" placeholder="Unique ID (leave blank or click Generate ID)" />
           <button class="btn sec" id="genCodeBtn" type="button">🎲 Generate ID</button>
           <button class="btn amber" id="createPassBtn" type="button">Create Pass</button>
         </div>
@@ -1083,8 +1179,8 @@ async def admin_page(request: Request):
       </section>
 
       <section class="card">
-        <h2>✦ Shared Gemini Key (No User API Key Needed)</h2>
-        <p class="sub">Yahan ek server Gemini API key set karne par sabhi verified Google users ko bina kisi API key ke saare Gemini models seedha milenge. Key kisi user ko dikhai nahi degi.</p>
+        <h2>✦ Shared Gemini Key (No User API Key Required)</h2>
+        <p class="sub">Configure a single server-wide Gemini API key so all verified users can access Gemini models automatically without entering an API key. Users never see this key.</p>
         <div class="msg" id="gemStatusMsg">Checking status...</div>
         <div class="row">
           <input type="password" id="serverGemKeyInput" placeholder="AIzaSy... (server-wide Gemini key)" />
@@ -1118,40 +1214,42 @@ async def admin_page(request: Request):
   </main>
   <script>
     const $ = id => document.getElementById(id);
-    async function api(url, opts = {{}}) {{
+    async function api(url, opts = {}) {
       const r = await fetch(url, opts);
-      const data = await r.json().catch(() => ({{}}));
+      const data = await r.json().catch(() => ({}));
+      if (r.status === 401) { window.location.reload(); return; }
       if (!r.ok) throw new Error(data.detail || 'Request failed');
       return data;
-    }}
-    function randCode() {{
+    }
+    function randCode() {
       const ch = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-      const p = () => Array.from({{length:4}}, () => ch[Math.floor(Math.random()*ch.length)]).join('');
-      return `ZUP-${{p()}}-${{p()}}-${{p()}}`;
-    }}
-    $('genCodeBtn').onclick = () => {{ $('newUserCode').value = randCode(); }};
+      const p = () => Array.from({length:4}, () => ch[Math.floor(Math.random()*ch.length)]).join('');
+      return `ZUP-${p()}-${p()}-${p()}`;
+    }
+    $('genCodeBtn').onclick = () => { $('newUserCode').value = randCode(); };
 
-    function showMsg(txt, cls) {{
+    function showMsg(txt, cls) {
       const el = $('createMsg');
       el.textContent = txt;
       el.className = 'msg ' + (cls || '');
-    }}
+    }
 
-    async function loadAll() {{
+    async function loadAll() {
       const data = await api('/api/admin/passes');
+      if (!data) return;
       $('passCount').textContent = data.passes.length;
       $('gemStatusMsg').textContent = data.gemini_env_configured
         ? '✓ Active via Server Environment Variable (GEMINI_API_KEY)'
-        : (data.gemini_admin_configured ? '✓ Active via Admin Server Key (All Users Connected)' : '⚠ No Server Gemini Key set yet — set above or in Render Env Vars.');
+        : (data.gemini_admin_configured ? '✓ Active via Admin Server Key (All Users Connected)' : '⚠ No Server Gemini Key set yet — configure above or in Render Env Vars.');
       $('gemStatusMsg').className = 'msg ' + ((data.gemini_env_configured || data.gemini_admin_configured) ? 'ok' : 'err');
 
       const tb = $('passesTbody');
       tb.innerHTML = '';
-      if (!data.passes.length) {{
-        tb.innerHTML = '<tr><td colspan="6" style="color:#64748b;text-align:center;padding:24px;">Abhi koi user ID generate nahi ki gayi hai.</td></tr>';
+      if (!data.passes.length) {
+        tb.innerHTML = '<tr><td colspan="6" style="color:#64748b;text-align:center;padding:24px;">No user passes have been generated yet.</td></tr>';
         return;
-      }}
-      data.passes.forEach(p => {{
+      }
+      data.passes.forEach(p => {
         const tr = document.createElement('tr');
         const stCls = p.revoked ? 'revoked' : (p.bound_email ? 'locked' : 'unused');
         const stTxt = p.revoked ? 'REVOKED' : (p.bound_email ? 'LOCKED & BURNED' : 'UNUSED');
@@ -1162,86 +1260,91 @@ async def admin_page(request: Request):
         const tdSt = document.createElement('td');
         const pill = document.createElement('span'); pill.className = 'pill ' + stCls; pill.textContent = stTxt;
         tdSt.appendChild(pill);
-        const tdMail = document.createElement('td'); tdMail.textContent = p.bound_email || '— (Available for 1st user)';
+        const tdMail = document.createElement('td'); tdMail.textContent = p.bound_email || '— (Available for first user)';
         const tdTime = document.createElement('td'); tdTime.textContent = p.last_login_at || p.activated_at || p.created_at || '—';
         const tdAct = document.createElement('td');
         tdAct.className = 'row';
 
         const cpBtn = document.createElement('button');
         cpBtn.className = 'btn sec sm'; cpBtn.textContent = '📋 Copy';
-        cpBtn.onclick = async () => {{
-          await navigator.clipboard.writeText(`Name: ${{p.name}}\\nUnique ID: ${{p.code}}`);
-          showMsg(`Copied invite for ${{p.name}} (${{p.code}})`, 'ok');
-        }};
+        cpBtn.onclick = async () => {
+          await navigator.clipboard.writeText(`Name: ${p.name}\\nUnique ID: ${p.code}`);
+          showMsg(`Copied credentials for ${p.name} (${p.code})`, 'ok');
+        };
         tdAct.appendChild(cpBtn);
 
         const rvBtn = document.createElement('button');
         rvBtn.className = 'btn sm ' + (p.revoked ? 'green' : 'danger');
         rvBtn.textContent = p.revoked ? 'Unblock' : 'Block';
-        rvBtn.onclick = async () => {{
-          await api(`/api/admin/passes/${{encodeURIComponent(p.code)}}/revoke`, {{ method: 'POST' }});
+        rvBtn.onclick = async () => {
+          await api(`/api/admin/passes/${encodeURIComponent(p.code)}/revoke`, { method: 'POST' });
           loadAll();
-        }};
+        };
         tdAct.appendChild(rvBtn);
 
-        if (!p.bound_email) {{
+        if (!p.bound_email) {
           const delBtn = document.createElement('button');
           delBtn.className = 'btn sec sm'; delBtn.textContent = '🗑';
-          delBtn.onclick = async () => {{
-            await api(`/api/admin/passes/${{encodeURIComponent(p.code)}}`, {{ method: 'DELETE' }});
+          delBtn.onclick = async () => {
+            await api(`/api/admin/passes/${encodeURIComponent(p.code)}`, { method: 'DELETE' });
             loadAll();
-          }};
+          };
           tdAct.appendChild(delBtn);
-        }}
+        }
 
         tr.append(tdName, tdCode, tdSt, tdMail, tdTime, tdAct);
         tb.appendChild(tr);
-      }});
-    }}
+      });
+    }
 
-    $('createPassBtn').onclick = async () => {{
+    $('createPassBtn').onclick = async () => {
       const name = $('newUserName').value.trim();
       const code = $('newUserCode').value.trim();
-      if (name.length < 2) return showMsg('User Name likhein (kam se kam 2 letters).', 'err');
-      try {{
-        const res = await api('/api/admin/passes', {{
+      if (name.length < 2) return showMsg('Please enter a user name (at least 2 characters).', 'err');
+      try {
+        const res = await api('/api/admin/passes', {
           method: 'POST',
-          headers: {{ 'Content-Type': 'application/json' }},
-          body: JSON.stringify({{ name, code: code || null }})
-        }});
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, code: code || null })
+        });
         $('newUserName').value = '';
         $('newUserCode').value = '';
-        showMsg(`✓ Created: Name="${{res.pass.name}}" | ID="${{res.pass.code}}"`, 'ok');
+        showMsg(`✓ Created: Name="${res.pass.name}" | ID="${res.pass.code}"`, 'ok');
         await loadAll();
-      }} catch (e) {{
+      } catch (e) {
         showMsg(e.message, 'err');
-      }}
-    }};
+      }
+    };
 
-    $('saveGemKeyBtn').onclick = async () => {{
+    $('saveGemKeyBtn').onclick = async () => {
       const k = $('serverGemKeyInput').value.trim();
       if (!k) return;
-      try {{
-        await api('/api/admin/gemini-key', {{
+      try {
+        await api('/api/admin/gemini-key', {
           method: 'POST',
-          headers: {{ 'Content-Type': 'application/json' }},
-          body: JSON.stringify({{ api_key: k }})
-        }});
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ api_key: k })
+        });
         $('serverGemKeyInput').value = '';
         await loadAll();
-      }} catch (e) {{
+      } catch (e) {
         alert(e.message);
-      }}
-    }};
+      }
+    };
 
-    $('clearGemKeyBtn').onclick = async () => {{
-      await api('/api/admin/gemini-key', {{
+    $('clearGemKeyBtn').onclick = async () => {
+      await api('/api/admin/gemini-key', {
         method: 'POST',
-        headers: {{ 'Content-Type': 'application/json' }},
-        body: JSON.stringify({{ api_key: '' }})
-      }});
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ api_key: '' })
+      });
       await loadAll();
-    }};
+    };
+
+    $('adminLogoutBtn').onclick = async () => {
+      await api('/api/admin/logout', { method: 'POST' });
+      window.location.reload();
+    };
 
     $('refreshBtn').onclick = loadAll;
     loadAll();
@@ -1274,14 +1377,14 @@ async def api_admin_create_pass(req: AdminCreatePassReq, admin: dict = Depends(r
     name_clean = " ".join(req.name.strip().split())
     name_norm = _normalize_person_name(name_clean)
     if len(name_norm) < 2:
-        raise HTTPException(status_code=400, detail="Valid user name daalein.")
+        raise HTTPException(status_code=400, detail="Please enter a valid user name.")
     store = load_access_store()
     passes = store["passes"]
     code = _normalize_access_code(req.code or "") or _generate_unique_pass_code(passes)
     if len(code) < 4:
-        raise HTTPException(status_code=400, detail="Unique ID kam se kam 4 characters ki honi chahiye.")
+        raise HTTPException(status_code=400, detail="Unique ID must be at least 4 characters.")
     if code in passes:
-        raise HTTPException(status_code=409, detail=f"Unique ID '{code}' pehle se exist karti hai (already issued/burned).")
+        raise HTTPException(status_code=409, detail=f"Unique ID '{code}' already exists (already issued/burned).")
     rec = {
         "code": code,
         "name": name_clean,
@@ -1290,7 +1393,7 @@ async def api_admin_create_pass(req: AdminCreatePassReq, admin: dict = Depends(r
         "status": "unused",
         "revoked": False,
         "created_at": datetime.now().isoformat(timespec="seconds"),
-        "created_by": admin["email"],
+        "created_by": admin["admin_id"],
         "activated_at": None,
         "last_login_at": None,
     }
@@ -1323,7 +1426,7 @@ async def api_admin_delete_pass(code: str, _admin: dict = Depends(require_admin)
     if not rec:
         raise HTTPException(status_code=404, detail="Pass not found.")
     if rec.get("bound_email"):
-        raise HTTPException(status_code=400, detail="Bound/burned ID delete nahi ho sakti; sirf Block kar sakte hain.")
+        raise HTTPException(status_code=400, detail="Bound/burned IDs cannot be deleted; you can Block it instead.")
     store["passes"].pop(code_norm, None)
     save_access_store(store)
     return {"ok": True}
@@ -1487,7 +1590,7 @@ def parse_json_from_llm(raw_text: str) -> dict[str, Any]:
             continue
     raise HTTPException(
         status_code=502,
-        detail="Model ne valid JSON script return nahi kiya. Dubara → dabayein ya dusra Gemini model chunein.",
+        detail="The AI model did not return a valid JSON script. Click → again or choose another Gemini model.",
     )
 
 
@@ -1594,7 +1697,7 @@ async def _call_gemini_raw(
     if not api_key and not oauth_token:
         raise HTTPException(
             status_code=400,
-            detail="Gemini connected nahi hai. Google se sign in karein.",
+            detail="Gemini is not configured on the server yet. Contact the administrator or add your Gemini API key.",
         )
 
     headers: dict[str, str] = {}
@@ -1603,7 +1706,7 @@ async def _call_gemini_raw(
         if "generative-language" not in (tok_rec.get("scope") or ""):
             raise HTTPException(
                 status_code=403,
-                detail="Aapke Google login mein Gemini permission abhi approved nahi hai. Kripya Logout karke dubara 'Continue with Google' se login karein.",
+                detail="Gemini permission is not approved for your Google session. Please sign out and sign in again with Google.",
             )
         if tok_rec.get("expires_at", 0) <= time.time() + 30:
             refreshed = await refresh_google_access_token(user["sid"], tok_rec, user=user)
@@ -1659,8 +1762,8 @@ async def _call_gemini_raw(
                 raise HTTPException(
                     status_code=403,
                     detail=(
-                        "Google account connected hai, lekin aapke Google Cloud Project mein 'Generative Language API' off/disabled hai. "
-                        f"Is link ko kholkar 'ENABLE' button dabayein (1 click): {enable_url}"
+                        "Google account connected, but 'Generative Language API' is disabled in your Google Cloud Project. "
+                        f"Open this link and click ENABLE: {enable_url}"
                     ),
                 )
 
@@ -1686,7 +1789,7 @@ async def _call_gemini_raw(
                 return resp.json(), used_model
             raise HTTPException(
                 status_code=resp.status_code,
-                detail="Gemini servers par abhi temporary heavy load (503) hai. Model dropdown se koi aur Gemini model chunein ya 5 second baad dubara → dabayein.",
+                detail="Gemini servers are experiencing temporary high load (503). Choose another Gemini model from the dropdown or retry in 5 seconds.",
             )
 
         if resp is not None and resp.status_code == 401 and not api_key:
@@ -2075,7 +2178,7 @@ def _build_media_parts_for_refs(
         if not (rdir / "ref_meta.json").exists():
             raise HTTPException(
                 status_code=400,
-                detail="Attached video/image server restart ke baad expire ho gayi hai. File dubara 📎 se attach karein.",
+                detail="Attached video/image expired after a server restart. Please re-attach the file using +.",
             )
         meta = verify_dir_owner(rdir, "ref_meta.json", user)
         fpath = rdir / meta["filename"]
@@ -2099,7 +2202,7 @@ def _build_media_parts_for_refs(
             if not kfs:
                 raise HTTPException(
                     status_code=400,
-                    detail="Video se keyframes extract nahi ho sake (video 18MB se chhoti rakhein ya video ke screenshot attach karein).",
+                    detail="Could not extract keyframes from the video (keep videos under 18MB or attach image screenshots).",
                 )
             for kf in kfs:
                 parts.append({
@@ -2110,7 +2213,7 @@ def _build_media_parts_for_refs(
                 })
         else:
             if len(raw) > 12 * 1024 * 1024:
-                raise HTTPException(status_code=400, detail=f"Image '{meta['filename']}' 12MB se badi hai.")
+                raise HTTPException(status_code=400, detail=f"Image '{meta['filename']}' exceeds the 12MB limit.")
             parts.append({
                 "kind": "image",
                 "mime": mime,
@@ -2123,11 +2226,11 @@ def _build_media_parts_for_refs(
 def _extract_gemini_text(data: dict[str, Any]) -> str:
     cands = data.get("candidates") or []
     if not cands:
-        raise HTTPException(status_code=502, detail="Gemini ne khali response diya (prompt ya media dubara try karein).")
+        raise HTTPException(status_code=502, detail="Gemini returned an empty response. Please retry your prompt or media.")
     parts = (cands[0].get("content") or {}).get("parts") or []
     txt = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
     if not txt.strip():
-        raise HTTPException(status_code=502, detail="Gemini response mein text nahi mila. Dubara → dabayein.")
+        raise HTTPException(status_code=502, detail="No text returned by Gemini. Please click → to retry.")
     return txt
 
 
@@ -2173,7 +2276,7 @@ async def call_connected_model(
         if not api_key:
             raise HTTPException(
                 status_code=400,
-                detail=f"{MODEL_CATALOG[provider]['name']} server key configured nahi hai. Profile avatar (bottom-left) -> API Keys se connect karein.",
+                detail=f"{MODEL_CATALOG[provider]['name']} server key is not configured. Connect your key via Account -> API Keys.",
             )
 
         if provider == "claude":
@@ -2259,11 +2362,11 @@ async def api_upload_reference_media(file: UploadFile = File(...), user: dict = 
     image_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
     video_exts = {".mp4", ".webm", ".mov", ".m4v"}
     if ext not in image_exts and ext not in video_exts:
-        raise HTTPException(status_code=400, detail=f"Unsupported file '{orig_name}'. Image/Screenshot ya Video (.mp4/.webm) upload karein.")
+        raise HTTPException(status_code=400, detail=f"Unsupported file '{orig_name}'. Please upload an image/screenshot or video (.mp4/.webm/.mov).")
 
     raw = await file.read()
     if len(raw) > 25 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File size 25MB se kam honi chahiye.")
+        raise HTTPException(status_code=400, detail="File size must be under 25MB.")
 
     ref_id = f"ref_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
     rdir = PROJECTS_DIR / ref_id
@@ -2545,16 +2648,16 @@ async def api_extract_from_url(
 ):
     url = req.url.strip()
     if not re.match(r"^https?://", url, re.I):
-        raise HTTPException(status_code=400, detail="Valid http/https YouTube ya Instagram Reel URL daalein.")
+        raise HTTPException(status_code=400, detail="Please enter a valid http/https YouTube or Instagram Reel URL.")
     parsed_in = urllib.parse.urlparse(url)
     in_host = (parsed_in.netloc or "").lower()
     own_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc or "").lower()
     if not in_host or in_host in {own_host, "indexing-flow.onrender.com"} or in_host.startswith("localhost") or in_host.startswith("127.0.0.1"):
-        raise HTTPException(status_code=400, detail="Kripya YouTube ya Instagram Reel ka valid video link daalein (website ka URL nahi).")
+        raise HTTPException(status_code=400, detail="Please enter a valid YouTube or Instagram Reel video link (not this studio website URL).")
 
     ytdlp = _find_ytdlp_cmd()
     if not ytdlp:
-        raise HTTPException(status_code=500, detail="yt-dlp server par installed nahi hai.")
+        raise HTTPException(status_code=500, detail="yt-dlp is not installed on the server.")
 
     job_id = f"ext_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
     jdir = PROJECTS_DIR / job_id
@@ -2677,7 +2780,7 @@ async def api_extract_from_url(
         shutil.rmtree(jdir, ignore_errors=True)
         raise HTTPException(
             status_code=500,
-            detail="Extracted video mein audio stream missing hai (FFmpeg merge/verify fail hua). Server par FFmpeg availability check karein.",
+            detail="Extracted video is missing an audio stream (FFmpeg merge/verification failed). Verify FFmpeg availability on the server.",
         )
 
     # 2. Extract standalone audio tracks (unconditional FFmpeg -> PyAV -> pure-Python MP4 AAC -> yt-dlp fallback)
@@ -2737,7 +2840,7 @@ async def api_extract_from_url(
         shutil.rmtree(jdir, ignore_errors=True)
         raise HTTPException(
             status_code=500,
-            detail="Video mein audio stream hai, lekin standalone audio file extract nahi ho saki.",
+            detail="The video contains an audio stream, but standalone audio extraction failed.",
         )
 
     audio_for_ai = audio_mp3 or audio_wav or video_file
@@ -2766,7 +2869,7 @@ async def api_extract_from_url(
     try:
         audio_bytes = audio_for_ai.read_bytes()
         if len(audio_bytes) > 19 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="Audio file 19MB se badi hai; chhota clip ya Reel/Shorts URL daalein.")
+            raise HTTPException(status_code=400, detail="Audio file exceeds 19MB; please use a shorter clip, Reel, or Shorts URL.")
         b64 = base64.b64encode(audio_bytes).decode("ascii")
         tr_prompt = (
             f"Listen carefully to this audio/video and transcribe every spoken word accurately in {lang_hint}. "

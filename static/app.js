@@ -26,9 +26,9 @@
   let gateWatchdogId = null;
 
   const SAMPLE_PROMPTS = {
-    kisan: 'Ek garib lakadhara jungle mein ped kaat raha tha. Achanak uski kulhadi paas ki nadi mein gir gayi aur woh rone laga. Tab jalpari aayi aur uski imaandari dekh kar usko sone ki kulhadi inaam mein di. Khush hokar woh ghar gaya.',
-    chai: 'Motu Halwai aur Pappu ne ek naya chai-samosa stall khola. Pehle din itni bheed aayi ki dono confuse ho gaye, Pappu ne chai mein namak daal diya! Customer gussa hua lekin Motu ne mazaak se sabko hasa diya.',
-    dosti: 'Do dost Ram aur Shyam jungle ke raste ja rahe the. Saamne ek bada bhalu aa gaya. Ram ped par chadh gaya aur Shyam zameen par saans rok kar let gaya. Bhalu soongh kar chala gaya. Seekh: Musibat mein saath dene wala hi saccha dost hota hai.'
+    kisan: 'A poor woodcutter was cutting trees near a river in the forest when his axe accidentally slipped into the deep water. Seeing his honesty, a river spirit appeared and gifted him a golden axe. Joyfully, he returned home.',
+    chai: 'Two goofy friends opened a roadside tea and samosa stall. On opening day, the crowd grew so huge that one accidentally mixed salt into the tea! Instead of getting angry, the customer burst out laughing at their hilarious apology.',
+    dosti: 'Two friends were walking through a dense forest when a giant bear suddenly appeared. One climbed a tree while the other lay still on the ground holding his breath. The bear sniffed him and walked away. Moral: A true friend never abandons you in danger.'
   };
 
   async function apiJson(url, opts = {}) {
@@ -175,7 +175,7 @@
           hideAccessGate();
           await enterStudioWorkspace(auth.user);
           if (auth.needs_google_reauth) {
-            setStatusLog($('promptStatusLog'), 'Google token expire ho gaya hai — Gemini chalane ke liye 1 click mein dubara connect karein.', 'error');
+            setStatusLog($('promptStatusLog'), 'Your Google session expired — click to reconnect in 1 click.', 'error');
           }
         }
       } else {
@@ -244,9 +244,6 @@
     state.accessVerified = false;
     $('homeAuthView').classList.add('hidden');
     $('studioView').classList.add('hidden');
-    if ($('accessGateEmail')) {
-      $('accessGateEmail').textContent = user.email || user.name || 'Google Account';
-    }
     if ($('accessGateError')) {
       $('accessGateError').textContent = '';
       $('accessGateError').classList.add('hidden');
@@ -290,9 +287,6 @@
     $('homeAuthView').classList.add('hidden');
     $('studioView').classList.remove('hidden');
 
-    if ($('adminPanelLink')) {
-      $('adminPanelLink').classList.toggle('hidden', !state.isAdmin);
-    }
     if ($('userDisplayName')) $('userDisplayName').textContent = user.name || 'Google User';
     $('userDisplayEmail').textContent = user.email || user.name || 'Google Account';
     const avatarEl = $('userAvatar');
@@ -329,7 +323,7 @@
     const errEl = $('accessGateError');
     if (!name || !code) {
       if (errEl) {
-        errEl.textContent = 'Apna Name aur Admin se mila Unique ID dono daalein.';
+        errEl.textContent = 'Please enter both your Name and Unique ID.';
         errEl.classList.remove('hidden');
       }
       return;
@@ -499,8 +493,8 @@
 
     $('modelModalTitle').textContent = `${p.name} Settings`;
     $('modelModalSub').textContent = p.id === 'gemini'
-      ? 'Apni Gemini API key daalein (aapki key sirf aapke account mein private rahegi, kisi aur user ke saath share nahi hogi).'
-      : `${p.name} connect karne ke liye apni private API key daalein.`;
+      ? 'Enter your Gemini API key if not already server-connected (keys stay private to your own account).'
+      : `Enter your private API key to connect ${p.name}.`;
 
     $('modalBaseUrlWrap').classList.toggle('hidden', !p.supports_custom_base_url);
     $('modalBaseUrlInput').value = p.base_url || p.default_base_url || '';
@@ -761,7 +755,7 @@
   async function runGeneration() {
     const prompt = $('storyPromptInput').value.trim();
     if (prompt.length < 4 && !state.attachedMediaRefs.length) {
-      setStatusLog($('promptStatusLog'), 'Pehle story likhein ya reference video/image attach karein.', 'error');
+      setStatusLog($('promptStatusLog'), 'Please write a story prompt or attach a reference video/image first.', 'error');
       $('storyPromptInput').focus();
       return;
     }
@@ -772,13 +766,13 @@
       if (provider === 'gemini') {
         setStatusLog(
           $('promptStatusLog'),
-          'Gemini key set nahi hai — bottom-left Profile avatar -> API Keys mein apni Gemini API key connect karein.',
+          'Gemini is not configured yet — contact the administrator or add your Gemini API key in Account -> API Keys.',
           'error'
         );
       } else {
         setStatusLog(
           $('promptStatusLog'),
-          `${activeProv ? activeProv.name : provider} connected nahi hai — bottom-left Profile avatar -> API Keys se connect karein.`,
+          `${activeProv ? activeProv.name : provider} is not connected — add your API key from the Account menu -> API Keys.`,
           'error'
         );
       }
@@ -820,7 +814,7 @@
 
       setStatusLog(
         $('promptStatusLog'),
-        `✓ Ready (${res.duration}s • ${res.clips_count} scenes). Right side mein preview aur MP4 download karein!`,
+        `✓ Ready (${res.duration}s • ${res.clips_count} scenes). Preview on the right or export MP4 from Tools & Download.`,
         'ok'
       );
       loadPreviewRun(res);
@@ -971,22 +965,22 @@
   $('runExtractBtn').onclick = async () => {
     const url = $('extractUrlInput').value.trim();
     if (!url) {
-      setStatusLog($('extractStatusLog'), 'Pehle YouTube ya Instagram Reel URL paste karein.', 'error');
+      setStatusLog($('extractStatusLog'), 'Please paste a YouTube or Instagram Reel URL first.', 'error');
       return;
     }
     try {
       const parsed = new URL(url);
       const host = (parsed.hostname || '').toLowerCase();
       if (host === window.location.hostname.toLowerCase() || host.includes('indexing-flow.onrender.com') || host === 'localhost' || host === '127.0.0.1') {
-        setStatusLog($('extractStatusLog'), 'Galat URL: Yeh studio website ka link hai. Kripya YouTube ya Instagram Reel ka video URL paste karein.', 'error');
+        setStatusLog($('extractStatusLog'), 'Invalid URL: That is the studio website link. Please paste a YouTube or Instagram Reel video URL.', 'error');
         return;
       }
     } catch {
-      setStatusLog($('extractStatusLog'), 'Sahi YouTube ya Instagram Reel URL paste karein (https://... se shuru hona chahiye).', 'error');
+      setStatusLog($('extractStatusLog'), 'Please enter a valid YouTube or Instagram Reel URL starting with https://', 'error');
       return;
     }
     $('runExtractBtn').disabled = true;
-    setStatusLog($('extractStatusLog'), 'Video download, audio extract aur story transcribe ho rahi hai...');
+    setStatusLog($('extractStatusLog'), 'Downloading video, extracting audio, and transcribing story...');
 
     try {
       const res = await apiJson('/api/extract/run', {
@@ -1031,12 +1025,12 @@
       $('extDlSrtLink').classList.remove('hidden');
 
       if (res.transcribe_error) {
-        setStatusLog($('extractStatusLog'), `Video & Audio ready! Story transcribe note: ${res.transcribe_error}`, 'error');
+        setStatusLog($('extractStatusLog'), `Video & Audio ready! Transcription note: ${res.transcribe_error}`, 'error');
       } else if (res.has_audio === false) {
-        setStatusLog($('extractStatusLog'), `✓ Ready: "${res.title}" (${res.duration}s) — Is source video mein audio track nahi hai.`, 'ok');
+        setStatusLog($('extractStatusLog'), `✓ Ready: "${res.title}" (${res.duration}s) — This source video contains no audio track.`, 'ok');
       } else {
         const codecInfo = res.audio_codec ? ` • Audio: ${res.audio_codec.toUpperCase()}` : '';
-        setStatusLog($('extractStatusLog'), `✓ Ready: "${res.title}" (${res.duration}s${codecInfo}) — Video, Audio aur Story teeno alag download kar sakte hain.`, 'ok');
+        setStatusLog($('extractStatusLog'), `✓ Ready: "${res.title}" (${res.duration}s${codecInfo}) — Video, Audio, and Story are ready to download separately.`, 'ok');
       }
     } catch (err) {
       setStatusLog($('extractStatusLog'), `Error: ${err.message}`, 'error');
@@ -1049,7 +1043,7 @@
     const txt = $('extStoryTextarea').value.trim();
     if (!txt) return;
     await navigator.clipboard.writeText(txt);
-    setStatusLog($('extractStatusLog'), '✓ Puri story clipboard mein copy ho gayi!', 'ok');
+    setStatusLog($('extractStatusLog'), '✓ Story copied to clipboard!', 'ok');
   };
 
   $('extSendToPromptBtn').onclick = () => {
@@ -1059,7 +1053,7 @@
       savePromptDraft();
       autoResizePrompt();
       $('urlExtractorModal').classList.add('hidden');
-      setStatusLog($('promptStatusLog'), '✓ Extracted story prompt mein aa gayi hai — ab format chunkar → dabayein!', 'ok');
+      setStatusLog($('promptStatusLog'), '✓ Extracted story added to prompt — choose format and click → to generate!', 'ok');
     }
   };
 
