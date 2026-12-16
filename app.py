@@ -51,13 +51,36 @@ PROJECTS_DIR = BASE_DIR / "projects"
 SECRET_FILE = BASE_DIR / ".studio_secret"
 CONFIG_FILE = BASE_DIR / ".studio_config.json"
 TOKENS_FILE = BASE_DIR / ".studio_tokens.json"
+ACCESS_FILE = BASE_DIR / ".studio_access.json"
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 
+
+def _load_dotenv_file() -> None:
+    env_path = BASE_DIR / ".env"
+    if not env_path.exists():
+        return
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            key = k.strip()
+            val = v.strip().strip('"').strip("'")
+            if key and val and key not in os.environ:
+                os.environ[key] = val
+    except Exception:
+        pass
+
+
+_load_dotenv_file()
+
 SESSION_COOKIE = "zuppo_studio_session"
 OAUTH_TOKEN_COOKIE = "zuppo_oauth_tok"
 OAUTH_STATE_COOKIE = "zuppo_oauth_state"
+ACCESS_GATE_COOKIE = "zuppo_access_gate"
 
 GOOGLE_BASE_SCOPES = "openid email profile"
 GOOGLE_GEMINI_SCOPE = "https://www.googleapis.com/auth/generative-language.retriever"
@@ -167,6 +190,35 @@ def save_tokens_store(store: dict[str, Any]) -> None:
     TOKENS_FILE.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def load_access_store() -> dict[str, Any]:
+    default = {"passes": {}, "email_to_code": {}, "verified_sessions": {}}
+    if not ACCESS_FILE.exists():
+        return default
+    try:
+        data = json.loads(ACCESS_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return default
+        data.setdefault("passes", {})
+        data.setdefault("email_to_code", {})
+        data.setdefault("verified_sessions", {})
+        return data
+    except Exception:
+        return default
+
+
+def save_access_store(store: dict[str, Any]) -> None:
+    ACCESS_FILE.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def get_admin_emails() -> set[str]:
+    raw = os.environ.get("ADMIN_EMAILS", "meharbanahmad555@gmail.com")
+    return {e.strip().lower() for e in raw.split(",") if e.strip()}
+
+
+def is_admin_email(email: Optional[str]) -> bool:
+    return bool(email and email.strip().lower() in get_admin_emails())
+
+
 def sign_token(payload: dict[str, Any]) -> str:
     body = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8")).decode("ascii")
     sig = hmac.new(get_secret_key(), body.encode("ascii"), hashlib.sha256).hexdigest()
@@ -199,12 +251,47 @@ def is_https_request(request: Optional[Request]) -> bool:
 def sanitize_public_user(user: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
     if not user:
         return None
+    email = str(user.get("email") or "")
     return {
         "name": str(user.get("name") or ""),
-        "email": str(user.get("email") or ""),
+        "email": email,
         "picture": str(user.get("picture") or ""),
         "auth_mode": str(user.get("auth_mode") or "google_oauth"),
+        "is_admin": is_admin_email(email),
     }
+
+
+def is_user_access_verified(request: Request, user: Optional[dict[str, Any]]) -> bool:
+    if not user:
+        return False
+    email = str(user.get("email") or "").strip().lower()
+    sid = str(user.get("sid") or "")
+    if not email or not sid:
+        return False
+    if is_admin_email(email):
+        return True
+
+    store = load_access_store()
+    passes = store.get("passes", {})
+    sess = store.get("verified_sessions", {}).get(sid)
+    code_norm = ""
+    if isinstance(sess, dict) and str(sess.get("email") or "").strip().lower() == email:
+        code_norm = str(sess.get("code") or "").strip().upper()
+    else:
+        gate_tok = verify_token(request.cookies.get(ACCESS_GATE_COOKIE) or "")
+        if (
+            gate_tok
+            and gate_tok.get("sid") == sid
+            and str(gate_tok.get("email") or "").strip().lower() == email
+        ):
+            code_norm = str(gate_tok.get("code") or "").strip().upper()
+
+    if not code_norm:
+        return False
+    rec = passes.get(code_norm)
+    if not isinstance(rec, dict) or rec.get("revoked"):
+        return False
+    return str(rec.get("bound_email") or "").strip().lower() == email
 
 
 def get_current_user(request: Request) -> Optional[dict[str, Any]]:
@@ -225,6 +312,20 @@ def require_user(request: Request) -> dict[str, Any]:
     user = get_current_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Please sign in with your verified Google account first.")
+    return user
+
+
+def require_verified_access(request: Request) -> dict[str, Any]:
+    user = require_user(request)
+    if not is_user_access_verified(request, user):
+        raise HTTPException(status_code=403, detail="Access locked: apna Name aur Unique ID verify karein.")
+    return user
+
+
+def require_admin(request: Request) -> dict[str, Any]:
+    user = require_user(request)
+    if not is_admin_email(user.get("email")):
+        raise HTTPException(status_code=403, detail="Admin access required.")
     return user
 
 
@@ -418,13 +519,15 @@ def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None
     if provider not in MODEL_CATALOG:
         raise HTTPException(status_code=400, detail=f"Unsupported model provider: {provider}")
     meta = MODEL_CATALOG[provider]
+    cfg = load_config()
     user_email = (user.get("email") or "").strip().lower() if user else ""
-    cfg_user_models = load_config().get("user_models", {})
+    cfg_user_models = cfg.get("user_models", {})
     saved = cfg_user_models.get(user_email, {}).get(provider, {}) if user_email else {}
     env_key = os.environ.get(meta["env_var"], "").strip()
     if provider == "arena" and not env_key:
         env_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-    api_key = (saved.get("api_key") or env_key or "").strip()
+    shared_server_key = str(cfg.get("server_gemini_key") or "").strip() if provider == "gemini" else ""
+    api_key = (saved.get("api_key") or env_key or shared_server_key or "").strip()
     base_url = (saved.get("base_url") or meta["default_base_url"]).strip()
     selected_model = (saved.get("model") or meta["models"][0]).strip()
 
@@ -438,7 +541,7 @@ def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None
     connected = bool(api_key) or (provider == "gemini" and has_google_oauth)
     if saved.get("api_key"):
         source = "saved"
-    elif env_key:
+    elif env_key or shared_server_key:
         source = "env"
     elif provider == "gemini" and has_google_oauth:
         source = "google_oauth"
@@ -458,6 +561,18 @@ def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None
 # ---------------------------------------------------------------------------
 # Request Schemas
 # ---------------------------------------------------------------------------
+class VerifyAccessReq(BaseModel):
+    name: str = Field(..., min_length=2, max_length=80)
+    code: str = Field(..., min_length=4, max_length=64)
+
+
+class AdminCreatePassReq(BaseModel):
+    name: str = Field(..., min_length=2, max_length=80)
+    code: Optional[str] = Field(None, max_length=64)
+
+
+class AdminGeminiKeyReq(BaseModel):
+    api_key: str = Field("", max_length=200)
 class ConnectModelReq(BaseModel):
     provider: str
     model: Optional[str] = None
@@ -596,6 +711,8 @@ async def api_auth_status(request: Request, response: Response = None):
     return {
         "authenticated": user is not None,
         "user": sanitize_public_user(user),
+        "access_verified": is_user_access_verified(request, user),
+        "is_admin": is_admin_email(user.get("email")) if user else False,
         "google_oauth_configured": bool(cid and csec),
         "google_project_configured": bool(gcp_proj),
         "needs_google_reauth": needs_google_reauth,
@@ -722,6 +839,7 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
 
     resp = RedirectResponse(url="/", status_code=302)
     resp.delete_cookie(OAUTH_STATE_COOKIE, path="/", secure=is_https, samesite="lax")
+    resp.delete_cookie(ACCESS_GATE_COOKIE, path="/", secure=is_https, samesite="lax")
 
     if "generative-language" in granted_scope and access_token:
         store = load_tokens_store()
@@ -774,18 +892,462 @@ async def api_logout(request: Request, response: Response):
             changed = True
         if changed:
             save_tokens_store(store)
+        acc = load_access_store()
+        if user.get("sid") and acc.get("verified_sessions", {}).pop(user["sid"], None) is not None:
+            save_access_store(acc)
     is_https = is_https_request(request)
     response.delete_cookie(SESSION_COOKIE, path="/", secure=is_https, samesite="lax")
     response.delete_cookie(OAUTH_TOKEN_COOKIE, path="/", secure=is_https, samesite="lax")
     response.delete_cookie(OAUTH_STATE_COOKIE, path="/", secure=is_https, samesite="lax")
+    response.delete_cookie(ACCESS_GATE_COOKIE, path="/", secure=is_https, samesite="lax")
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Routes: Permanent 1-ID-1-User Access Gate & Admin Management Panel (/admin)
+# ---------------------------------------------------------------------------
+def _normalize_person_name(raw: str) -> str:
+    return " ".join(str(raw or "").strip().lower().split())
+
+
+def _normalize_access_code(raw: str) -> str:
+    return re.sub(r"\s+", "", str(raw or "").strip().upper())
+
+
+def _generate_unique_pass_code(existing: dict[str, Any]) -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    for _ in range(25):
+        chunks = ["".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(3)]
+        code = f"ZUP-{'-'.join(chunks)}"
+        if code not in existing:
+            return code
+    return f"ZUP-{secrets.token_hex(6).upper()}"
+
+
+@app.post("/api/access/verify")
+async def api_verify_access_pass(
+    req: VerifyAccessReq,
+    request: Request,
+    response: Response,
+    user: dict = Depends(require_user),
+):
+    email = str(user.get("email") or "").strip().lower()
+    sid = str(user.get("sid") or "")
+    is_https = is_https_request(request)
+    if is_admin_email(email):
+        return {"ok": True, "access_verified": True, "is_admin": True}
+
+    name_norm = _normalize_person_name(req.name)
+    code_norm = _normalize_access_code(req.code)
+    if len(name_norm) < 2 or len(code_norm) < 4:
+        raise HTTPException(status_code=400, detail="Valid Name aur Unique ID dono daalein.")
+
+    store = load_access_store()
+    passes = store["passes"]
+    email_to_code = store["email_to_code"]
+
+    rec = passes.get(code_norm)
+    if not isinstance(rec, dict):
+        raise HTTPException(status_code=403, detail="Galat Unique ID. Admin se mili sahi ID daalein.")
+    if rec.get("revoked"):
+        raise HTTPException(status_code=403, detail="Yeh Unique ID Admin dwara block kar di gayi hai.")
+    if rec.get("name_norm") != name_norm:
+        raise HTTPException(status_code=403, detail="Name aur Unique ID match nahi kar rahe. Sahi Name daalein.")
+
+    bound_email = str(rec.get("bound_email") or "").strip().lower()
+    if bound_email and bound_email != email:
+        raise HTTPException(
+            status_code=403,
+            detail="Yeh Unique ID pehle hi kisi aur Google account par lock & burn ho chuki hai. Share ki gayi ID nahi chalegi.",
+        )
+
+    existing_user_code = str(email_to_code.get(email) or "").strip().upper()
+    if existing_user_code and existing_user_code != code_norm:
+        raise HTTPException(
+            status_code=403,
+            detail="Aapka Google account pehle se ek Unique ID se locked hai. Nayi ID use nahi ho sakti, apni purani ID se hi login karein.",
+        )
+
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    if not bound_email:
+        rec["bound_email"] = email
+        rec["status"] = "locked"
+        rec["activated_at"] = now_iso
+        email_to_code[email] = code_norm
+    rec["last_login_at"] = now_iso
+
+    store["verified_sessions"][sid] = {
+        "email": email,
+        "code": code_norm,
+        "verified_at": int(time.time()),
+    }
+    save_access_store(store)
+
+    gate_cookie = sign_token({
+        "sid": sid,
+        "email": email,
+        "code": code_norm,
+        "exp": int(time.time()) + 30 * 24 * 3600,
+    })
+    response.set_cookie(
+        key=ACCESS_GATE_COOKIE,
+        value=gate_cookie,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        max_age=30 * 24 * 3600,
+        path="/",
+    )
+    return {"ok": True, "access_verified": True, "is_admin": False}
+
+
+@app.get("/admin", response_class=HTMLResponse)
+async def admin_page(request: Request):
+    user = get_current_user(request)
+    if not user:
+        return RedirectResponse(url="/?auth_error=Please+sign+in+as+Admin+first", status_code=302)
+    if not is_admin_email(user.get("email")):
+        return HTMLResponse(
+            "<html><body style='background:#070a12;color:#fca5a5;font-family:system-ui;padding:40px;text-align:center;'>"
+            "<h2>403 — Admin Access Only</h2><p>Yeh page sirf Admin account ke liye hai.</p>"
+            "<p><a href='/' style='color:#38bdf8;'>Return to Studio</a></p></body></html>",
+            status_code=403,
+        )
+    admin_email_esc = str(user.get("email") or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Access Control — Zuppo AI Studio</title>
+  <style>
+    :root {{ color-scheme: dark; }}
+    * {{ box-sizing: border-box; font-family: "Inter", "Segoe UI", system-ui, sans-serif; }}
+    body {{ margin:0; background:#070a12; color:#f8fafc; min-height:100vh; }}
+    header {{ height:56px; background:#0a0e19; border-bottom:1px solid rgba(255,255,255,0.1); padding:0 20px; display:flex; align-items:center; justify-content:space-between; }}
+    .brand {{ display:flex; align-items:center; gap:10px; font-weight:800; font-size:16px; }}
+    .logo {{ width:34px; height:34px; border-radius:10px; background:linear-gradient(135deg,#f59e0b,#ea580c); display:grid; place-items:center; font-size:18px; }}
+    .wrap {{ max-width:1080px; margin:24px auto; padding:0 16px 48px; display:flex; flex-direction:column; gap:18px; }}
+    .grid-2 {{ display:grid; grid-template-columns:1.2fr 1fr; gap:16px; }}
+    @media (max-width:860px) {{ .grid-2 {{ grid-template-columns:1fr; }} }}
+    .card {{ background:#0e1320; border:1px solid rgba(255,255,255,0.12); border-radius:16px; padding:18px; display:flex; flex-direction:column; gap:12px; }}
+    h2 {{ margin:0; font-size:15px; font-weight:800; color:#f8fafc; }}
+    p.sub {{ margin:0; font-size:12.5px; color:#94a3b8; line-height:1.5; }}
+    .row {{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }}
+    input {{ flex:1; min-width:160px; background:#090d18; border:1px solid rgba(148,163,184,0.28); color:#f8fafc; border-radius:9px; padding:9px 11px; font-size:13px; }}
+    input:focus {{ outline:none; border-color:#38bdf8; }}
+    .btn {{ background:#2563eb; border:none; color:#fff; font-size:12.5px; font-weight:700; padding:9px 14px; border-radius:9px; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }}
+    .btn:hover {{ filter:brightness(1.1); }}
+    .btn.sec {{ background:#1e293b; border:1px solid rgba(255,255,255,0.14); }}
+    .btn.amber {{ background:linear-gradient(135deg,#f59e0b,#ea580c); color:#090d16; font-weight:800; }}
+    .btn.green {{ background:#15803d; }}
+    .btn.danger {{ background:#991b1b; }}
+    .btn.sm {{ padding:5px 10px; font-size:11.5px; }}
+    .msg {{ font-size:12px; padding:9px 12px; border-radius:9px; background:#090d18; border:1px solid rgba(255,255,255,0.12); color:#cbd5e1; }}
+    .msg.ok {{ border-color:rgba(34,197,94,0.5); color:#86efac; }}
+    .msg.err {{ border-color:rgba(239,68,68,0.5); color:#fca5a5; }}
+    .hidden {{ display:none !important; }}
+    .table-wrap {{ overflow-x:auto; }}
+    table {{ width:100%; border-collapse:collapse; font-size:12.5px; }}
+    th, td {{ text-align:left; padding:10px 10px; border-bottom:1px solid rgba(255,255,255,0.08); vertical-align:middle; }}
+    th {{ color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.04em; }}
+    .pill {{ display:inline-block; padding:3px 9px; border-radius:99px; font-size:11px; font-weight:700; }}
+    .pill.unused {{ background:rgba(56,189,248,0.15); color:#7dd3fc; border:1px solid rgba(56,189,248,0.35); }}
+    .pill.locked {{ background:rgba(245,158,11,0.16); color:#fde68a; border:1px solid rgba(245,158,11,0.35); }}
+    .pill.revoked {{ background:rgba(239,68,68,0.16); color:#fca5a5; border:1px solid rgba(239,68,68,0.35); }}
+    code.id-code {{ background:#151c2e; border:1px solid rgba(148,163,184,0.25); padding:3px 8px; border-radius:6px; font-family:ui-monospace,monospace; font-size:12px; color:#fbbf24; }}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><div class="logo">👑</div><span>Zuppo AI — Admin Panel</span></div>
+    <div class="row">
+      <span style="font-size:12px;color:#94a3b8;">{admin_email_esc}</span>
+      <a class="btn sec sm" href="/">← Back to Studio</a>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="grid-2">
+      <section class="card">
+        <h2>➕ Generate User Name &amp; Unique ID</h2>
+        <p class="sub">1 ID = 1 User = 1 Google Email. Pehli baar jis user ne is Name + ID se login kiya, yeh ID us email par permanently lock &amp; burn ho jaayegi. Koi aur user (ya share ki hui ID) kaam nahi karegi.</p>
+        <div class="row">
+          <input type="text" id="newUserName" placeholder="User ka pura naam (e.g. Rahul Sharma)" />
+        </div>
+        <div class="row">
+          <input type="text" id="newUserCode" placeholder="Unique ID (blank chhodein ya Auto-Generate karein)" />
+          <button class="btn sec" id="genCodeBtn" type="button">🎲 Generate ID</button>
+          <button class="btn amber" id="createPassBtn" type="button">Create Pass</button>
+        </div>
+        <div class="msg hidden" id="createMsg"></div>
+      </section>
+
+      <section class="card">
+        <h2>✦ Shared Gemini Key (No User API Key Needed)</h2>
+        <p class="sub">Yahan ek server Gemini API key set karne par sabhi verified Google users ko bina kisi API key ke saare Gemini models seedha milenge. Key kisi user ko dikhai nahi degi.</p>
+        <div class="msg" id="gemStatusMsg">Checking status...</div>
+        <div class="row">
+          <input type="password" id="serverGemKeyInput" placeholder="AIzaSy... (server-wide Gemini key)" />
+          <button class="btn green" id="saveGemKeyBtn" type="button">Save Key</button>
+          <button class="btn danger sm" id="clearGemKeyBtn" type="button">Clear</button>
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="row" style="justify-content:space-between;">
+        <h2>🔐 Issued User Passes (<span id="passCount">0</span>)</h2>
+        <button class="btn sec sm" id="refreshBtn" type="button">↻ Refresh</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>User Name</th>
+              <th>Unique ID</th>
+              <th>Status</th>
+              <th>Locked Google Email</th>
+              <th>Activated / Last Login</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="passesTbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <script>
+    const $ = id => document.getElementById(id);
+    async function api(url, opts = {{}}) {{
+      const r = await fetch(url, opts);
+      const data = await r.json().catch(() => ({{}}));
+      if (!r.ok) throw new Error(data.detail || 'Request failed');
+      return data;
+    }}
+    function randCode() {{
+      const ch = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const p = () => Array.from({{length:4}}, () => ch[Math.floor(Math.random()*ch.length)]).join('');
+      return `ZUP-${{p()}}-${{p()}}-${{p()}}`;
+    }}
+    $('genCodeBtn').onclick = () => {{ $('newUserCode').value = randCode(); }};
+
+    function showMsg(txt, cls) {{
+      const el = $('createMsg');
+      el.textContent = txt;
+      el.className = 'msg ' + (cls || '');
+    }}
+
+    async function loadAll() {{
+      const data = await api('/api/admin/passes');
+      $('passCount').textContent = data.passes.length;
+      $('gemStatusMsg').textContent = data.gemini_env_configured
+        ? '✓ Active via Server Environment Variable (GEMINI_API_KEY)'
+        : (data.gemini_admin_configured ? '✓ Active via Admin Server Key (All Users Connected)' : '⚠ No Server Gemini Key set yet — set above or in Render Env Vars.');
+      $('gemStatusMsg').className = 'msg ' + ((data.gemini_env_configured || data.gemini_admin_configured) ? 'ok' : 'err');
+
+      const tb = $('passesTbody');
+      tb.innerHTML = '';
+      if (!data.passes.length) {{
+        tb.innerHTML = '<tr><td colspan="6" style="color:#64748b;text-align:center;padding:24px;">Abhi koi user ID generate nahi ki gayi hai.</td></tr>';
+        return;
+      }}
+      data.passes.forEach(p => {{
+        const tr = document.createElement('tr');
+        const stCls = p.revoked ? 'revoked' : (p.bound_email ? 'locked' : 'unused');
+        const stTxt = p.revoked ? 'REVOKED' : (p.bound_email ? 'LOCKED & BURNED' : 'UNUSED');
+        const tdName = document.createElement('td'); tdName.textContent = p.name;
+        const tdCode = document.createElement('td');
+        const codeEl = document.createElement('code'); codeEl.className = 'id-code'; codeEl.textContent = p.code;
+        tdCode.appendChild(codeEl);
+        const tdSt = document.createElement('td');
+        const pill = document.createElement('span'); pill.className = 'pill ' + stCls; pill.textContent = stTxt;
+        tdSt.appendChild(pill);
+        const tdMail = document.createElement('td'); tdMail.textContent = p.bound_email || '— (Available for 1st user)';
+        const tdTime = document.createElement('td'); tdTime.textContent = p.last_login_at || p.activated_at || p.created_at || '—';
+        const tdAct = document.createElement('td');
+        tdAct.className = 'row';
+
+        const cpBtn = document.createElement('button');
+        cpBtn.className = 'btn sec sm'; cpBtn.textContent = '📋 Copy';
+        cpBtn.onclick = async () => {{
+          await navigator.clipboard.writeText(`Name: ${{p.name}}\\nUnique ID: ${{p.code}}`);
+          showMsg(`Copied invite for ${{p.name}} (${{p.code}})`, 'ok');
+        }};
+        tdAct.appendChild(cpBtn);
+
+        const rvBtn = document.createElement('button');
+        rvBtn.className = 'btn sm ' + (p.revoked ? 'green' : 'danger');
+        rvBtn.textContent = p.revoked ? 'Unblock' : 'Block';
+        rvBtn.onclick = async () => {{
+          await api(`/api/admin/passes/${{encodeURIComponent(p.code)}}/revoke`, {{ method: 'POST' }});
+          loadAll();
+        }};
+        tdAct.appendChild(rvBtn);
+
+        if (!p.bound_email) {{
+          const delBtn = document.createElement('button');
+          delBtn.className = 'btn sec sm'; delBtn.textContent = '🗑';
+          delBtn.onclick = async () => {{
+            await api(`/api/admin/passes/${{encodeURIComponent(p.code)}}`, {{ method: 'DELETE' }});
+            loadAll();
+          }};
+          tdAct.appendChild(delBtn);
+        }}
+
+        tr.append(tdName, tdCode, tdSt, tdMail, tdTime, tdAct);
+        tb.appendChild(tr);
+      }});
+    }}
+
+    $('createPassBtn').onclick = async () => {{
+      const name = $('newUserName').value.trim();
+      const code = $('newUserCode').value.trim();
+      if (name.length < 2) return showMsg('User Name likhein (kam se kam 2 letters).', 'err');
+      try {{
+        const res = await api('/api/admin/passes', {{
+          method: 'POST',
+          headers: {{ 'Content-Type': 'application/json' }},
+          body: JSON.stringify({{ name, code: code || null }})
+        }});
+        $('newUserName').value = '';
+        $('newUserCode').value = '';
+        showMsg(`✓ Created: Name="${{res.pass.name}}" | ID="${{res.pass.code}}"`, 'ok');
+        await loadAll();
+      }} catch (e) {{
+        showMsg(e.message, 'err');
+      }}
+    }};
+
+    $('saveGemKeyBtn').onclick = async () => {{
+      const k = $('serverGemKeyInput').value.trim();
+      if (!k) return;
+      try {{
+        await api('/api/admin/gemini-key', {{
+          method: 'POST',
+          headers: {{ 'Content-Type': 'application/json' }},
+          body: JSON.stringify({{ api_key: k }})
+        }});
+        $('serverGemKeyInput').value = '';
+        await loadAll();
+      }} catch (e) {{
+        alert(e.message);
+      }}
+    }};
+
+    $('clearGemKeyBtn').onclick = async () => {{
+      await api('/api/admin/gemini-key', {{
+        method: 'POST',
+        headers: {{ 'Content-Type': 'application/json' }},
+        body: JSON.stringify({{ api_key: '' }})
+      }});
+      await loadAll();
+    }};
+
+    $('refreshBtn').onclick = loadAll;
+    loadAll();
+  </script>
+</body>
+</html>"""
+    return HTMLResponse(html, headers={"Cache-Control": "no-store, private"})
+
+
+@app.get("/api/admin/passes")
+async def api_admin_list_passes(_admin: dict = Depends(require_admin), response: Response = None):
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, private"
+    store = load_access_store()
+    passes = sorted(
+        store.get("passes", {}).values(),
+        key=lambda x: str(x.get("created_at") or ""),
+        reverse=True,
+    )
+    cfg = load_config()
+    return {
+        "passes": passes,
+        "gemini_env_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
+        "gemini_admin_configured": bool(str(cfg.get("server_gemini_key") or "").strip()),
+    }
+
+
+@app.post("/api/admin/passes")
+async def api_admin_create_pass(req: AdminCreatePassReq, admin: dict = Depends(require_admin)):
+    name_clean = " ".join(req.name.strip().split())
+    name_norm = _normalize_person_name(name_clean)
+    if len(name_norm) < 2:
+        raise HTTPException(status_code=400, detail="Valid user name daalein.")
+    store = load_access_store()
+    passes = store["passes"]
+    code = _normalize_access_code(req.code or "") or _generate_unique_pass_code(passes)
+    if len(code) < 4:
+        raise HTTPException(status_code=400, detail="Unique ID kam se kam 4 characters ki honi chahiye.")
+    if code in passes:
+        raise HTTPException(status_code=409, detail=f"Unique ID '{code}' pehle se exist karti hai (already issued/burned).")
+    rec = {
+        "code": code,
+        "name": name_clean,
+        "name_norm": name_norm,
+        "bound_email": None,
+        "status": "unused",
+        "revoked": False,
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "created_by": admin["email"],
+        "activated_at": None,
+        "last_login_at": None,
+    }
+    passes[code] = rec
+    save_access_store(store)
+    return {"ok": True, "pass": rec}
+
+
+@app.post("/api/admin/passes/{code}/revoke")
+async def api_admin_toggle_revoke(code: str, _admin: dict = Depends(require_admin)):
+    code_norm = _normalize_access_code(code)
+    store = load_access_store()
+    rec = store["passes"].get(code_norm)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Pass not found.")
+    rec["revoked"] = not bool(rec.get("revoked"))
+    if rec["revoked"]:
+        to_del = [sid for sid, s in store["verified_sessions"].items() if s.get("code") == code_norm]
+        for sid in to_del:
+            store["verified_sessions"].pop(sid, None)
+    save_access_store(store)
+    return {"ok": True, "revoked": rec["revoked"]}
+
+
+@app.delete("/api/admin/passes/{code}")
+async def api_admin_delete_pass(code: str, _admin: dict = Depends(require_admin)):
+    code_norm = _normalize_access_code(code)
+    store = load_access_store()
+    rec = store["passes"].get(code_norm)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Pass not found.")
+    if rec.get("bound_email"):
+        raise HTTPException(status_code=400, detail="Bound/burned ID delete nahi ho sakti; sirf Block kar sakte hain.")
+    store["passes"].pop(code_norm, None)
+    save_access_store(store)
+    return {"ok": True}
+
+
+@app.post("/api/admin/gemini-key")
+async def api_admin_set_gemini_key(req: AdminGeminiKeyReq, _admin: dict = Depends(require_admin)):
+    key = req.api_key.strip()
+    if key:
+        await verify_provider_connection("gemini", key, MODEL_CATALOG["gemini"]["models"][0], MODEL_CATALOG["gemini"]["default_base_url"])
+    cfg = load_config()
+    if key:
+        cfg["server_gemini_key"] = key
+    else:
+        cfg.pop("server_gemini_key", None)
+    save_config(cfg)
+    return {"ok": True, "configured": bool(key)}
 
 
 # ---------------------------------------------------------------------------
 # Routes: Unified Model Catalog & Optional Key Connections
 # ---------------------------------------------------------------------------
 @app.get("/api/models/catalog")
-async def api_models_catalog(user: dict = Depends(require_user), response: Response = None):
+async def api_models_catalog(user: dict = Depends(require_verified_access), response: Response = None):
     if response is not None:
         response.headers["Cache-Control"] = "no-store, private"
     items = []
@@ -854,7 +1416,7 @@ async def verify_provider_connection(provider: str, api_key: str, model: str, ba
 
 
 @app.post("/api/models/connect")
-async def api_connect_model(req: ConnectModelReq, user: dict = Depends(require_user)):
+async def api_connect_model(req: ConnectModelReq, user: dict = Depends(require_verified_access)):
     if req.provider not in MODEL_CATALOG:
         raise HTTPException(status_code=400, detail="Invalid model provider.")
     meta = MODEL_CATALOG[req.provider]
@@ -893,7 +1455,7 @@ async def api_connect_model(req: ConnectModelReq, user: dict = Depends(require_u
 
 
 @app.post("/api/models/disconnect")
-async def api_disconnect_model(req: DisconnectModelReq, user: dict = Depends(require_user)):
+async def api_disconnect_model(req: DisconnectModelReq, user: dict = Depends(require_verified_access)):
     cfg = load_config()
     user_email = (user.get("email") or "").strip().lower()
     cfg.get("user_models", {}).get(user_email, {}).pop(req.provider, None)
@@ -1451,6 +2013,39 @@ def _demux_mp4_aac_and_duration(mp4_path: Path, out_aac: Path) -> tuple[bool, fl
     return False, dur_sec
 
 
+def _extract_audio_with_pyav(video_path: Path, wav_path: Path) -> tuple[bool, float]:
+    """Decode audio stream from video via PyAV into a standard 16kHz PCM WAV file."""
+    try:
+        import wave
+        import av  # type: ignore
+    except Exception:
+        return False, 0.0
+
+    try:
+        with av.open(str(video_path)) as container:
+            if not container.streams.audio:
+                return False, 0.0
+            stream = container.streams.audio[0]
+            dur_sec = float(container.duration / av.time_base) if container.duration else 0.0
+            resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=16000)
+            pcm_chunks = []
+            for frame in container.decode(stream):
+                for out_frame in resampler.resample(frame):
+                    pcm_chunks.append(out_frame.to_ndarray().tobytes())
+            for out_frame in resampler.resample(None):
+                pcm_chunks.append(out_frame.to_ndarray().tobytes())
+            if not pcm_chunks:
+                return False, dur_sec
+            with wave.open(str(wav_path), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(16000)
+                wf.writeframes(b"".join(pcm_chunks))
+            return wav_path.exists() and wav_path.stat().st_size > 100, dur_sec
+    except Exception:
+        return False, 0.0
+
+
 def _extract_video_keyframes(video_path: Path, out_dir: Path, max_frames: int = 5) -> list[Path]:
     ffmpeg_bin = _find_ffmpeg_cmd()
     if not ffmpeg_bin:
@@ -1658,7 +2253,7 @@ async def call_connected_model(
 # Routes: Story-to-Video Generation & Hidden Runner Execution
 # ---------------------------------------------------------------------------
 @app.post("/api/studio/references")
-async def api_upload_reference_media(file: UploadFile = File(...), user: dict = Depends(require_user)):
+async def api_upload_reference_media(file: UploadFile = File(...), user: dict = Depends(require_verified_access)):
     orig_name = Path(file.filename or "ref.png").name
     ext = Path(orig_name).suffix.lower()
     image_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
@@ -1701,7 +2296,7 @@ async def api_upload_reference_media(file: UploadFile = File(...), user: dict = 
 async def api_studio_generate(
     req: GenerateVideoReq,
     request: Request,
-    user: dict = Depends(require_user),
+    user: dict = Depends(require_verified_access),
     response: Response = None,
 ):
     run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
@@ -1789,7 +2384,7 @@ async def api_studio_generate(
 
 
 @app.post("/api/studio/runs/{run_id}/audio")
-async def api_attach_audio(run_id: str, file: UploadFile = File(...), _user: dict = Depends(require_user)):
+async def api_attach_audio(run_id: str, file: UploadFile = File(...), _user: dict = Depends(require_verified_access)):
     rdir = safe_run_dir(run_id)
     meta = verify_dir_owner(rdir, "meta.json", _user)
     ext = Path(file.filename or "audio.mp3").suffix.lower()
@@ -1803,7 +2398,7 @@ async def api_attach_audio(run_id: str, file: UploadFile = File(...), _user: dic
 
 
 @app.get("/api/studio/runs/{run_id}/audio-file")
-async def api_get_attached_audio(run_id: str, _user: dict = Depends(require_user)):
+async def api_get_attached_audio(run_id: str, _user: dict = Depends(require_verified_access)):
     rdir = safe_run_dir(run_id)
     meta = verify_dir_owner(rdir, "meta.json", _user)
     audio_name = meta.get("audio_file")
@@ -1813,7 +2408,7 @@ async def api_get_attached_audio(run_id: str, _user: dict = Depends(require_user
 
 
 @app.get("/api/studio/runs")
-async def api_list_runs(_user: dict = Depends(require_user), response: Response = None):
+async def api_list_runs(_user: dict = Depends(require_verified_access), response: Response = None):
     if response is not None:
         response.headers["Cache-Control"] = "no-store, private"
     caller = (_user.get("email") or "").strip().lower()
@@ -1852,6 +2447,8 @@ async def preview_run_html(run_id: str, request: Request):
     user = get_current_user(request)
     if not user:
         return HTMLResponse("<h3>Please sign in with Google on the home page to view this video preview.</h3>", status_code=401)
+    if not is_user_access_verified(request, user):
+        return HTMLResponse("<h3>Access locked: please verify your Name and Unique ID first.</h3>", status_code=403)
     rdir = safe_run_dir(run_id)
     if not (rdir / "runner.js").exists():
         raise HTTPException(status_code=404, detail="Preview not found.")
@@ -1887,6 +2484,8 @@ async def preview_run_engine_js(run_id: str, request: Request):
     user = get_current_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Unauthorized")
+    if not is_user_access_verified(request, user):
+        raise HTTPException(status_code=403, detail="Access ID verification required.")
     rdir = safe_run_dir(run_id)
     rfile = rdir / "runner.js"
     if not rfile.exists():
@@ -1941,12 +2540,17 @@ def _format_srt_from_beats(beats: list[dict[str, Any]]) -> str:
 async def api_extract_from_url(
     req: ExtractUrlReq,
     request: Request,
-    user: dict = Depends(require_user),
+    user: dict = Depends(require_verified_access),
     response: Response = None,
 ):
     url = req.url.strip()
     if not re.match(r"^https?://", url, re.I):
         raise HTTPException(status_code=400, detail="Valid http/https YouTube ya Instagram Reel URL daalein.")
+    parsed_in = urllib.parse.urlparse(url)
+    in_host = (parsed_in.netloc or "").lower()
+    own_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc or "").lower()
+    if not in_host or in_host in {own_host, "indexing-flow.onrender.com"} or in_host.startswith("localhost") or in_host.startswith("127.0.0.1"):
+        raise HTTPException(status_code=400, detail="Kripya YouTube ya Instagram Reel ka valid video link daalein (website ka URL nahi).")
 
     ytdlp = _find_ytdlp_cmd()
     if not ytdlp:
@@ -2076,10 +2680,10 @@ async def api_extract_from_url(
             detail="Extracted video mein audio stream missing hai (FFmpeg merge/verify fail hua). Server par FFmpeg availability check karein.",
         )
 
-    # 2. Extract standalone audio tracks (FFmpeg -> PyAV -> pure-Python MP4 AAC demux -> yt-dlp fallback)
+    # 2. Extract standalone audio tracks (unconditional FFmpeg -> PyAV -> pure-Python MP4 AAC -> yt-dlp fallback)
     audio_mp3: Optional[Path] = None
     audio_wav: Optional[Path] = None
-    if ffmpeg_bin and (probe["has_audio"] or probe["method"] == "none"):
+    if ffmpeg_bin:
         wav_p = jdir / "audio.wav"
         mp3_p = jdir / "audio.mp3"
         m4a_p = jdir / "audio.m4a"
@@ -2088,15 +2692,30 @@ async def api_extract_from_url(
             duration = _parse_ffmpeg_duration(r1.stderr or "")
         if r1.returncode == 0 and wav_p.exists() and wav_p.stat().st_size > 100:
             audio_wav = wav_p
+            probe["has_audio"] = True
         r2 = await asyncio.to_thread(_run_subprocess, [ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), "-vn", "-b:a", "192k", str(mp3_p)], 120)
         if r2.returncode == 0 and mp3_p.exists() and mp3_p.stat().st_size > 100:
             audio_mp3 = mp3_p
+            probe["has_audio"] = True
+            probe["audio_codec"] = probe["audio_codec"] or "mp3"
         else:
             r3 = await asyncio.to_thread(_run_subprocess, [ffmpeg_bin, "-nostdin", "-y", "-i", str(video_file), "-vn", "-c:a", "copy", str(m4a_p)], 120)
             if r3.returncode == 0 and m4a_p.exists() and m4a_p.stat().st_size > 100:
                 audio_mp3 = m4a_p
+                probe["has_audio"] = True
+                probe["audio_codec"] = probe["audio_codec"] or "aac"
 
-    if not audio_mp3 and not audio_wav and video_file.suffix.lower() in {".mp4", ".m4v", ".mov"}:
+    if not audio_wav and not audio_mp3:
+        wav_pyav = jdir / "audio.wav"
+        ok_pyav, pyav_dur = await asyncio.to_thread(_extract_audio_with_pyav, video_file, wav_pyav)
+        if duration <= 0.0 and pyav_dur > 0.0:
+            duration = pyav_dur
+        if ok_pyav:
+            audio_wav = wav_pyav
+            probe["has_audio"] = True
+            probe["audio_codec"] = probe["audio_codec"] or "pcm_s16le"
+
+    if not audio_mp3 and video_file.suffix.lower() in {".mp4", ".m4v", ".mov"}:
         aac_p = jdir / "audio.aac"
         ok_aac, mp4_dur = await asyncio.to_thread(_demux_mp4_aac_and_duration, video_file, aac_p)
         if duration <= 0.0 and mp4_dur > 0.0:
@@ -2201,7 +2820,7 @@ async def api_extract_from_url(
 
 
 @app.get("/api/extract/{job_id}/file/{filename}")
-async def api_extract_get_file(job_id: str, filename: str, download: int = 0, _user: dict = Depends(require_user)):
+async def api_extract_get_file(job_id: str, filename: str, download: int = 0, _user: dict = Depends(require_verified_access)):
     jdir = safe_run_dir(job_id)
     verify_dir_owner(jdir, "ext_meta.json", _user)
     clean_name = Path(filename).name

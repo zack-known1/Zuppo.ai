@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261216_4" />
+  <link rel="stylesheet" href="static/style.css?v=20261216_5" />
 </head>
 <body>
   <!-- =====================================================================
@@ -43,6 +43,32 @@
       </div>
     </div>
   </section>
+
+  <!-- MANDATORY ONE-TIME ACCESS GATE MODAL (NAME + UNIQUE ID — CANNOT BE DISMISSED) -->
+  <div class="modal-backdrop access-gate-backdrop hidden" id="accessGateModal" data-gate="locked">
+    <div class="modal-card access-gate-card">
+      <div class="modal-hdr">
+        <h2>🔐 Verify User Access</h2>
+        <span class="gate-lock-badge">1 ID = 1 Email</span>
+      </div>
+      <p style="margin:0; font-size:12.5px; color:#94a3b8; line-height:1.5;">
+        Tool unlock karne ke liye Admin se mila apna <strong>Name</strong> aur <strong>Unique ID</strong> daalein. Yeh ID aapke Google account (<strong id="accessGateEmail" style="color:#7dd3fc;"></strong>) par permanently lock ho jaayegi.
+      </p>
+      <div class="field">
+        <label>Your Name (Exactly as issued by Admin)</label>
+        <input type="text" id="accessGateName" autocomplete="off" placeholder="e.g. Rahul Sharma" />
+      </div>
+      <div class="field">
+        <label>Unique ID</label>
+        <input type="text" id="accessGateCode" autocomplete="off" placeholder="e.g. ZUP-XXXX-XXXX-XXXX" style="text-transform:uppercase; letter-spacing:0.04em;" />
+      </div>
+      <div class="auth-err-box hidden" id="accessGateError"></div>
+      <div class="row-actions" style="margin-top:4px;">
+        <button class="btn accent" id="accessGateSubmitBtn" type="button" style="flex:1;">🔓 Verify &amp; Open Studio</button>
+        <button class="btn secondary sm" id="accessGateLogoutBtn" type="button">Logout</button>
+      </div>
+    </div>
+  </div>
 
   <!-- MODEL KEY SETTINGS MODAL (OPTIONAL FOR CLAUDE / ARENA / GROK / DEEPSEEK / CUSTOM) -->
   <div class="modal-backdrop hidden" id="modelKeyModal">
@@ -84,7 +110,7 @@
           <button class="icon-btn" id="closeUrlExtractorBtn" title="Close">✕</button>
         </div>
         <div class="extract-input-row">
-          <input type="text" id="extractUrlInput" placeholder="https://www.instagram.com/reel/... ya https://youtube.com/shorts/..." />
+          <input type="text" id="extractUrlInput" autocomplete="off" placeholder="https://www.instagram.com/reel/... ya https://youtube.com/shorts/..." />
           <select id="extractLangSelect" style="max-width:130px;">
             <option value="auto">Auto Lang</option>
             <option value="hi">Hindi (हिंदी)</option>
@@ -182,7 +208,8 @@
           <div class="user-dropdown hidden" id="userDropdown">
             <div class="user-dd-name" id="userDisplayName">Account</div>
             <div class="user-dd-email" id="userDisplayEmail">user@gmail.com</div>
-            <button class="btn secondary sm" id="openModelSettingsBtn" type="button" style="width:100%; margin-top:8px;">⚙ API Keys / Models</button>
+            <a class="btn accent sm hidden" id="adminPanelLink" href="/admin" style="width:100%; margin-top:8px; text-decoration:none;">👑 Admin Panel</a>
+            <button class="btn secondary sm" id="openModelSettingsBtn" type="button" style="width:100%; margin-top:6px;">⚙ API Keys / Models</button>
             <button class="btn danger sm" id="logoutBtn" style="width:100%; margin-top:6px;">Logout</button>
           </div>
         </div>
@@ -300,6 +327,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261216_4"></script>
+  <script src="static/app.js?v=20261216_5"></script>
 </body>
 </html>

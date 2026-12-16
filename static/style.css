@@ -174,6 +174,27 @@ html, body {
   width: min(760px, 96vw);
 }
 
+.access-gate-backdrop {
+  z-index: 9999;
+  background: rgba(5, 8, 15, 0.94);
+  backdrop-filter: blur(14px);
+}
+
+.access-gate-card {
+  width: min(440px, 100%);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.gate-lock-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  padding: 3px 9px;
+  border-radius: 99px;
+}
+
 .extract-input-row {
   display: flex;
   gap: 8px;

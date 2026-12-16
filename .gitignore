@@ -3,5 +3,6 @@ __pycache__/
 .studio_secret
 .studio_config.json
 .studio_tokens.json
+.studio_access.json
 projects/
 .env

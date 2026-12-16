@@ -9,6 +9,8 @@
 
   const state = {
     user: null,
+    accessVerified: false,
+    isAdmin: false,
     googleOAuthConfigured: false,
     redirectUri: '',
     providers: [],
@@ -20,6 +22,8 @@
     runs: []
   };
   let toastTimerId = null;
+  let gateObserver = null;
+  let gateWatchdogId = null;
 
   const SAMPLE_PROMPTS = {
     kisan: 'Ek garib lakadhara jungle mein ped kaat raha tha. Achanak uski kulhadi paas ki nadi mein gir gayi aur woh rone laga. Tab jalpari aayi aur uski imaandari dekh kar usko sone ki kulhadi inaam mein di. Khush hokar woh ghar gaya.',
@@ -161,33 +165,134 @@
       const auth = await apiJson('/api/auth/status');
       state.googleOAuthConfigured = Boolean(auth.google_oauth_configured);
       state.redirectUri = auth.redirect_uri || '';
+      state.accessVerified = Boolean(auth.access_verified);
+      state.isAdmin = Boolean(auth.is_admin);
 
       if (auth.authenticated && auth.user) {
-        await enterStudioWorkspace(auth.user);
-        if (auth.needs_google_reauth) {
-          setStatusLog($('promptStatusLog'), 'Google token expire ho gaya hai — Gemini chalane ke liye 1 click mein dubara connect karein.', 'error');
+        if (!state.accessVerified) {
+          showAccessGate(auth.user);
+        } else {
+          hideAccessGate();
+          await enterStudioWorkspace(auth.user);
+          if (auth.needs_google_reauth) {
+            setStatusLog($('promptStatusLog'), 'Google token expire ho gaya hai — Gemini chalane ke liye 1 click mein dubara connect karein.', 'error');
+          }
         }
       } else {
+        hideAccessGate();
         showHomeAuthView();
       }
     } catch (err) {
       $('homeAuthError').textContent = err.message;
       $('homeAuthError').classList.remove('hidden');
+      hideAccessGate();
       showHomeAuthView();
+    }
+  }
+
+  function enforceAccessGateState() {
+    if (!state.user || state.accessVerified) return;
+    const studio = $('studioView');
+    if (studio) {
+      if (!studio.classList.contains('hidden')) studio.classList.add('hidden');
+      if (studio.childElementCount > 0) studio.innerHTML = '';
+    }
+    const home = $('homeAuthView');
+    if (home && !home.classList.contains('hidden')) home.classList.add('hidden');
+
+    const modal = $('accessGateModal');
+    if (!modal) {
+      // Anti-tamper recovery if Inspect Element deletes #accessGateModal
+      window.location.reload();
+      return;
+    }
+    if (modal.classList.contains('hidden')) modal.classList.remove('hidden');
+    if (modal.style.display !== 'flex') modal.style.display = 'flex';
+    if (modal.style.visibility !== 'visible') modal.style.visibility = 'visible';
+    if (modal.style.opacity !== '1') modal.style.opacity = '1';
+    if (modal.style.pointerEvents !== 'auto') modal.style.pointerEvents = 'auto';
+  }
+
+  function startAccessGateWatchdog() {
+    stopAccessGateWatchdog();
+    enforceAccessGateState();
+    gateWatchdogId = setInterval(enforceAccessGateState, 500);
+    if (typeof MutationObserver !== 'undefined') {
+      gateObserver = new MutationObserver(() => enforceAccessGateState());
+      gateObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'style', 'hidden']
+      });
+    }
+  }
+
+  function stopAccessGateWatchdog() {
+    if (gateObserver) {
+      gateObserver.disconnect();
+      gateObserver = null;
+    }
+    if (gateWatchdogId) {
+      clearInterval(gateWatchdogId);
+      gateWatchdogId = null;
+    }
+  }
+
+  function showAccessGate(user) {
+    state.user = user;
+    state.accessVerified = false;
+    $('homeAuthView').classList.add('hidden');
+    $('studioView').classList.add('hidden');
+    if ($('accessGateEmail')) {
+      $('accessGateEmail').textContent = user.email || user.name || 'Google Account';
+    }
+    if ($('accessGateError')) {
+      $('accessGateError').textContent = '';
+      $('accessGateError').classList.add('hidden');
+    }
+    const modal = $('accessGateModal');
+    if (modal) {
+      modal.classList.remove('hidden');
+      modal.style.display = 'flex';
+    }
+    startAccessGateWatchdog();
+    setTimeout(() => {
+      if ($('accessGateName')) $('accessGateName').focus();
+    }, 50);
+  }
+
+  function hideAccessGate() {
+    stopAccessGateWatchdog();
+    const modal = $('accessGateModal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.style.display = '';
     }
   }
 
   function showHomeAuthView() {
     state.user = null;
+    state.accessVerified = false;
+    state.isAdmin = false;
+    hideAccessGate();
     $('homeAuthView').classList.remove('hidden');
     $('studioView').classList.add('hidden');
   }
 
   async function enterStudioWorkspace(user) {
+    if (!state.accessVerified) {
+      showAccessGate(user);
+      return;
+    }
     state.user = user;
+    hideAccessGate();
     $('homeAuthView').classList.add('hidden');
     $('studioView').classList.remove('hidden');
 
+    if ($('adminPanelLink')) {
+      $('adminPanelLink').classList.toggle('hidden', !state.isAdmin);
+    }
     if ($('userDisplayName')) $('userDisplayName').textContent = user.name || 'Google User';
     $('userDisplayEmail').textContent = user.email || user.name || 'Google Account';
     const avatarEl = $('userAvatar');
@@ -218,6 +323,60 @@
     await Promise.all([loadModelCatalog(), loadRunsHistory()]);
   }
 
+  async function submitAccessGate() {
+    const name = ($('accessGateName') ? $('accessGateName').value : '').trim();
+    const code = ($('accessGateCode') ? $('accessGateCode').value : '').trim().toUpperCase();
+    const errEl = $('accessGateError');
+    if (!name || !code) {
+      if (errEl) {
+        errEl.textContent = 'Apna Name aur Admin se mila Unique ID dono daalein.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+    const btn = $('accessGateSubmitBtn');
+    if (btn) btn.disabled = true;
+    if (errEl) errEl.classList.add('hidden');
+    try {
+      const res = await apiJson('/api/access/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, code })
+      });
+      if (res.access_verified) {
+        window.location.reload();
+      }
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err.message || 'Verification failed.';
+        errEl.classList.remove('hidden');
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  if ($('accessGateSubmitBtn')) {
+    $('accessGateSubmitBtn').onclick = submitAccessGate;
+  }
+  ['accessGateName', 'accessGateCode'].forEach((id) => {
+    const el = $(id);
+    if (el) {
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submitAccessGate();
+        }
+      });
+    }
+  });
+  if ($('accessGateLogoutBtn')) {
+    $('accessGateLogoutBtn').onclick = async () => {
+      await apiJson('/api/auth/logout', { method: 'POST' }).catch(() => {});
+      showHomeAuthView();
+    };
+  }
+
   $('userAvatarBtn').onclick = e => {
     e.stopPropagation();
     $('userDropdown').classList.toggle('hidden');
@@ -239,6 +398,8 @@
     state.runs = [];
     state.activeRunId = null;
     state.attachedMediaRefs = [];
+    state.accessVerified = false;
+    state.isAdmin = false;
     renderRefMediaStrip();
     if ($('historySelect')) $('historySelect').innerHTML = '<option value="">History (0) ▾</option>';
     setPreviewToolbarEnabled(false);
@@ -405,6 +566,9 @@
     const willCollapse = forceOpen !== null ? !forceOpen : !sb.classList.contains('collapsed');
     sb.classList.toggle('collapsed', willCollapse);
     if (rz) rz.classList.toggle('hidden', willCollapse);
+    if (!willCollapse) {
+      requestAnimationFrame(() => autoResizePrompt());
+    }
   }
 
   if ($('togglePromptSidebarBtn')) {
@@ -808,6 +972,17 @@
     const url = $('extractUrlInput').value.trim();
     if (!url) {
       setStatusLog($('extractStatusLog'), 'Pehle YouTube ya Instagram Reel URL paste karein.', 'error');
+      return;
+    }
+    try {
+      const parsed = new URL(url);
+      const host = (parsed.hostname || '').toLowerCase();
+      if (host === window.location.hostname.toLowerCase() || host.includes('indexing-flow.onrender.com') || host === 'localhost' || host === '127.0.0.1') {
+        setStatusLog($('extractStatusLog'), 'Galat URL: Yeh studio website ka link hai. Kripya YouTube ya Instagram Reel ka video URL paste karein.', 'error');
+        return;
+      }
+    } catch {
+      setStatusLog($('extractStatusLog'), 'Sahi YouTube ya Instagram Reel URL paste karein (https://... se shuru hona chahiye).', 'error');
       return;
     }
     $('runExtractBtn').disabled = true;
