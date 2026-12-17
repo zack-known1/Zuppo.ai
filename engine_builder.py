@@ -392,7 +392,7 @@ Exact compact JSON schema:
 }}"""
 
     instr_clean = (instructions or "").strip()
-    instr_block = f'\n\nUser Video Instructions (characters, look, cloning, style, changes):\n"""{instr_clean}"""' if instr_clean else ""
+    story_clean = (user_prompt or "").strip()
 
     media_hint = ""
     if has_media:
@@ -400,11 +400,27 @@ Exact compact JSON schema:
             "\n- REFERENCE MEDIA ATTACHED: Clone its visual style, color palette, characters, outfits, poses, pacing, and subtitles faithfully."
         )
 
-    user_msg = f"""Story:
-\"\"\"{user_prompt.strip()}\"\"\"{instr_block}
+    if story_clean:
+        user_msg = f"""Pasted Story:
+\"\"\"{story_clean}\"\"\"
+{f'\nVideo Instructions & Clone Rules (characters, look, cloning, style, changes):\n"""{instr_clean}"""' if instr_clean else ''}
 
 Rules:
-- Strictly follow User Video Instructions for character names, appearance/colors/accessories, props, mood, cloning, and scene actions.
+- Adapt the pasted story strictly according to Video Instructions (character names, outfits/colors/accessories, props, mood, cloning, and scene actions).
+- NEVER copy meta-instructions (e.g. "character aisa rakho", "clone karo", "15 sec banao") into title or spoken subtitle beats.
+- Focus language: {lang_label} (fill hinglish, hindi, and english on every beat cleanly).
+- Watermark handle: {handle or '@zuppo.ai4'} | {dur_hint}
+- Create 4 to 8 sequential clips covering the full story; total video duration MUST NEVER exceed 60.0s.
+- Sync every beat's start/end and clipIndex directly to its matching scene clip so audio narration & subtitles match each scene accurately.{media_hint}
+Return ONLY valid JSON."""
+    else:
+        user_msg = f"""MODE: CREATE AN ORIGINAL STORY FROM USER INSTRUCTIONS
+The user did NOT paste a story. They explained what kind of story & video they want below:
+\"\"\"{instr_clean}\"\"\"
+
+Rules:
+- WRITE a completely new, engaging, natural story with realistic character dialogues/narration matching the exact setting, characters, mood (e.g. comedy/funny/emotional), and actions requested above.
+- CRITICAL: NEVER copy or repeat the user's request text (such as "mujhe ek story dedo", "video banao", "15 sec ki banao", "jisme...") into the video title or subtitle beats! Write actual story dialogues!
 - Focus language: {lang_label} (fill hinglish, hindi, and english on every beat cleanly).
 - Watermark handle: {handle or '@zuppo.ai4'} | {dur_hint}
 - Create 4 to 8 sequential clips covering the full story; total video duration MUST NEVER exceed 60.0s.
@@ -881,6 +897,189 @@ def compile_runner_js(spec: dict[str, Any]) -> str:
     return compiled
 
 
+def _extract_duration_hint_from_text(text: str) -> float | None:
+    low = str(text or "").lower()
+    m_min = re.search(r"(\d+(?:\.\d+)?)\s*(?:min|mins|minute|minutes)\b", low)
+    if m_min:
+        return min(MAX_VIDEO_DURATION_SEC, max(5.0, float(m_min.group(1)) * 60.0))
+    m_sec = re.search(r"(\d+(?:\.\d+)?)\s*(?:s|sec|secs|second|seconds)\b", low)
+    if m_sec:
+        return min(MAX_VIDEO_DURATION_SEC, max(5.0, float(m_sec.group(1))))
+    return None
+
+
+def _looks_like_meta_instruction(text: str) -> bool:
+    low = str(text or "").lower()
+    triggers = (
+        "story dedo", "stroy dedo", "kahani dedo", "kahani banao", "story banao", "stroy banao",
+        "video banao", "banai hai", "bana do", "banani hai", "mujhe ek", "make a story",
+        "create a story", "write a story", "generate a story", "clone", "sec ki", "second ki",
+    )
+    return any(t in low for t in triggers)
+
+
+def _compose_story_from_instructions(
+    instr_text: str,
+    lang: str,
+    target_duration: float | None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Compose a real multi-scene story with natural lines from user instructions (never echoes prompt!)."""
+    low = instr_text.lower()
+    is_funny = any(k in low for k in ("funny", "comedy", "fun", "hasna", "masti", "joke", "hasaye", "mazak"))
+    is_winter = any(k in low for k in ("sardi", "thand", "winter", "cold", "barf", "kohra", "fog"))
+    is_chai = any(k in low for k in ("chai", "tea", "tapri", "samosa", "dhaba", "cafe", "coffee"))
+    is_horror = any(k in low for k in ("bhoot", "ghost", "horror", "darawni", "haunted", "raat"))
+    is_love = any(k in low for k in ("love", "pyar", "girlfriend", "boyfriend", "breakup", "dhoka", "dil"))
+    is_school = any(k in low for k in ("school", "college", "exam", "teacher", "class", "padhai"))
+    is_jungle = any(k in low for k in ("jungle", "forest", "bhalu", "bear", "sher", "lion", "janwar"))
+    is_king = any(k in low for k in ("raja", "king", "mahal", "palace", "rani", "queen"))
+
+    def _pick(hi_roman: str, hi_dev: str, en: str) -> dict[str, str]:
+        return {"hinglish": hi_roman, "hindi": hi_dev, "english": en}
+
+    scenes: list[dict[str, Any]] = []
+    if is_chai and (is_winter or is_funny or any(k in low for k in ("ladke", "boy", "dost", "friend", "shop", "stall"))):
+        title = "Sardi Aur Chai Ki Masti ☕😂" if lang != "english" else "Chilly Morning Tea Stall Fun ☕😂"
+        scenes = [
+            {
+                "title": "Sardi Ka Kahar",
+                "env": "city" if is_winter else "village",
+                "pose": "walk", "emotion": "sad", "prop": None,
+                "pose2": "walk", "emotion2": "sad", "prop2": None,
+                "sfx": "whoosh",
+                **_pick(
+                    "Oye yaar, aaj sardi itni tez hai ki daant bhi baj rahe hain!",
+                    "ओए यार, आज सर्दी इतनी तेज़ है कि दाँत भी बज रहे हैं!",
+                    "Man, it's freezing today—even my teeth are chattering!",
+                ),
+            },
+            {
+                "title": "Chai Ki Tapri",
+                "env": "city",
+                "pose": "point", "emotion": "happy", "prop": "lamp",
+                "pose2": "cheer", "emotion2": "happy", "prop2": None,
+                "sfx": "ting",
+                **_pick(
+                    "Samne dekh, garma-garam chai ki tapri! Aaj toh adrak wali chai banti hai.",
+                    "सामने देख, गरमा-गरम चाय की टपरी! आज तो अदरक वाली चाय बनती है।",
+                    "Look ahead, a steaming tea stall! Today calls for ginger masala chai.",
+                ),
+            },
+            {
+                "title": "Masti Aur Punchline",
+                "env": "city",
+                "pose": "cheer", "emotion": "happy", "prop": "coin",
+                "pose2": "think", "emotion2": "sad", "prop2": None,
+                "sfx": "sparkle",
+                **_pick(
+                    "Bhaiya teen kadak chai aur samosa lagao—aaj bill ye hero dega!",
+                    "भैया तीन कड़क चाय और समोसा लगाओ—आज बिल ये हीरो देगा!",
+                    "Make three strong teas and samosas—our hero here is paying today!",
+                ),
+            },
+            {
+                "title": "Garma-Garam Ending",
+                "env": "sunset",
+                "pose": "cheer", "emotion": "happy", "prop": None,
+                "pose2": "waveBye", "emotion2": "happy", "prop2": None,
+                "sfx": "cheer",
+                **_pick(
+                    "Kya baat hai! Chai ki ek chuski ne toh puri sardi bhaga di! 😂",
+                    "क्या बात है! चाय की एक चुस्की ने तो पूरी सर्दी भगा दी! 😂",
+                    "Oh yeah! One sip of hot chai chased the whole winter chill away! 😂",
+                ),
+            },
+        ]
+    elif is_horror:
+        title = "Andheri Raat Ka Raaz 👻" if lang != "english" else "Secret of the Haunted Night 👻"
+        scenes = [
+            {"title": "Sunsan Rasta", "env": "night", "pose": "walk", "emotion": "sad", "prop": "lamp", "pose2": "idle", "emotion2": "sad", "prop2": None, "sfx": "whoosh",
+             **_pick("Raat ke barah baje the aur purani haveli se ajeeb aawaz aayi...", "रात के बारह बजे थे और पुरानी हवेली से अजीब आवाज़ आई...", "It was midnight when a strange sound echoed from the old mansion...")},
+            {"title": "Darawna Saya", "env": "night", "pose": "think", "emotion": "crying", "prop": "lamp", "pose2": "point", "emotion2": "sad", "prop2": None, "sfx": "heartBreak",
+             **_pick("Raju ne piche mudkar dekha toh ek safed saya khada tha!", "राजू ने पीछे मुड़कर देखा तो एक सफेद साया खड़ा था!", "Raju turned around and saw a mysterious shadow standing right there!")},
+            {"title": "Asli Sach", "env": "night", "pose": "point", "emotion": "happy", "prop": "stick", "pose2": "waveBye", "emotion2": "happy", "prop2": None, "sfx": "ting",
+             **_pick("Paas jaakar dekha toh wo uska dost chadar odhkar dara raha tha!", "पास जाकर देखा तो वो उसका दोस्त चादर ओढ़कर डरा रहा था!", "Up close, it turned out to be his friend pranking him with a bedsheet!")},
+            {"title": "Hansi Ka Thahaka", "env": "day", "pose": "cheer", "emotion": "happy", "prop": None, "pose2": "cheer", "emotion2": "happy", "prop2": None, "sfx": "cheer",
+             **_pick("Dono zor-zor se hasne lage—darr bhi gaya aur maza bhi aaya!", "दोनों ज़ोर-ज़ोर से हँसने लगे—डर भी गया और मज़ा भी आया!", "Both burst out laughing—scared at first, hilarious in the end!")},
+        ]
+    elif is_love:
+        title = "Dil Ki Baat ❤️" if lang != "english" else "Story of the Heart ❤️"
+        scenes = [
+            {"title": "Pehli Mulaqat", "env": "village", "pose": "walk", "emotion": "happy", "prop": "rose", "pose2": "waveBye", "emotion2": "happy", "prop2": None, "sfx": "sparkle",
+             **_pick("Usne muskurakar ek gulab diya aur kaha: hamesha saath rahunga.", "उसने मुस्कुराकर एक गुलाब दिया और कहा: हमेशा साथ रहूँगा।", "He smiled, held out a rose, and promised to always stay.")},
+            {"title": "Waqt Ka Badalna", "env": "sunset", "pose": "think", "emotion": "sad", "prop": "rose", "pose2": "walk", "emotion2": "sad", "prop2": "bag", "sfx": "whoosh",
+             **_pick("Lekin waqt ke saath baatein kam hone lagi aur dooriyan badh gayi.", "लेकिन वक़्त के साथ बातें कम होने लगीं और दूरियाँ बढ़ गईं।", "But as time passed, talks grew quiet and distance crept in.")},
+            {"title": "Dil Tootna", "env": "rain", "pose": "idle", "emotion": "crying", "prop": "rose", "pose2": "waveBye", "emotion2": "happy", "prop2": "bag", "sfx": "heartBreak",
+             **_pick("Baarish me woh muskura kar chali gayi, aur dil toot gaya.", "बारिश में वो मुस्कुरा कर चली गई, और दिल टूट गया।", "In the pouring rain she waved goodbye, leaving a broken heart.")},
+            {"title": "Nayi Shuruat", "env": "day", "pose": "cheer", "emotion": "happy", "prop": None, "pose2": None, "emotion2": "happy", "prop2": None, "sfx": "cheer",
+             **_pick("Seekh yahi hai: jo chhod jaaye uske liye rukna nahi, aage badho!", "सीख यही है: जो छोड़ जाए उसके लिए रुकना नहीं, आगे बढ़ो!", "Lesson learned: never stop for someone who leaves—keep moving forward!")},
+        ]
+    elif is_school:
+        title = "Exam Aur Dosti Ki Masti 📚😂" if lang != "english" else "Exam Day Comedy 📚😂"
+        scenes = [
+            {"title": "Exam Ki Subah", "env": "city", "pose": "walk", "emotion": "sad", "prop": "book", "pose2": "walk", "emotion2": "happy", "prop2": None, "sfx": "whoosh",
+             **_pick("Exam shuru hone me 10 minute baaki the aur ek page bhi yaad nahi tha!", "एग्जाम शुरू होने में 10 मिनट बाकी थे और एक पेज भी याद नहीं था!", "Ten minutes left for the exam and not a single chapter was ready!")},
+            {"title": "Dost Ka Plan", "env": "home", "pose": "think", "emotion": "sad", "prop": "book", "pose2": "point", "emotion2": "happy", "prop2": "book", "sfx": "ting",
+             **_pick("Dost bola: tension mat le bhai, main sab important questions bata deta hoon!", "दोस्त बोला: टेंशन मत ले भाई, मैं सब ज़रूरी सवाल बता देता हूँ!", "His friend said: chill bro, I'll quickly revise the key questions with you!")},
+            {"title": "Paper Ka Twist", "env": "city", "pose": "cheer", "emotion": "happy", "prop": "book", "pose2": "cheer", "emotion2": "happy", "prop2": None, "sfx": "sparkle",
+             **_pick("Kismat dekho, wahi saare sawal exam paper me aa gaye!", "किस्मत देखो, वही सारे सवाल एग्जाम पेपर में आ गए!", "Against all odds, those exact questions showed up on the test!")},
+            {"title": "Pass Hone Ki Khushi", "env": "day", "pose": "cheer", "emotion": "happy", "prop": None, "pose2": "waveBye", "emotion2": "happy", "prop2": None, "sfx": "cheer",
+             **_pick("Sacha dost ho toh mushkil exam bhi comedy ban jaata hai! 🎉", "सच्चा दोस्त हो तो मुश्किल एग्जाम भी आसान बन जाता है! 🎉", "With a true friend by your side, even tough exams turn into victory! 🎉")},
+        ]
+    elif is_jungle:
+        title = "Jungle Ka Romanch 🌲" if lang != "english" else "Forest Adventure 🌲"
+        scenes = [
+            {"title": "Jungle Ki Sair", "env": "forest", "pose": "walk", "emotion": "happy", "prop": "stick", "pose2": "walk", "emotion2": "happy", "prop2": None, "sfx": "whoosh",
+             **_pick("Do dost ghane jungle ki sair par nikle the.", "दोस्त घने जंगल की सैर पर निकले थे।", "Two friends set out on an adventure into the deep forest.")},
+            {"title": "Achanak Khatra", "env": "forest", "pose": "think", "emotion": "crying", "prop": None, "pose2": "point", "emotion2": "sad", "prop2": None, "sfx": "heartBreak",
+             **_pick("Achanak jhadiyon se ek khatarnak aawaz aayi aur dono dar gaye!", "अचानक झाड़ियों से एक खतरनाक आवाज़ आई और दोनों डर गए!", "Suddenly a loud rustle came from the bushes and startled them both!")},
+            {"title": "Sujhbujh Ka Khel", "env": "river", "pose": "point", "emotion": "happy", "prop": "stick", "pose2": "idle", "emotion2": "happy", "prop2": None, "sfx": "ting",
+             **_pick("Ek dost ne dimaag lagaya aur shaanti se surakshit rasta dhoondh liya.", "एक ने दिमाग लगाया और शांति से सुरक्षित रास्ता ढूँढ लिया।", "Thinking fast, one friend stayed calm and found a safe path out.")},
+            {"title": "Sachi Jeet", "env": "sunset", "pose": "cheer", "emotion": "happy", "prop": None, "pose2": "cheer", "emotion2": "happy", "prop2": None, "sfx": "cheer",
+             **_pick("Seekh: mushkil waqt me ghabrana nahi, dimaag se kaam lena chahiye!", "सीख: मुश्किल वक़्त में घबराना नहीं, दिमाग से काम लेना चाहिए!", "Moral: stay calm in danger and wisdom will always save the day!")},
+        ]
+    elif is_king:
+        title = "Raja Ka Faisla 👑" if lang != "english" else "The Wise King's Lesson 👑"
+        scenes = [
+            {"title": "Rajmahal Me Darbar", "env": "palace", "pose": "idle", "emotion": "happy", "prop": "lamp", "pose2": "point", "emotion2": "happy", "prop2": None, "sfx": "ting",
+             **_pick("Maharaj ke darbar me ek din sabse buddhimaan vyakti ki pariksha rakhi gayi.", "महाराज के दरबार में एक दिन सबसे बुद्धिमान व्यक्ति की परीक्षा रखी गई।", "One day in the royal palace, the king held a test of true wisdom.")},
+            {"title": "Kathin Sawal", "env": "palace", "pose": "think", "emotion": "sad", "prop": "coin", "pose2": "idle", "emotion2": "sad", "prop2": None, "sfx": "whoosh",
+             **_pick("Raja ne poocha: duniya ki sabse badi taakat kya hai? Sab chup reh gaye.", "राजा ने पूछा: दुनिया की सबसे बड़ी ताकत क्या है? सब चुप रह गए।", "The king asked: what is the greatest power in the world? Silence fell.")},
+            {"title": "Sacha Jawab", "env": "palace", "pose": "point", "emotion": "happy", "prop": "coin", "pose2": "cheer", "emotion2": "happy", "prop2": None, "sfx": "sparkle",
+             **_pick("Ek sadharan kisan bola: Maharaj, sachai aur imandari se bada kuch nahi!", "एक साधारण किसान बोला: महाराज, सच्चाई और ईमानदारी से बड़ा कुछ नहीं!", "A humble farmer replied: Your Majesty, nothing is stronger than honesty!")},
+            {"title": "Shahi Inaam", "env": "sunset", "pose": "cheer", "emotion": "happy", "prop": "coin", "pose2": "cheer", "emotion2": "happy", "prop2": None, "sfx": "cheer",
+             **_pick("Raja khush hue aur kisan ko sone ke sikkon se sammanit kiya! 👑", "राजा खुश हुए और किसान को सोने के सिक्कों से सम्मानित किया! 👑", "Delighted, the king rewarded the farmer with a bag of gold! 👑")},
+        ]
+    else:
+        # Clean general story composer (funny or inspiring based on instructions)
+        if is_funny:
+            title = "Dost Aur Mast Kahani 😂" if lang != "english" else "Two Friends Comedy Story 😂"
+            scenes = [
+                {"title": "Subah Ki Shuruat", "env": "village" if not is_winter else "city", "pose": "walk", "emotion": "happy", "prop": None, "pose2": "waveBye", "emotion2": "happy", "prop2": None, "sfx": "ting",
+                 **_pick("Raju aur Pappu dono aaj bade Josh me ghar se nikle the.", "राजू और पप्पू दोनों आज बड़े जोश में घर से निकले थे।", "Raju and Pappu stepped out full of excitement today.")},
+                {"title": "Ajeeb Plan", "env": "city", "pose": "point", "emotion": "happy", "prop": "coin", "pose2": "think", "emotion2": "sad", "prop2": None, "sfx": "whoosh",
+                 **_pick("Raju bola: aaj bina paise kharch kiye party karte hain!", "राजू बोला: आज बिना पैसे खर्च किए पार्टी करते हैं!", "Raju said: today we're throwing a grand party without spending a dime!")},
+                {"title": "Ulta Pad Gaya Plan", "env": "city", "pose": "think", "emotion": "sad", "prop": None, "pose2": "cheer", "emotion2": "happy", "prop2": "coin", "sfx": "heartBreak",
+                 **_pick("Lekin dukaandar nikla usse bhi tez—ulta usi se double bill le liya!", "लेकिन दुकानदार निकला उससे भी तेज़—उल्टा उसी से डबल बिल ले लिया!", "But the shopkeeper outsmarted him—and charged double instead!")},
+                {"title": "Hansi Mazak Ending", "env": "sunset", "pose": "cheer", "emotion": "happy", "prop": None, "pose2": "cheer", "emotion2": "happy", "prop2": None, "sfx": "cheer",
+                 **_pick("Dono dost has-has ke lotpot ho gaye—yaadgaar din ban gaya! 😂", "दोनों दोस्त हँस-हँस के लोटपोट हो गए—यादगार दिन बन गया! 😂", "Both friends couldn't stop laughing—an unforgettable day! 😂")},
+            ]
+        else:
+            title = "Ek Nayi Kahani ✨" if lang != "english" else "An Inspiring Story ✨"
+            scenes = [
+                {"title": "Nayi Shuruat", "env": "village", "pose": "walk", "emotion": "happy", "prop": None, "pose2": "waveBye", "emotion2": "happy", "prop2": None, "sfx": "ting",
+                 **_pick("Ek chhote se gaon me ek sapna dekhne wala ladka rehta tha.", "एक छोटे से गाँव में एक सपना देखने वाला लड़का रहता था।", "In a quiet village lived a young dreamer with big hopes.")},
+                {"title": "Mushkil Raasta", "env": "forest", "pose": "think", "emotion": "sad", "prop": "stick", "pose2": "idle", "emotion2": "sad", "prop2": None, "sfx": "whoosh",
+                 **_pick("Raaste me kai mushkilein aayin, par usne kabhi haar nahi maani.", "रास्ते में कई मुश्किलें आईं, पर उसने कभी हार नहीं मानी।", "Many obstacles stood in his way, yet he refused to give up.")},
+                {"title": "Mehnat Ka Phal", "env": "sunset", "pose": "point", "emotion": "happy", "prop": "lamp", "pose2": "cheer", "emotion2": "happy", "prop2": None, "sfx": "sparkle",
+                 **_pick("Uski lagan aur sachai dekh kar sabne uska saath diya.", "उसकी लगन और सच्चाई देख कर सबने उसका साथ दिया।", "Seeing his dedication and honesty, everyone stood behind him.")},
+                {"title": "Safalta Ki Jeet", "env": "day", "pose": "cheer", "emotion": "happy", "prop": "coin", "pose2": "cheer", "emotion2": "happy", "prop2": None, "sfx": "cheer",
+                 **_pick("Akhirkaar usne dikha diya ki mehnat se har manzil milti hai! ✨", "आखिरकार उसने दिखा दिया कि मेहनत से हर मंज़िल मिलती है! ✨", "In the end, he proved that hard work conquers every dream! ✨")},
+            ]
+
+    return title, scenes
+
+
 def generate_local_story_spec(
     prompt_txt: str,
     instructions: str = "",
@@ -891,40 +1090,56 @@ def generate_local_story_spec(
     aspect_ratio: str = "9:16",
 ) -> dict[str, Any]:
     """100% unlimited zero-API story compiler turning story + instructions into a <=60s StorySpec."""
-    clean_text = re.sub(r"\s+", " ", str(prompt_txt or "").strip())
-    instr_low = str(instructions or "").lower()
-    raw_parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+|\n+", clean_text) if len(p.strip()) >= 4]
-    if len(raw_parts) < 2:
-        words = clean_text.split()
-        chunk_sz = max(4, (len(words) + 3) // 4)
-        raw_parts = [" ".join(words[i : i + chunk_sz]) for i in range(0, len(words), chunk_sz) if words[i : i + chunk_sz]]
-    if not raw_parts:
-        raw_parts = ["A wonderful story begins here."]
+    raw_story = re.sub(r"\s+", " ", str(prompt_txt or "").strip())
+    instr_clean = re.sub(r"\s+", " ", str(instructions or "").strip())
+    instr_low = f"{instr_clean.lower()} {raw_story.lower() if _looks_like_meta_instruction(raw_story) else ''}"
 
-    # Merge or cap segments into 4 to 7 clean scenes
-    while len(raw_parts) > 7:
-        raw_parts[-2] = f"{raw_parts[-2]} {raw_parts[-1]}"
-        raw_parts.pop()
-    if len(raw_parts) < 4:
-        while len(raw_parts) < 4:
-            longest_idx = max(range(len(raw_parts)), key=lambda i: len(raw_parts[i]))
-            words = raw_parts[longest_idx].split()
-            if len(words) < 4:
-                break
-            mid = len(words) // 2
-            raw_parts[longest_idx : longest_idx + 1] = [" ".join(words[:mid]), " ".join(words[mid:])]
+    # Extract duration hint from instructions if top Duration field was left Auto
+    inferred_dur = _extract_duration_hint_from_text(instr_clean) or _extract_duration_hint_from_text(raw_story)
+    eff_target_dur = target_duration if target_duration is not None else inferred_dur
 
-    low_all = f"{clean_text.lower()} {instr_low}"
-    has_two = any(k in low_all for k in ("dost", "friend", "two", "pappu", "motu", "customer", "bhai", "queen", "spirit", "fairy", "pari", "she", "he ", "girl", "king", "raja", "villain"))
-    char1_name = "Hero"
+    # If user didn't paste a story (or pasted a meta-request like "mujhe ek story dedo..."),
+    # compose an original story from instructions instead of echoing the instructions!
+    compose_mode = (len(raw_story) < 4) or _looks_like_meta_instruction(raw_story)
+    composed_scenes: list[dict[str, Any]] = []
+    composed_title = ""
+    if compose_mode:
+        composed_title, composed_scenes = _compose_story_from_instructions(
+            instr_clean or raw_story,
+            lang=lang,
+            target_duration=eff_target_dur,
+        )
+        raw_parts = [s.get(lang) or s["hinglish"] for s in composed_scenes]
+    else:
+        raw_parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+|\n+", raw_story) if len(p.strip()) >= 4]
+        if len(raw_parts) < 2:
+            words = raw_story.split()
+            chunk_sz = max(4, (len(words) + 3) // 4)
+            raw_parts = [" ".join(words[i : i + chunk_sz]) for i in range(0, len(words), chunk_sz) if words[i : i + chunk_sz]]
+        if not raw_parts:
+            raw_parts = ["A wonderful story begins here."]
+
+        while len(raw_parts) > 7:
+            raw_parts[-2] = f"{raw_parts[-2]} {raw_parts[-1]}"
+            raw_parts.pop()
+        if len(raw_parts) < 4:
+            while len(raw_parts) < 4:
+                longest_idx = max(range(len(raw_parts)), key=lambda i: len(raw_parts[i]))
+                words = raw_parts[longest_idx].split()
+                if len(words) < 4:
+                    break
+                mid = len(words) // 2
+                raw_parts[longest_idx : longest_idx + 1] = [" ".join(words[:mid]), " ".join(words[mid:])]
+
+    low_all = f"{raw_story.lower()} {instr_low}"
+    has_two = compose_mode or any(k in low_all for k in ("dost", "friend", "two", "pappu", "motu", "customer", "bhai", "queen", "spirit", "fairy", "pari", "she", "he ", "girl", "king", "raja", "villain", "ladke", "boys"))
+    char1_name = "Raju" if ("raju" in low_all or compose_mode) else "Hero"
     if any(k in low_all for k in ("kisan", "woodcutter", "lakadhara", "farmer")):
         char1_name = "Woodcutter"
     elif "motu" in low_all:
         char1_name = "Motu"
     elif "ram" in low_all:
         char1_name = "Ram"
-    elif "raju" in low_all:
-        char1_name = "Raju"
     elif "raja" in low_all or "king" in low_all:
         char1_name = "King"
 
@@ -947,7 +1162,7 @@ def generate_local_story_spec(
             "hasBeard": any(k in instr_low for k in ("beard", "dadhi", "baba", "saint", "rishi")),
             "hasCrown": any(k in low_all for k in ("king", "raja", "crown", "prince")),
             "hasGlasses": any(k in instr_low for k in ("glasses", "chashma", "specs")),
-            "hasHat": any(k in instr_low for k in ("hat", "cap", "topi")),
+            "hasHat": any(k in instr_low for k in ("hat", "cap", "topi")) or any(k in instr_low for k in ("sardi", "winter", "thand")),
             "voiceHz": 172,
         }
     }
@@ -955,7 +1170,7 @@ def generate_local_story_spec(
         is_fem = any(w in low_all for w in ("fairy", "pari", "girl", "she", "queen", "rani", "girlfriend"))
         characters["char2"] = {
             "id": "char2",
-            "name": "Spirit" if ("fairy" in low_all or "pari" in low_all) else ("Girl" if is_fem else "Friend"),
+            "name": "Spirit" if ("fairy" in low_all or "pari" in low_all) else ("Girl" if is_fem else "Pappu"),
             "skin": "#f4be86",
             "skinShade": "#dc9b5c",
             "hair": "#1a1412",
@@ -966,6 +1181,7 @@ def generate_local_story_spec(
             "headR": 21,
             "hasBun": is_fem,
             "hasCrown": "queen" in low_all or "rani" in low_all,
+            "hasHat": any(k in instr_low for k in ("sardi", "winter", "thand")),
             "voiceHz": 215,
         }
 
@@ -974,65 +1190,88 @@ def generate_local_story_spec(
     sfx: list[dict[str, Any]] = []
     cur_t = 0.0
     total_chars = max(1, sum(len(p) for p in raw_parts))
-    desired_total = min(MAX_VIDEO_DURATION_SEC, max(8.0, float(target_duration))) if target_duration else max(14.0, min(42.0, total_chars / 10.5))
+    desired_total = min(MAX_VIDEO_DURATION_SEC, max(8.0, float(eff_target_dur))) if eff_target_dur else max(14.0, min(42.0, total_chars / 10.5))
     spd_hint = 1.25 if any(k in instr_low for k in ("fast", "tez")) else (0.85 if any(k in instr_low for k in ("slow", "dhima")) else 1.0)
     zoom_hint = 1.12 if any(k in instr_low for k in ("zoom", "close")) else 1.0
 
     for i, line in enumerate(raw_parts, start=1):
-        seg_dur = round(max(2.2, desired_total * (len(line) / total_chars)), 2)
-        low = line.lower()
-        env = "village"
-        if any(w in low for w in ("river", "nadi", "water", "paani", "lake")):
-            env = "river"
-        elif any(w in low for w in ("forest", "jungle", "tree", "ped")):
-            env = "forest"
-        elif any(w in low for w in ("night", "raat", "moon", "sleep", "goodnight")):
-            env = "night"
-        elif any(w in low for w in ("rain", "baarish", "storm")):
-            env = "rain"
-        elif any(w in low for w in ("evening", "sunset", "shaam")):
-            env = "sunset"
-        elif any(w in low for w in ("temple", "mandir")):
-            env = "temple"
-        elif any(w in low for w in ("palace", "mahal", "kingdom")):
-            env = "palace"
-        elif any(w in low for w in ("city", "shop", "market", "stall", "chai")):
-            env = "city"
-
-        pose = "walk" if i == 1 else ("cheer" if i == len(raw_parts) else "point")
-        emotion = "happy"
-        prop: Any = None
-        if any(w in low for w in ("axe", "kulhadi", "cut", "tree")):
-            pose = "kulhadiChop"
-            prop = "axe"
-            sfx.append({"at": round(cur_t + 0.5, 2), "type": "axeChop"})
-        elif any(w in low for w in ("knife", "chaku")):
-            pose = "chakuSaw"
-            prop = "knife"
-            sfx.append({"at": round(cur_t + 0.4, 2), "type": "knifeScrape"})
-        elif any(w in low for w in ("cry", "rone", "sad", "heart", "broken", "lost", "fell", "gir")):
-            emotion = "crying"
-            pose = "think"
-            sfx.append({"at": round(cur_t + 0.5, 2), "type": "heartBreak" if "heart" in low else "splash"})
-        elif any(w in low for w in ("gold", "coin", "reward", "gift", "inaam", "sone")):
-            prop = "coin"
-            pose = "cheer"
-            sfx.append({"at": round(cur_t + 0.4, 2), "type": "sparkle"})
-        elif any(w in low for w in ("book", "read", "study", "school")):
-            prop = "book"
-        elif any(w in low for w in ("rose", "gulab", "love", "pyar")):
-            prop = "rose"
-        elif any(w in low for w in ("lamp", "diya", "light")):
-            prop = "lamp"
-        elif i == len(raw_parts):
-            sfx.append({"at": round(cur_t + 0.4, 2), "type": "cheer"})
+        seg_dur = round(max(2.0, desired_total * (len(line) / total_chars)), 2)
+        if compose_mode and i - 1 < len(composed_scenes):
+            sc_def = composed_scenes[i - 1]
+            env = sc_def["env"]
+            pose = sc_def["pose"]
+            emotion = sc_def["emotion"]
+            prop = sc_def["prop"]
+            pose2 = sc_def["pose2"]
+            emotion2 = sc_def["emotion2"]
+            prop2 = sc_def["prop2"]
+            sc_title = sc_def["title"]
+            sfx.append({"at": round(cur_t + 0.35, 2), "type": sc_def.get("sfx", "ting")})
+            beat_hinglish = sc_def["hinglish"]
+            beat_hindi = sc_def["hindi"]
+            beat_english = sc_def["english"]
         else:
-            sfx.append({"at": round(cur_t + 0.3, 2), "type": "ting"})
+            sc_title = f"SCENE {i}"
+            low = line.lower()
+            env = "village"
+            if any(w in low for w in ("river", "nadi", "water", "paani", "lake")):
+                env = "river"
+            elif any(w in low for w in ("forest", "jungle", "tree", "ped")):
+                env = "forest"
+            elif any(w in low for w in ("night", "raat", "moon", "sleep", "goodnight")):
+                env = "night"
+            elif any(w in low for w in ("rain", "baarish", "storm")):
+                env = "rain"
+            elif any(w in low for w in ("evening", "sunset", "shaam")):
+                env = "sunset"
+            elif any(w in low for w in ("temple", "mandir")):
+                env = "temple"
+            elif any(w in low for w in ("palace", "mahal", "kingdom")):
+                env = "palace"
+            elif any(w in low for w in ("city", "shop", "market", "stall", "chai")):
+                env = "city"
+
+            pose = "walk" if i == 1 else ("cheer" if i == len(raw_parts) else "point")
+            emotion = "happy"
+            prop = None
+            pose2 = "cheer" if i == len(raw_parts) else "waveBye"
+            emotion2 = "happy"
+            prop2 = None
+            if any(w in low for w in ("axe", "kulhadi", "cut", "tree")):
+                pose = "kulhadiChop"
+                prop = "axe"
+                sfx.append({"at": round(cur_t + 0.5, 2), "type": "axeChop"})
+            elif any(w in low for w in ("knife", "chaku")):
+                pose = "chakuSaw"
+                prop = "knife"
+                sfx.append({"at": round(cur_t + 0.4, 2), "type": "knifeScrape"})
+            elif any(w in low for w in ("cry", "rone", "sad", "heart", "broken", "lost", "fell", "gir")):
+                emotion = "crying"
+                pose = "think"
+                emotion2 = "sad"
+                sfx.append({"at": round(cur_t + 0.5, 2), "type": "heartBreak" if "heart" in low else "splash"})
+            elif any(w in low for w in ("gold", "coin", "reward", "gift", "inaam", "sone")):
+                prop = "coin"
+                pose = "cheer"
+                sfx.append({"at": round(cur_t + 0.4, 2), "type": "sparkle"})
+            elif any(w in low for w in ("book", "read", "study", "school")):
+                prop = "book"
+            elif any(w in low for w in ("rose", "gulab", "love", "pyar")):
+                prop = "rose"
+            elif any(w in low for w in ("lamp", "diya", "light")):
+                prop = "lamp"
+            elif i == len(raw_parts):
+                sfx.append({"at": round(cur_t + 0.4, 2), "type": "cheer"})
+            else:
+                sfx.append({"at": round(cur_t + 0.3, 2), "type": "ting"})
+            beat_hinglish = line
+            beat_hindi = line
+            beat_english = line
 
         clips.append({
             "uid": f"c_{i}",
             "sceneType": f"sc_{i}",
-            "title": f"SCENE {i}",
+            "title": sc_title,
             "srcStart": 0.0,
             "srcDuration": round(seg_dur * spd_hint, 2),
             "speed": spd_hint,
@@ -1043,8 +1282,9 @@ def generate_local_story_spec(
             "pose": pose,
             "emotion": emotion,
             "prop": prop,
-            "pose2": "cheer" if i == len(raw_parts) else "waveBye",
-            "emotion2": "happy" if emotion == "happy" else "sad",
+            "pose2": pose2,
+            "emotion2": emotion2,
+            "prop2": prop2,
         })
         beats.append({
             "uid": f"b_{i}",
@@ -1052,13 +1292,13 @@ def generate_local_story_spec(
             "speaker": "char1",
             "start": round(cur_t, 2),
             "end": round(cur_t + seg_dur, 2),
-            "hinglish": line,
-            "hindi": line,
-            "english": line,
+            "hinglish": beat_hinglish,
+            "hindi": beat_hindi,
+            "english": beat_english,
         })
         cur_t += seg_dur
 
-    title_words = " ".join(clean_text.split()[:5])
+    title_words = composed_title or " ".join(raw_story.split()[:5])
     return normalize_and_validate_spec(
         {
             "title": title_words or "AI Story Video",

@@ -47,13 +47,29 @@ from engine_builder import (
     normalize_and_validate_spec,
 )
 
+def _resolve_data_dir() -> Path:
+    env_dir = (os.environ.get("STUDIO_DATA_DIR") or "").strip()
+    if env_dir:
+        p = Path(env_dir)
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+            return p
+        except Exception:
+            pass
+    render_disk = Path("/var/data")
+    if render_disk.exists() and render_disk.is_dir() and os.access(str(render_disk), os.W_OK):
+        return render_disk
+    return BASE_DIR
+
+
 BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = _resolve_data_dir()
 STATIC_DIR = BASE_DIR / "static"
-PROJECTS_DIR = BASE_DIR / "projects"
-SECRET_FILE = BASE_DIR / ".studio_secret"
-CONFIG_FILE = BASE_DIR / ".studio_config.json"
-TOKENS_FILE = BASE_DIR / ".studio_tokens.json"
-ACCESS_FILE = BASE_DIR / ".studio_access.json"
+PROJECTS_DIR = DATA_DIR / "projects"
+SECRET_FILE = DATA_DIR / ".studio_secret"
+CONFIG_FILE = DATA_DIR / ".studio_config.json"
+TOKENS_FILE = DATA_DIR / ".studio_tokens.json"
+ACCESS_FILE = DATA_DIR / ".studio_access.json"
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -83,6 +99,7 @@ SESSION_COOKIE = "zuppo_studio_session"
 OAUTH_TOKEN_COOKIE = "zuppo_oauth_tok"
 OAUTH_STATE_COOKIE = "zuppo_oauth_state"
 ACCESS_GATE_COOKIE = "zuppo_access_gate"
+PASS_VAULT_COOKIE = "zuppo_pass_vault"
 ADMIN_COOKIE = "zuppo_admin_session"
 
 GOOGLE_BASE_SCOPES = "openid email profile"
@@ -161,6 +178,98 @@ def unseal_oauth_cookie(cookie_val: str) -> Optional[dict[str, Any]]:
 
 
 _STORE_LOCK = threading.RLock()
+_REMOTE_HYDRATED = False
+
+
+def _remote_cloud_provider() -> str:
+    if os.environ.get("UPSTASH_REDIS_REST_URL") and os.environ.get("UPSTASH_REDIS_REST_TOKEN"):
+        return "upstash"
+    if os.environ.get("GITHUB_GIST_ID") and os.environ.get("GITHUB_TOKEN"):
+        return "gist"
+    return ""
+
+
+def _remote_sync_get(key_name: str) -> Optional[dict[str, Any]]:
+    prov = _remote_cloud_provider()
+    if not prov:
+        return None
+    try:
+        if prov == "upstash":
+            url = os.environ["UPSTASH_REDIS_REST_URL"].rstrip("/")
+            tok = os.environ["UPSTASH_REDIS_REST_TOKEN"].strip()
+            r = httpx.get(f"{url}/get/{urllib.parse.quote(key_name)}", headers={"Authorization": f"Bearer {tok}"}, timeout=8.0)
+            if r.status_code == 200:
+                res = r.json().get("result")
+                if isinstance(res, str) and res.strip():
+                    parsed = json.loads(res)
+                    return parsed if isinstance(parsed, dict) else None
+        elif prov == "gist":
+            gid = os.environ["GITHUB_GIST_ID"].strip()
+            tok = os.environ["GITHUB_TOKEN"].strip()
+            r = httpx.get(
+                f"https://api.github.com/gists/{gid}",
+                headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
+                timeout=8.0,
+            )
+            if r.status_code == 200:
+                files = r.json().get("files") or {}
+                fobj = files.get(key_name) or {}
+                raw = fobj.get("content") or ""
+                if raw.strip():
+                    parsed = json.loads(raw)
+                    return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+    return None
+
+
+def _remote_sync_set(key_name: str, data: dict[str, Any]) -> None:
+    prov = _remote_cloud_provider()
+    if not prov:
+        return
+    raw = json.dumps(data, ensure_ascii=False)
+
+    def _worker():
+        try:
+            if prov == "upstash":
+                url = os.environ["UPSTASH_REDIS_REST_URL"].rstrip("/")
+                tok = os.environ["UPSTASH_REDIS_REST_TOKEN"].strip()
+                httpx.post(
+                    f"{url}/set/{urllib.parse.quote(key_name)}",
+                    headers={"Authorization": f"Bearer {tok}"},
+                    content=raw.encode("utf-8"),
+                    timeout=8.0,
+                )
+            elif prov == "gist":
+                gid = os.environ["GITHUB_GIST_ID"].strip()
+                tok = os.environ["GITHUB_TOKEN"].strip()
+                httpx.patch(
+                    f"https://api.github.com/gists/{gid}",
+                    headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
+                    json={"files": {key_name: {"content": raw}}},
+                    timeout=8.0,
+                )
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def _ensure_remote_hydrated() -> None:
+    global _REMOTE_HYDRATED
+    if _REMOTE_HYDRATED:
+        return
+    _REMOTE_HYDRATED = True
+    if not _remote_cloud_provider():
+        return
+    if not CONFIG_FILE.exists():
+        remote_cfg = _remote_sync_get("zuppo_studio_config.json")
+        if isinstance(remote_cfg, dict):
+            _atomic_write_json(CONFIG_FILE, remote_cfg, keep_backup=True)
+    if not ACCESS_FILE.exists():
+        remote_acc = _remote_sync_get("zuppo_studio_access.json")
+        if isinstance(remote_acc, dict):
+            _atomic_write_json(ACCESS_FILE, remote_acc, keep_backup=True)
 
 
 def _atomic_write_json(path: Path, data: Any, keep_backup: bool = False) -> None:
@@ -178,6 +287,7 @@ def _atomic_write_json(path: Path, data: Any, keep_backup: bool = False) -> None
 
 def load_config() -> dict[str, Any]:
     with _STORE_LOCK:
+        _ensure_remote_hydrated()
         for cand in (CONFIG_FILE, CONFIG_FILE.with_name(f"{CONFIG_FILE.name}.bak")):
             if not cand.exists():
                 continue
@@ -196,6 +306,7 @@ def load_config() -> dict[str, Any]:
 
 def save_config(cfg: dict[str, Any]) -> None:
     _atomic_write_json(CONFIG_FILE, cfg, keep_backup=True)
+    _remote_sync_set("zuppo_studio_config.json", cfg)
 
 
 def load_tokens_store() -> dict[str, Any]:
@@ -214,8 +325,9 @@ def save_tokens_store(store: dict[str, Any]) -> None:
 
 
 def load_access_store() -> dict[str, Any]:
-    default = {"passes": {}, "email_to_code": {}, "verified_sessions": {}}
+    default = {"passes": {}, "email_to_code": {}, "verified_sessions": {}, "deleted_codes": []}
     with _STORE_LOCK:
+        _ensure_remote_hydrated()
         for cand in (ACCESS_FILE, ACCESS_FILE.with_name(f"{ACCESS_FILE.name}.bak")):
             if not cand.exists():
                 continue
@@ -225,6 +337,7 @@ def load_access_store() -> dict[str, Any]:
                     data.setdefault("passes", {})
                     data.setdefault("email_to_code", {})
                     data.setdefault("verified_sessions", {})
+                    data.setdefault("deleted_codes", [])
                     return data
             except Exception:
                 continue
@@ -233,6 +346,7 @@ def load_access_store() -> dict[str, Any]:
 
 def save_access_store(store: dict[str, Any]) -> None:
     _atomic_write_json(ACCESS_FILE, store, keep_backup=True)
+    _remote_sync_set("zuppo_studio_access.json", store)
 
 
 def get_admin_credentials() -> tuple[str, str]:
@@ -339,6 +453,56 @@ def _get_pass_quota_info(rec: Optional[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _try_heal_pass_from_cookies(
+    request: Request,
+    store: dict[str, Any],
+    email: str,
+    sid: str,
+) -> Optional[str]:
+    """Self-heal verified pass if server ephemeral disk restarted, using HMAC-signed cookies."""
+    deleted = set(store.get("deleted_codes") or [])
+    for cookie_name, check_sid in ((ACCESS_GATE_COOKIE, True), (PASS_VAULT_COOKIE, False)):
+        tok = verify_token(request.cookies.get(cookie_name) or "")
+        if not tok:
+            continue
+        if str(tok.get("email") or "").strip().lower() != email:
+            continue
+        if check_sid and sid and tok.get("sid") != sid:
+            continue
+        code_norm = str(tok.get("code") or "").strip().upper()
+        snap = tok.get("pass_snap")
+        if not code_norm or code_norm in deleted or not isinstance(snap, dict):
+            continue
+        if code_norm not in store["passes"]:
+            rec = {
+                "code": code_norm,
+                "name": str(snap.get("name") or email),
+                "name_norm": str(snap.get("name_norm") or _normalize_person_name(snap.get("name") or email)),
+                "bound_email": email,
+                "status": "locked",
+                "revoked": False,
+                "daily_limit": max(1, int(snap.get("daily_limit") or 10)),
+                "validity_days": max(1, int(snap.get("validity_days") or 30)),
+                "daily_used": 0,
+                "usage_date": "",
+                "total_used": int(snap.get("total_used") or 0),
+                "created_at": str(snap.get("created_at") or datetime.now().isoformat(timespec="seconds")),
+                "created_by": str(snap.get("created_by") or "auto-recovered"),
+                "activated_at": snap.get("activated_at"),
+                "expires_at": snap.get("expires_at"),
+                "last_login_at": datetime.now().isoformat(timespec="seconds"),
+            }
+            if _is_pass_expired(rec):
+                return None
+            store["passes"][code_norm] = rec
+            store["email_to_code"][email] = code_norm
+            if sid:
+                store["verified_sessions"][sid] = {"email": email, "code": code_norm, "verified_at": int(time.time())}
+            save_access_store(store)
+        return code_norm
+    return None
+
+
 def _resolve_user_pass_record(
     request: Request,
     user: Optional[dict[str, Any]],
@@ -364,6 +528,12 @@ def _resolve_user_pass_record(
             and str(gate_tok.get("email") or "").strip().lower() == email
         ):
             code_norm = str(gate_tok.get("code") or "").strip().upper()
+
+    if not code_norm or code_norm not in passes:
+        healed = _try_heal_pass_from_cookies(request, store, email, sid)
+        if healed:
+            code_norm = healed
+            passes = store.get("passes", {})
 
     if not code_norm:
         return None
@@ -1278,11 +1448,29 @@ async def api_verify_access_pass(
     }
     save_access_store(store)
 
+    pass_snap = {
+        "name": rec.get("name"),
+        "name_norm": rec.get("name_norm"),
+        "daily_limit": rec.get("daily_limit", 10),
+        "validity_days": rec.get("validity_days", 30),
+        "total_used": rec.get("total_used", 0),
+        "created_at": rec.get("created_at"),
+        "created_by": rec.get("created_by"),
+        "activated_at": rec.get("activated_at"),
+        "expires_at": rec.get("expires_at"),
+    }
     gate_cookie = sign_token({
         "sid": sid,
         "email": email,
         "code": code_norm,
+        "pass_snap": pass_snap,
         "exp": int(time.time()) + 30 * 24 * 3600,
+    })
+    vault_cookie = sign_token({
+        "email": email,
+        "code": code_norm,
+        "pass_snap": pass_snap,
+        "exp": int(time.time()) + 365 * 24 * 3600,
     })
     response.set_cookie(
         key=ACCESS_GATE_COOKIE,
@@ -1291,6 +1479,15 @@ async def api_verify_access_pass(
         samesite="lax",
         secure=is_https,
         max_age=30 * 24 * 3600,
+        path="/",
+    )
+    response.set_cookie(
+        key=PASS_VAULT_COOKIE,
+        value=vault_cookie,
+        httponly=True,
+        samesite="lax",
+        secure=is_https,
+        max_age=365 * 24 * 3600,
         path="/",
     )
     return {"ok": True, "access_verified": True}
@@ -1500,7 +1697,13 @@ async def admin_page(request: Request):
     <section class="card">
       <div class="row" style="justify-content:space-between;">
         <h2>🔐 Issued User Passes (<span id="passCount">0</span>)</h2>
-        <button class="btn sec sm" id="refreshBtn" type="button">↻ Refresh</button>
+        <div class="row">
+          <span class="pill unused" id="storageModePill">Checking storage...</span>
+          <button class="btn sec sm" id="exportVaultBtn" type="button">⬇ Backup JSON</button>
+          <button class="btn sec sm" id="importVaultBtn" type="button">⬆ Restore JSON</button>
+          <input type="file" id="importVaultInput" accept=".json,application/json" style="display:none;" />
+          <button class="btn sec sm" id="refreshBtn" type="button">↻ Refresh</button>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
@@ -1584,9 +1787,83 @@ async def admin_page(request: Request):
     }
     $('poolProviderSelect').onchange = renderSavedPoolChips;
 
+    const ADMIN_VAULT_KEY = 'zuppo_admin_vault_v1';
+    let vaultAutoRestoredOnce = false;
+
+    function readAdminVault() {
+      try {
+        const raw = localStorage.getItem(ADMIN_VAULT_KEY);
+        if (!raw) return null;
+        const v = JSON.parse(raw);
+        return v && typeof v === 'object' ? v : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function writeAdminVault(vault) {
+      try {
+        localStorage.setItem(ADMIN_VAULT_KEY, JSON.stringify(vault));
+      } catch {}
+    }
+
+    function syncVaultFromServer(data, removeDeletedCode = null) {
+      const prev = readAdminVault() || { passes: {}, email_to_code: {}, server_key_pools: {} };
+      const srvPasses = data.passes || [];
+      const nextPasses = {};
+      srvPasses.forEach(p => {
+        if (p && p.code) nextPasses[p.code] = p;
+      });
+      if (removeDeletedCode && prev.passes) {
+        delete prev.passes[removeDeletedCode];
+      }
+      // Keep any server passes; if server had passes, trust current server snapshot
+      const vault = {
+        passes: nextPasses,
+        email_to_code: data.email_to_code || {},
+        server_key_pools: data.raw_pools || prev.server_key_pools || {},
+        updated_at: new Date().toISOString()
+      };
+      writeAdminVault(vault);
+      return vault;
+    }
+
     async function loadAll() {
-      const data = await api('/api/admin/passes');
+      let data = await api('/api/admin/passes');
       if (!data) return;
+
+      // Auto-restore passes & keys if ephemeral server restarted with empty store while Admin Vault has saved items
+      const localVault = readAdminVault();
+      const srvPassCount = (data.passes || []).length;
+      const srvPoolCount = Object.values(data.pool_counts || {}).reduce((a, b) => a + Number(b || 0), 0);
+      const localPassCount = localVault && localVault.passes ? Object.keys(localVault.passes).length : 0;
+      const localPoolCount = localVault && localVault.server_key_pools
+        ? Object.values(localVault.server_key_pools).reduce((a, arr) => a + (Array.isArray(arr) ? arr.length : 0), 0)
+        : 0;
+
+      if (!vaultAutoRestoredOnce && localVault && ((srvPassCount === 0 && localPassCount > 0) || (srvPoolCount === 0 && localPoolCount > 0))) {
+        vaultAutoRestoredOnce = true;
+        try {
+          const restored = await api('/api/admin/restore-vault', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(localVault)
+          });
+          if (restored && (restored.restored_passes > 0 || restored.restored_keys > 0)) {
+            showMsg(`♻ Auto-restored ${restored.restored_passes} user account(s) and ${restored.restored_keys} API key(s) after server restart.`, 'ok');
+            data = await api('/api/admin/passes');
+          }
+        } catch {}
+      }
+
+      if ($('storageModePill')) {
+        const mode = data.storage_mode || 'local';
+        $('storageModePill').textContent = mode === 'cloud_sync'
+          ? '☁ Cloud Sync Active'
+          : (mode === 'persistent_disk' ? '💾 Persistent Disk' : '🛡 Auto-Vault Backup');
+      }
+
+      syncVaultFromServer(data);
       $('passCount').textContent = data.passes.length;
       const pc = data.pool_counts || {};
       latestPoolsMasked = data.pool_keys_masked || {};
@@ -1658,6 +1935,12 @@ async def admin_page(request: Request):
         delBtn.onclick = async () => {
           if (!confirm(`Delete pass for ${p.name} (${p.code})? They will immediately lose access.`)) return;
           await api(`/api/admin/passes/${encodeURIComponent(p.code)}`, { method: 'DELETE' });
+          const v = readAdminVault();
+          if (v && v.passes) {
+            delete v.passes[p.code];
+            if (p.bound_email && v.email_to_code) delete v.email_to_code[p.bound_email];
+            writeAdminVault(v);
+          }
           showMsg(`Deleted ${p.name} (${p.code}).`, 'ok');
           loadAll();
         };
@@ -1723,6 +2006,37 @@ async def admin_page(request: Request):
       window.location.reload();
     };
 
+    $('exportVaultBtn').onclick = async () => {
+      const data = await api('/api/admin/passes');
+      const blob = new Blob([JSON.stringify({
+        passes: Object.fromEntries((data.passes || []).map(p => [p.code, p])),
+        email_to_code: data.email_to_code || {},
+        server_key_pools: data.raw_pools || {}
+      }, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `zuppo-admin-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+    };
+    $('importVaultBtn').onclick = () => $('importVaultInput').click();
+    $('importVaultInput').onchange = async e => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        const parsed = JSON.parse(await f.text());
+        const res = await api('/api/admin/restore-vault', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(parsed)
+        });
+        showMsg(`✓ Restored ${res.restored_passes} pass(es) & ${res.restored_keys} API key(s).`, 'ok');
+        await loadAll();
+      } catch (err) {
+        showMsg('Restore error: ' + err.message, 'err');
+      }
+      e.target.value = '';
+    };
+
     $('refreshBtn').onclick = loadAll;
     loadAll();
   </script>
@@ -1769,13 +2083,86 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
             if k not in saved_keys:
                 entries.append({"index": -1, "mask": mask_key(k), "source": "env"})
         pool_keys_masked[pid] = entries
+    raw_pools = {}
+    for pid in ("gemini", "groq", "arena", "deepseek", "openai", "grok", "claude"):
+        saved_keys = _split_api_keys_blob(cfg_pools.get(pid))
+        if pid == "gemini" and cfg.get("server_gemini_key"):
+            for k in _split_api_keys_blob(cfg.get("server_gemini_key")):
+                if k not in saved_keys:
+                    saved_keys.append(k)
+        if saved_keys:
+            raw_pools[pid] = saved_keys
+
+    storage_mode = (
+        "cloud_sync"
+        if _remote_cloud_provider()
+        else ("persistent_disk" if DATA_DIR != BASE_DIR else "local")
+    )
     return {
         "passes": passes,
+        "email_to_code": store.get("email_to_code") or {},
         "pool_counts": pool_counts,
         "pool_keys_masked": pool_keys_masked,
+        "raw_pools": raw_pools,
+        "storage_mode": storage_mode,
         "gemini_env_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GEMINI_API_KEYS", "").strip()),
         "gemini_admin_configured": pool_counts.get("gemini", 0) > 0,
     }
+
+
+@app.post("/api/admin/restore-vault")
+async def api_admin_restore_vault(request: Request, _admin: dict = Depends(require_admin)):
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid backup JSON.")
+    store = load_access_store()
+    deleted = set(store.get("deleted_codes") or [])
+    restored_passes = 0
+    in_passes = body.get("passes") or {}
+    if isinstance(in_passes, list):
+        in_passes = {p.get("code"): p for p in in_passes if isinstance(p, dict) and p.get("code")}
+    if isinstance(in_passes, dict):
+        for code_raw, rec in in_passes.items():
+            code_norm = _normalize_access_code(code_raw)
+            if not code_norm or code_norm in deleted or not isinstance(rec, dict):
+                continue
+            if code_norm not in store["passes"]:
+                store["passes"][code_norm] = rec
+                b_email = str(rec.get("bound_email") or "").strip().lower()
+                if b_email:
+                    store["email_to_code"][b_email] = code_norm
+                restored_passes += 1
+    in_e2c = body.get("email_to_code") or {}
+    if isinstance(in_e2c, dict):
+        for em, c_raw in in_e2c.items():
+            cn = _normalize_access_code(c_raw)
+            if em and cn and cn in store["passes"] and em not in store["email_to_code"]:
+                store["email_to_code"][str(em).strip().lower()] = cn
+    if restored_passes:
+        save_access_store(store)
+
+    restored_keys = 0
+    in_pools = body.get("server_key_pools") or {}
+    if isinstance(in_pools, dict) and in_pools:
+        cfg = load_config()
+        pools = cfg.setdefault("server_key_pools", {})
+        for pid, raw_keys in in_pools.items():
+            if pid not in MODEL_CATALOG:
+                continue
+            new_keys = _split_api_keys_blob(raw_keys)
+            existing = _split_api_keys_blob(pools.get(pid))
+            for k in new_keys:
+                if k not in existing:
+                    existing.append(k)
+                    restored_keys += 1
+            if existing:
+                pools[pid] = existing
+                if pid == "gemini":
+                    cfg["server_gemini_key"] = existing[0]
+        if restored_keys:
+            save_config(cfg)
+
+    return {"ok": True, "restored_passes": restored_passes, "restored_keys": restored_keys}
 
 
 @app.post("/api/admin/passes")
@@ -1810,6 +2197,8 @@ async def api_admin_create_pass(req: AdminCreatePassReq, admin: dict = Depends(r
         "last_login_at": None,
     }
     passes[code] = rec
+    deleted_list = [c for c in (store.get("deleted_codes") or []) if c != code]
+    store["deleted_codes"] = deleted_list
     save_access_store(store)
     return {"ok": True, "pass": rec}
 
@@ -1871,6 +2260,10 @@ async def api_admin_delete_pass(code: str, _admin: dict = Depends(require_admin)
     ]
     for sid in to_del:
         store["verified_sessions"].pop(sid, None)
+    deleted_list = list(store.get("deleted_codes") or [])
+    if code_norm not in deleted_list:
+        deleted_list.append(code_norm)
+    store["deleted_codes"] = deleted_list[-500:]
     save_access_store(store)
     return {"ok": True}
 
@@ -3021,10 +3414,9 @@ async def api_studio_generate(
         if req.provider not in MODEL_CATALOG:
             raise HTTPException(status_code=400, detail="Select a supported model.")
 
-        combined_local_txt = story_txt if len(story_txt) >= 4 else instr_txt
         if req.provider == "zuppo_local" and not req.reference_ids:
             spec = generate_local_story_spec(
-                combined_local_txt,
+                story_txt,
                 instructions=instr_txt,
                 lang=lang,
                 target_duration=clamped_target_dur,
@@ -3040,8 +3432,8 @@ async def api_studio_generate(
                 if req.reference_ids
                 else []
             )
-            effective_story = story_txt or instr_txt or "Clone the attached reference video/image scene style, characters, colors, actions and pacing."
-            effective_instr = instr_txt if story_txt else ("" if not req.reference_ids else instr_txt)
+            effective_story = story_txt
+            effective_instr = instr_txt or ("Clone the attached reference video/image scene style, characters, colors, actions and pacing." if not story_txt and media_parts else "")
             sys_prompt, user_msg = build_llm_story_prompt(
                 effective_story,
                 lang,
