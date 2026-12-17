@@ -846,11 +846,20 @@
 
       if (res.quota) renderQuotaPill(res.quota);
       const usedTag = res.provider === 'zuppo_local' ? 'Smart Engine (Zero-API)' : `${res.provider}/${res.model}`;
-      setStatusLog(
-        $('promptStatusLog'),
-        `✓ Ready (${res.duration}s • ${res.clips_count} scenes via ${usedTag}). Preview on the right or export MP4 from Tools & Download.`,
-        'ok'
-      );
+      const vrWarns = Array.isArray(res.validation_report?.warnings) ? res.validation_report.warnings : [];
+      if (vrWarns.length) {
+        setStatusLog(
+          $('promptStatusLog'),
+          `⚠ Ready with warnings (${res.duration}s • ${res.clips_count} scenes via ${usedTag}): ${vrWarns.join(' ')}`,
+          'warn'
+        );
+      } else {
+        setStatusLog(
+          $('promptStatusLog'),
+          `✓ Ready (${res.duration}s • ${res.clips_count} scenes via ${usedTag}). Preview on the right or export MP4 from Tools & Download.`,
+          'ok'
+        );
+      }
       loadPreviewRun(res);
       await loadRunsHistory();
     } catch (err) {

@@ -35,7 +35,10 @@
         fps: 30,
         clips: JSON.parse(JSON.stringify(DEFAULT_CLIPS)),
         beats: JSON.parse(JSON.stringify(DEFAULT_SUBTITLE_BEATS)),
-        sfx: __STORY_SFX_JSON__
+        ttsSegments: __TTS_SEGMENTS_JSON__,
+        sfx: __STORY_SFX_JSON__,
+        blueprint: __BLUEPRINT_JSON__,
+        validationReport: __VALIDATION_REPORT_JSON__
     };
 
     const FORMAT_PRESETS = Object.freeze({
@@ -68,7 +71,7 @@
         subtitleYPercent: 76,        // 14% to 88%
         subtitleFontSize: 22,        // 14px to 28px
         subtitleBgPill: false,
-        subtitleEnabled: true
+        subtitleEnabled: __SUBTITLE_ENABLED_JSON__
     };
 
     function getCurrentFormat() {
@@ -87,18 +90,39 @@
     }
 
     const MAX_TOTAL_DURATION = 60.0;
+    const MASTER_FPS = 30;
     let uidCounter = 300;
     const nextUid = prefix => `${prefix}_${++uidCounter}`;
     const roundTenth = v => Math.max(0, Math.round(v * 10) / 10);
+    const snapToFrame = sec => Math.round(Math.max(0, sec) * MASTER_FPS) / MASTER_FPS;
 
     function getClipPlayDuration(clip) {
         const spd = Math.max(0.25, clip.speed || 1.0);
-        return Math.max(0.25, clip.srcDuration / spd);
+        const raw = Math.max(0.25, (clip.srcDuration || 1.0) / spd);
+        return Math.max(1 / MASTER_FPS, snapToFrame(raw));
+    }
+
+    function getMasterTimeline() {
+        const entries = [];
+        let cursor = 0;
+        for (let i = 0; i < STORY.clips.length; i++) {
+            const c = STORY.clips[i];
+            let pDur = getClipPlayDuration(c);
+            if (cursor + pDur > MAX_TOTAL_DURATION) {
+                pDur = Math.max(0, snapToFrame(MAX_TOTAL_DURATION - cursor));
+            }
+            if (pDur <= 0 && entries.length > 0) break;
+            const start = snapToFrame(cursor);
+            const end = snapToFrame(cursor + pDur);
+            entries.push({ clip: c, index: i, start, end, playDur: pDur });
+            cursor = end;
+            if (cursor >= MAX_TOTAL_DURATION) break;
+        }
+        return { entries, totalDur: Math.min(MAX_TOTAL_DURATION, Math.max(0.5, cursor)) };
     }
 
     function getTotalVideoDuration() {
-        const sum = STORY.clips.reduce((acc, c) => acc + getClipPlayDuration(c), 0);
-        return Math.min(MAX_TOTAL_DURATION, Math.max(0.5, Math.round(sum * 100) / 100));
+        return getMasterTimeline().totalDur;
     }
 
     function getSpeakerVoiceHz(beat, videoT) {
@@ -117,18 +141,32 @@
     }
 
     function getClipAtVideoTime(t) {
-        let cursor = 0;
-        for (let i = 0; i < STORY.clips.length; i++) {
-            const c = STORY.clips[i];
-            const pDur = getClipPlayDuration(c);
-            if (t >= cursor && t < cursor + pDur) {
-                return { clip: c, index: i, clipStart: cursor, clipEnd: cursor + pDur, offsetInPlay: t - cursor };
+        const tl = getMasterTimeline();
+        const entries = tl.entries;
+        for (let i = 0; i < entries.length; i++) {
+            const e = entries[i];
+            if (t >= e.start && t < e.end) {
+                return {
+                    clip: e.clip,
+                    prevClip: i > 0 ? entries[i - 1].clip : null,
+                    prevEndSrc: i > 0 ? (entries[i - 1].clip.srcStart + entries[i - 1].clip.srcDuration) : 0,
+                    index: e.index,
+                    clipStart: e.start,
+                    clipEnd: e.end,
+                    offsetInPlay: t - e.start
+                };
             }
-            cursor += pDur;
         }
-        const last = STORY.clips[STORY.clips.length - 1];
-        const lastDur = getClipPlayDuration(last);
-        return { clip: last, index: STORY.clips.length - 1, clipStart: Math.max(0, cursor - lastDur), clipEnd: cursor, offsetInPlay: lastDur };
+        const last = entries[entries.length - 1];
+        return {
+            clip: last.clip,
+            prevClip: entries.length > 1 ? entries[entries.length - 2].clip : null,
+            prevEndSrc: 0,
+            index: last.index,
+            clipStart: last.start,
+            clipEnd: last.end,
+            offsetInPlay: last.playDur
+        };
     }
 
     function formatClock(sec) {
@@ -753,37 +791,54 @@
         }
     }
 
+    function getTtsSegmentText(seg) {
+        if (!seg) return '';
+        if (studioState.lang === 'hindi') return seg.hindi || seg.text || seg.hinglish || seg.english || '';
+        if (studioState.lang === 'english') return seg.english || seg.text || seg.hinglish || seg.hindi || '';
+        return seg.hinglish || seg.text || seg.hindi || seg.english || '';
+    }
+
     function triggerLiveAudioCues(videoT, cueState) {
         if (!studioState.audioEnabled || !cueState) return;
         const activeBeat = STORY.beats.find(b => videoT >= b.start && videoT < b.end) || null;
         const voiceHz = getSpeakerVoiceHz(activeBeat, videoT);
 
-        if (activeBeat && !loadedAudioBuffer) {
-            const lineTxt = getBeatText(activeBeat);
-            const words = lineTxt.trim().split(/\s+/).filter(Boolean);
-            const segKey = `seg_${activeBeat.uid}`;
-            if (!cueState.triggered.has(segKey)) {
-                cueState.triggered.add(segKey);
-                if (!isMuted && 'speechSynthesis' in window && lineTxt.trim()) {
-                    try {
-                        window.speechSynthesis.cancel();
-                        const u = new SpeechSynthesisUtterance(lineTxt);
-                        u.lang = studioState.lang === 'english' ? 'en-US' : 'hi-IN';
-                        const beatDur = Math.max(0.6, activeBeat.end - activeBeat.start);
-                        const estSec = Math.max(0.7, words.length / 2.5);
-                        u.rate = Math.max(0.85, Math.min(1.55, estSec / beatDur));
-                        u.pitch = Math.max(0.75, Math.min(1.45, voiceHz / 175));
-                        window.speechSynthesis.speak(u);
-                    } catch (e) {}
+        if (!loadedAudioBuffer) {
+            const segments = (Array.isArray(STORY.ttsSegments) && STORY.ttsSegments.length) ? STORY.ttsSegments : STORY.beats;
+            const activeSeg = segments.find(s => videoT >= s.start && videoT < s.end) || null;
+            if (activeSeg) {
+                const segTxt = getTtsSegmentText(activeSeg) || getBeatText(activeSeg);
+                const segKey = `tts_${activeSeg.uid || activeSeg.start}`;
+                if (!cueState.triggered.has(segKey)) {
+                    cueState.triggered.add(segKey);
+                    if (!isMuted && 'speechSynthesis' in window && segTxt.trim()) {
+                        try {
+                            window.speechSynthesis.cancel();
+                            const u = new SpeechSynthesisUtterance(segTxt);
+                            u.lang = studioState.lang === 'english' ? 'en-US' : 'hi-IN';
+                            const segWords = segTxt.trim().split(/\s+/).filter(Boolean);
+                            const segDur = Math.max(0.7, activeSeg.end - activeSeg.start);
+                            const estSec = Math.max(0.7, segWords.length / 2.4);
+                            const segVoiceHz = getSpeakerVoiceHz(activeSeg, videoT);
+                            u.rate = Math.max(0.85, Math.min(1.45, estSec / segDur));
+                            u.pitch = Math.max(0.75, Math.min(1.45, segVoiceHz / 175));
+                            window.speechSynthesis.speak(u);
+                        } catch (e) {}
+                    }
                 }
             }
-            const frac = Math.min(0.999, (videoT - activeBeat.start) / Math.max(0.1, activeBeat.end - activeBeat.start));
-            const wIdx = Math.floor(frac * Math.max(1, words.length));
-            const wordKey = `w_${activeBeat.uid}_${wIdx}`;
-            if (!cueState.triggered.has(wordKey)) {
-                cueState.triggered.add(wordKey);
-                ensureAudio();
-                if (speakerGain) scheduleFoleyTone(audioCtx, speakerGain, 'voice', audioCtx.currentTime, voiceHz);
+
+            if (activeBeat) {
+                const lineTxt = getBeatText(activeBeat);
+                const words = lineTxt.trim().split(/\s+/).filter(Boolean);
+                const frac = Math.min(0.999, (videoT - activeBeat.start) / Math.max(0.1, activeBeat.end - activeBeat.start));
+                const wIdx = Math.floor(frac * Math.max(1, words.length));
+                const wordKey = `w_${activeBeat.uid}_${wIdx}`;
+                if (!cueState.triggered.has(wordKey)) {
+                    cueState.triggered.add(wordKey);
+                    ensureAudio();
+                    if (speakerGain) scheduleFoleyTone(audioCtx, speakerGain, 'voice', audioCtx.currentTime, voiceHz);
+                }
             }
         }
 
@@ -1379,11 +1434,49 @@ __RENDER_SCENES_JS__
         ctx.restore();
     }
 
+    const prevSceneCanvas = document.createElement('canvas');
+    prevSceneCanvas.width = 360;
+    prevSceneCanvas.height = 640;
+    const prevSceneCtx = prevSceneCanvas.getContext('2d', { alpha: false });
+
     function renderActiveClipAtVideoTime(ctx, videoT) {
         const info = getClipAtVideoTime(videoT);
         const c = info.clip;
         const localSrcTime = c.srcStart + info.offsetInPlay * (c.speed || 1.0);
         const totalSrcEnd = c.srcStart + c.srcDuration;
+        const transType = String(c.transition || 'crossfade');
+        const transDur = 0.30;
+
+        if (info.prevClip && transType !== 'cut' && info.offsetInPlay < transDur) {
+            const frac = Math.max(0, Math.min(1, info.offsetInPlay / transDur));
+            prevSceneCtx.clearRect(0, 0, 360, 640);
+            const pEnd = info.prevClip.srcStart + info.prevClip.srcDuration;
+            renderSceneByType(prevSceneCtx, info.prevClip.sceneType, pEnd, pEnd, info.prevClip.zoom || 1.0);
+
+            if (transType === 'slideLeft') {
+                const dx = Math.round(frac * 360);
+                ctx.drawImage(prevSceneCanvas, -dx, 0);
+                ctx.save();
+                ctx.translate(360 - dx, 0);
+                renderSceneByType(ctx, c.sceneType, localSrcTime, totalSrcEnd, c.zoom || 1.0);
+                ctx.restore();
+            } else {
+                // Smooth crossfade / zoom transition
+                ctx.drawImage(prevSceneCanvas, 0, 0);
+                ctx.save();
+                ctx.globalAlpha = frac;
+                if (transType === 'zoomIn') {
+                    const z = 1.08 - 0.08 * frac;
+                    ctx.translate(180, 320);
+                    ctx.scale(z, z);
+                    ctx.translate(-180, -320);
+                }
+                renderSceneByType(ctx, c.sceneType, localSrcTime, totalSrcEnd, c.zoom || 1.0);
+                ctx.restore();
+            }
+            return;
+        }
+
         renderSceneByType(ctx, c.sceneType, localSrcTime, totalSrcEnd, c.zoom || 1.0);
     }
 
@@ -1739,7 +1832,8 @@ __RENDER_SCENES_JS__
         const rect = inshotScroll.getBoundingClientRect();
         const xInside = (clientX - rect.left) + inshotScroll.scrollLeft;
         const totalDur = getTotalVideoDuration();
-        elapsed = Math.max(0, Math.min(totalDur, xInside / studioState.timelineZoomPx));
+        elapsed = snapToFrame(Math.max(0, Math.min(totalDur, xInside / studioState.timelineZoomPx)));
+        resetPlayAnchor(elapsed);
 
         const activeInfo = getClipAtVideoTime(elapsed);
         if (activeInfo.clip && activeInfo.clip.uid !== studioState.selectedClipUid) {
@@ -1869,7 +1963,8 @@ __RENDER_SCENES_JS__
 
                 if (act === 'seek') {
                     ensureAudio();
-                    elapsed = Math.min(totalDur - 0.05, beat.start + 0.02);
+                    elapsed = snapToFrame(Math.min(totalDur - 0.05, beat.start + 0.02));
+                    resetPlayAnchor(elapsed);
                     isEnded = false;
                     adCard.classList.remove('is-ended');
                     liveCue.triggered.clear();
@@ -2306,8 +2401,11 @@ __RENDER_SCENES_JS__
         const audioSrc = audioCtx.createBufferSource();
         audioSrc.buffer = offlineBuf; audioSrc.connect(dest);
 
-        const videoStream = exportCanvas.captureStream(STORY.fps);
-        const combined = new MediaStream([...videoStream.getVideoTracks(), ...dest.stream.getAudioTracks()]);
+        const videoStream = exportCanvas.captureStream(0);
+        const videoTrack = videoStream.getVideoTracks()[0];
+        const canManualPush = Boolean(videoTrack && typeof videoTrack.requestFrame === 'function');
+        const activeStream = canManualPush ? videoStream : exportCanvas.captureStream(STORY.fps);
+        const combined = new MediaStream([...activeStream.getVideoTracks(), ...dest.stream.getAudioTracks()]);
         const mimeCandidates = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'];
         const chosenMime = mimeCandidates.find(m => MediaRecorder.isTypeSupported(m)) || 'video/webm';
         recordedExt = 'webm';
@@ -2318,27 +2416,38 @@ __RENDER_SCENES_JS__
         const stopped = new Promise(r => { recorder.onstop = r; });
 
         renderCompositeFrame(exportCtx, preset.width, preset.height, 0, null);
-        recorder.start(500); audioSrc.start(0);
+        if (canManualPush) videoTrack.requestFrame();
+        recorder.start(500);
+        const audioStartTime = audioCtx.currentTime;
+        audioSrc.start(audioStartTime);
 
-        const t0 = performance.now();
+        const totalFrames = Math.max(1, Math.round(totalDur * STORY.fps));
         await new Promise(resolve => {
-            function step(now) {
-                const el = (now - t0) / 1000;
+            let lastFrameIdx = -1;
+            const pump = () => {
+                const el = Math.max(0, audioCtx.currentTime - audioStartTime);
                 const clamped = Math.min(totalDur, el);
-                renderCompositeFrame(exportCtx, preset.width, preset.height, clamped, null);
-                const pct = Math.round((clamped / totalDur) * 100);
-                const label = `Recording WebM (${studioState.aspectRatio} • ${qKey.toUpperCase()}): ${pct}%`;
-                notifyParent('EXPORT_PROGRESS', { pct, text: label });
-                if (el >= totalDur) resolve();
-                else requestAnimationFrame(step);
-            }
-            requestAnimationFrame(step);
+                const fIdx = Math.min(totalFrames - 1, Math.floor(clamped * STORY.fps));
+                if (fIdx !== lastFrameIdx) {
+                    lastFrameIdx = fIdx;
+                    renderCompositeFrame(exportCtx, preset.width, preset.height, fIdx / STORY.fps, null);
+                    if (canManualPush) videoTrack.requestFrame();
+                    const pct = Math.min(100, Math.round(((fIdx + 1) / totalFrames) * 100));
+                    const label = `Recording WebM (${studioState.aspectRatio} • ${qKey.toUpperCase()}): ${pct}%`;
+                    notifyParent('EXPORT_PROGRESS', { pct, text: label });
+                }
+                if (el >= totalDur) {
+                    clearInterval(timerId);
+                    resolve();
+                }
+            };
+            const timerId = setInterval(pump, Math.floor(1000 / STORY.fps));
         });
 
-        await new Promise(r => setTimeout(r, 200));
+        await new Promise(r => setTimeout(r, 150));
         try { audioSrc.stop(); } catch (e) {}
         recorder.stop(); await stopped;
-        videoStream.getTracks().forEach(t => t.stop());
+        activeStream.getTracks().forEach(t => t.stop());
         return new Blob(chunks, { type: chosenMime });
     }
 
@@ -2412,8 +2521,14 @@ __RENDER_SCENES_JS__
     // =========================================================================
     // 13. UI CONTROLS & INSHOT TOOLBAR ACTIONS
     // =========================================================================
-    let isPaused = false, isEnded = false, isAlive = true, lastWall = performance.now(), elapsed = 0;
+    let isPaused = false, isEnded = false, isAlive = true, elapsed = 0;
+    let playAnchorWallMs = performance.now(), playAnchorVideoSec = 0;
     const liveCue = { triggered: new Set() };
+
+    function resetPlayAnchor(sec = elapsed) {
+        playAnchorVideoSec = Math.max(0, sec);
+        playAnchorWallMs = performance.now();
+    }
 
     function setQuality(q) {
         if (isExporting) return;
@@ -2780,7 +2895,7 @@ __RENDER_SCENES_JS__
             stopLoadedBufferPlayback();
             if ('speechSynthesis' in window) window.speechSynthesis.cancel();
         } else {
-            lastWall = performance.now();
+            resetPlayAnchor(elapsed);
             if (loadedAudioBuffer) playLoadedBufferFrom(elapsed);
         }
         notifyParent('PLAY_STATE', { isPaused, isEnded });
@@ -2794,7 +2909,8 @@ __RENDER_SCENES_JS__
         ensureAudio();
         const totalDur = getTotalVideoDuration();
         const r = $('timelineHit').getBoundingClientRect();
-        elapsed = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * totalDur;
+        elapsed = snapToFrame(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * totalDur);
+        resetPlayAnchor(elapsed);
         liveCue.triggered.clear();
         if (loadedAudioBuffer && !isPaused) playLoadedBufferFrom(elapsed);
         const fmt = getCurrentFormat();
@@ -2819,10 +2935,11 @@ __RENDER_SCENES_JS__
     function replayVideo() {
         if (isExporting) return;
         ensureAudio();
-        isEnded = isPaused = false; elapsed = 0; liveCue.triggered.clear();
+        isEnded = isPaused = false; elapsed = 0;
+        resetPlayAnchor(0);
+        liveCue.triggered.clear();
         adCard.classList.remove('is-ended', 'is-paused');
         $('pauseBtn').textContent = '⏸';
-        lastWall = performance.now();
         if (loadedAudioBuffer) playLoadedBufferFrom(0);
         notifyParent('PLAY_STATE', { isPaused: false, isEnded: false });
     }
@@ -2869,8 +2986,8 @@ __RENDER_SCENES_JS__
         if (!isAlive) return;
         const totalDur = getTotalVideoDuration();
         if (!isPaused && !isEnded && !isExporting) {
-            elapsed += Math.min(0.1, (now - lastWall) / 1000);
-            lastWall = now;
+            const wallElapsed = playAnchorVideoSec + Math.max(0, (now - playAnchorWallMs) / 1000);
+            elapsed = snapToFrame(Math.min(totalDur, wallElapsed));
             const fmt = getCurrentFormat();
             if (elapsed >= totalDur) {
                 elapsed = totalDur;
@@ -2890,7 +3007,7 @@ __RENDER_SCENES_JS__
                 }
             }
         } else {
-            lastWall = now;
+            resetPlayAnchor(elapsed);
         }
         requestAnimationFrame(animate);
     }

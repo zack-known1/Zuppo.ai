@@ -41,10 +41,16 @@ from pydantic import BaseModel, Field
 
 from engine_builder import (
     BASE_STORY_SPEC,
+    build_blueprint_llm_prompt,
     build_llm_story_prompt,
+    build_scene_repair_llm_prompt,
+    build_scenes_from_blueprint_prompt,
     compile_runner_js,
     generate_local_story_spec,
     normalize_and_validate_spec,
+    normalize_blueprint,
+    repair_invalid_scenes_in_spec,
+    validate_story_spec,
 )
 
 def _resolve_data_dir() -> Path:
@@ -3434,24 +3440,39 @@ async def api_studio_generate(
             )
             effective_story = story_txt
             effective_instr = instr_txt or ("Clone the attached reference video/image scene style, characters, colors, actions and pacing." if not story_txt and media_parts else "")
-            sys_prompt, user_msg = build_llm_story_prompt(
+
+            # Stage 1: Story Blueprint + Permanent Character & Location Lock
+            bp_sys, bp_user = build_blueprint_llm_prompt(
                 effective_story,
+                effective_instr,
                 lang,
                 clamped_target_dur,
-                handle,
                 has_media=bool(media_parts),
-                instructions=effective_instr,
             )
-            ai_raw, provider_used, model_used = await call_connected_model(
+            bp_raw, provider_used, model_used = await call_connected_model(
                 req.provider,
                 req.model or "",
-                sys_prompt,
-                user_msg,
+                bp_sys,
+                bp_user,
                 user,
                 media_parts=media_parts,
                 reference_ids=req.reference_ids,
             )
-            if provider_used == "zuppo_local" or not ai_raw:
+            blueprint = None
+            if provider_used != "zuppo_local" and bp_raw:
+                try:
+                    blueprint = normalize_blueprint(
+                        bp_raw,
+                        story_text=effective_story,
+                        instructions=effective_instr,
+                        lang=lang,
+                        target_duration=clamped_target_dur,
+                    )
+                except Exception:
+                    blueprint = None
+
+            if blueprint is None:
+                # Fallback if Stage 1 could not complete on cloud model
                 spec = generate_local_story_spec(
                     effective_story,
                     instructions=effective_instr,
@@ -3461,17 +3482,144 @@ async def api_studio_generate(
                     run_id=run_id,
                     aspect_ratio=aspect_ratio,
                 )
+                if req.provider != "zuppo_local":
+                    vr = dict(spec.get("validationReport") or {})
+                    warns = list(vr.get("warnings") or [])
+                    warns.append("Cloud model did not return a valid Story Blueprint; fell back to Zero-API engine.")
+                    vr["warnings"] = warns
+                    vr["note"] = " ".join(warns)
+                    spec["validationReport"] = vr
                 provider_used = "zuppo_local"
                 model_used = "zuppo-story-unlimited"
             else:
-                spec = normalize_and_validate_spec(
-                    ai_raw,
+                # Stage 2: Scene Generation from Locked Blueprint
+                sc_sys, sc_user = build_scenes_from_blueprint_prompt(
+                    blueprint,
                     lang=lang,
                     handle=handle,
-                    run_id=run_id,
-                    aspect_ratio=aspect_ratio,
-                    target_duration=clamped_target_dur,
+                    has_media=bool(media_parts),
                 )
+                ai_raw, sc_prov, sc_model = await call_connected_model(
+                    req.provider,
+                    req.model or "",
+                    sc_sys,
+                    sc_user,
+                    user,
+                    media_parts=media_parts,
+                    reference_ids=req.reference_ids,
+                )
+                if sc_prov != "zuppo_local" and ai_raw:
+                    provider_used = sc_prov
+                    model_used = sc_model
+                    spec = normalize_and_validate_spec(
+                        ai_raw,
+                        lang=lang,
+                        handle=handle,
+                        run_id=run_id,
+                        aspect_ratio=aspect_ratio,
+                        target_duration=blueprint.get("totalDuration") or clamped_target_dur,
+                        blueprint=blueprint,
+                        subtitle_enabled=bool(blueprint.get("subtitleEnabled", True)),
+                        instructions=effective_instr,
+                    )
+                    report = validate_story_spec(spec, blueprint=blueprint, story_text=effective_story, instructions=effective_instr)
+                    if not report["passed"]:
+                        failed_checks = [ch for ch in report["checks"] if not ch["passed"]]
+                        rep_sys, rep_user = build_scene_repair_llm_prompt(blueprint, spec, failed_checks)
+                        rep_raw, rep_prov, _rep_m = await call_connected_model(
+                            req.provider,
+                            req.model or "",
+                            rep_sys,
+                            rep_user,
+                            user,
+                        )
+                        if rep_prov != "zuppo_local" and rep_raw:
+                            spec = normalize_and_validate_spec(
+                                rep_raw,
+                                lang=lang,
+                                handle=handle,
+                                run_id=run_id,
+                                aspect_ratio=aspect_ratio,
+                                target_duration=blueprint.get("totalDuration") or clamped_target_dur,
+                                blueprint=blueprint,
+                                subtitle_enabled=bool(blueprint.get("subtitleEnabled", True)),
+                                instructions=effective_instr,
+                            )
+                    spec = repair_invalid_scenes_in_spec(spec, blueprint=blueprint, instructions=effective_instr)
+                else:
+                    # Compile locked LLM StoryBlueprint deterministically into procedural scenes
+                    bp_clips = [
+                        {
+                            "uid": f"c_{sc['sceneIndex']}",
+                            "sceneType": sc["sceneType"],
+                            "title": sc["title"],
+                            "locationId": sc["locationId"],
+                            "srcStart": 0.0,
+                            "srcDuration": sc["duration"],
+                            "speed": 1.0,
+                            "zoom": 1.08 if sc["cameraMove"] == "zoomIn" else 1.0,
+                            "cameraMove": sc["cameraMove"],
+                            "transition": sc["transition"],
+                            "env": sc["env"],
+                            "char1": sc["presentCharacters"][0] if sc["presentCharacters"] else "char1",
+                            "char2": sc["presentCharacters"][1] if len(sc["presentCharacters"]) > 1 else None,
+                            "pose": sc["pose"],
+                            "emotion": sc["emotion"],
+                            "prop": sc["prop"],
+                            "pose2": sc["pose2"],
+                            "emotion2": sc["emotion2"],
+                            "prop2": sc["prop2"],
+                            "move": sc["move"],
+                            "move2": sc["move2"],
+                        }
+                        for sc in blueprint["scenes"]
+                    ]
+                    bp_beats = []
+                    bp_tts = []
+                    bp_sfx = []
+                    t_cur = 0.0
+                    for sc in blueprint["scenes"]:
+                        st = t_cur
+                        en = round(t_cur + sc["duration"], 3)
+                        subs = sc["subtitles"]
+                        bp_beats.append({
+                            "uid": f"b_{sc['sceneIndex']}",
+                            "clipIndex": sc["sceneIndex"],
+                            "speaker": sc["speaker"],
+                            "start": st,
+                            "end": en,
+                            "hinglish": subs["hinglish"],
+                            "hindi": subs["hindi"],
+                            "english": subs["english"],
+                        })
+                        bp_tts.append({
+                            "start": st,
+                            "end": en,
+                            "speaker": sc["speaker"],
+                            "text": sc["narration"] or subs.get(lang) or subs["hinglish"],
+                        })
+                        bp_sfx.append({"at": round(st + 0.35, 3), "type": sc.get("sfx") or "ting"})
+                        t_cur = en
+                    spec = normalize_and_validate_spec(
+                        {
+                            "title": blueprint["title"],
+                            "characters": blueprint["characters"],
+                            "clips": bp_clips,
+                            "beats": bp_beats,
+                            "ttsSegments": bp_tts,
+                            "sfx": bp_sfx,
+                            "subtitleEnabled": blueprint["subtitleEnabled"],
+                        },
+                        lang=lang,
+                        handle=handle,
+                        run_id=run_id,
+                        aspect_ratio=aspect_ratio,
+                        target_duration=blueprint.get("totalDuration") or clamped_target_dur,
+                        blueprint=blueprint,
+                        subtitle_enabled=bool(blueprint.get("subtitleEnabled", True)),
+                        instructions=effective_instr,
+                    )
+                    spec = repair_invalid_scenes_in_spec(spec, blueprint=blueprint, instructions=effective_instr)
 
     compiled_js = compile_runner_js(spec)
 
@@ -3494,6 +3642,7 @@ async def api_studio_generate(
         "owner": user["email"],
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "audio_file": None,
+        "validation_report": spec.get("validationReport") or {},
     }
     (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     quota = increment_user_generation_quota(user)
@@ -3509,6 +3658,7 @@ async def api_studio_generate(
         "provider": provider_used,
         "model": model_used,
         "quota": quota,
+        "validation_report": meta["validation_report"],
         "preview_url": f"/preview/{run_id}",
     }
 
