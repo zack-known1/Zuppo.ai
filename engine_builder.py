@@ -360,35 +360,46 @@ def build_llm_story_prompt(
     )
     lang_label = {"hinglish": "Hinglish (Roman Hindi)", "hindi": "Hindi (Devanagari)", "english": "English"}.get(lang, "Hinglish")
 
-    render_field_spec = ""
-    if has_media:
-        render_field_spec = (
-            ',\n  "renderScenesJs": "optional Canvas 2D JS ONLY if visual cloning cannot be expressed via env/pose/prop/colors (use ctx, lt, clipSrcDur, CHARACTERS, drawCartoonTree, drawFluffyCloud, drawChakuKnife, drawKulhadiAxe, drawCharacterActor, drawZuppoWatermark only; never use window/document/fetch/eval)"'
-        )
+    system_prompt = f"""You are a strict Tampermonkey-v38 Video Script Compiler for a 360x640 Canvas 2D studio engine.
+Output ONLY valid JSON (no markdown, no code fences).
+You MUST generate expressive `renderScenesJs` Canvas 2D code + structured `characters`, `clips`, `beats`, and `sfx` so every scene shows the EXACT story location, props, character species/looks, and smooth movement (`lt`, `clipSrcDur`, `lerp`).
 
-    system_prompt = f"""You are a compact Tampermonkey-v38 Video Story Compiler. Output ONLY valid JSON (no markdown, no code fences).
-Use the compact JSON schema below so tokens stay minimal; our engine compiles it directly into Tampermonkey Canvas 2D animation + synced voice/SFX + subtitles.
+Available JS helpers inside `renderSceneByType(ctx, sceneType, lt, clipSrcDur, zoom)`:
+- `ctx` (360x640 CanvasRenderingContext2D), `lt` (0..clipSrcDur), `clipSrcDur`, `CHARACTERS`, `lerp(a, b, f)`
+- `drawOfficeDeskAndChair(ctx, deskX, floorY)` (draws office chair, boss wooden desk, laptop, resume stack)
+- `drawTeaStall(ctx, stallX, floorY, lt)` (draws tea stall awning, counter, kettle, steaming cups)
+- `drawCartoonTree(ctx, x, groundY, scale)`, `drawFluffyCloud(ctx, x, y, scale)`
+- `drawChakuKnife(ctx, x, y, angle, scale)`, `drawKulhadiAxe(ctx, x, y, angle, scale)`
+- `drawCharacterActor(ctx, CHARACTERS.id, {{ x, y, facing, scale, pose, emotion, sitting, holdBag, holdRose, holdProp, activeAction }}, lt)`
+  - `pose`: 'idle'|'walk'|'run'|'waveBye'|'cheer'|'point'|'think'|'sleepWave'|'chakuSaw'|'kulhadiChop'|'bothWeapons'
+  - `emotion`: 'happy'|'sad'|'crying'
+  - `holdProp`: null|'paper'|'resume'|'cup'|'chai'|'lamp'|'coin'|'book'|'stick'
+- `drawZuppoWatermark(ctx, 180, 584)` (MUST be called at end of every scene branch)
 
-Allowed enum values:
-- env: "day" | "forest" | "river" | "village" | "sunset" | "night" | "city" | "rain" | "temple" | "palace" | "home"
-- pose / pose2: "idle" | "walk" | "chakuSaw" | "kulhadiChop" | "bothWeapons" | "waveBye" | "cheer" | "point" | "think" | "sleepWave"
-- emotion / emotion2: "happy" | "sad" | "crying"
-- prop / prop2: null | "lamp" | "coin" | "book" | "stick" | "knife" | "axe" | "rose" | "bag"
-- sfx.type: "knifeScrape" | "ting" | "axeChop" | "heartBreak" | "nightChime" | "sparkle" | "splash" | "cheer" | "whoosh"
+Character fields:
+`id, name, species ('human'|'monkey'|'bear'|'dog'|'cat'), skin, skinShade, hair, top, topShade, hem, bodyW (14-24), headR (18-25), hasTie (bool), moustache (bool), apronWear (bool), hasBun (bool), hasGlasses (bool), hasCrown (bool), hasHat (bool), hasBeard (bool), voiceHz (140-250)`
+Allowed `sfx.type`: `'knifeScrape'|'ting'|'axeChop'|'heartBreak'|'nightChime'|'sparkle'|'splash'|'cheer'|'whoosh'`
 
-Exact compact JSON schema:
+Rules for `renderScenesJs`:
+- Write ONLY `if (sceneType === '...') {{ ... }} else if (...) {{ ... }} else {{ renderSafeFallbackScene(ctx, sceneType, lt); }}` covering every clip's `sceneType`.
+- Draw the REAL scene location (office room with walls/window/desk/chair, street, tea stall, house, forest, etc.) — NEVER leave a generic tree background for indoor/office/city stories!
+- Animate character positions & actions smoothly using `lt` and `lerp` (walking in, running/panting, placing resume on desk, sitting on chair, reacting!).
+- NEVER use `window`, `document`, `fetch`, `eval`, `Function`, `import`, `require`.
+
+Exact JSON schema:
 {{
   "title": "Short title",
   "characters": {{
-    "char1": {{"id":"char1","name":"Name","skin":"#f2b880","skinShade":"#dc995d","hair":"#1a1412","top":"#38bdf8","topShade":"#0284c7","hem":"#1e293b","bodyW":18,"headR":22,"moustache":false,"apronWear":false,"hasBun":false,"hasGlasses":false,"hasCrown":false,"hasHat":false,"hasBeard":false,"voiceHz":180}}
+    "char1": {{"id":"char1","name":"Name","species":"human","skin":"#f2b880","skinShade":"#dc995d","hair":"#1a1412","top":"#38bdf8","topShade":"#0284c7","hem":"#1e293b","bodyW":18,"headR":22,"hasTie":false,"moustache":false,"hasBun":false,"hasGlasses":false,"hasCrown":false,"hasHat":false,"hasBeard":false,"voiceHz":180}}
   }},
   "clips": [
-    {{"uid":"c_1","sceneType":"sc_1","title":"SCENE 1","srcDuration":4.0,"speed":1.0,"zoom":1.0,"env":"village","char1":"char1","char2":"char2","pose":"walk","emotion":"happy","prop":null,"pose2":"waveBye","emotion2":"happy","prop2":null}}
+    {{"uid":"c_1","sceneType":"sc_1","title":"SCENE 1","srcDuration":4.5,"speed":1.0,"zoom":1.0,"env":"office","char1":"char1","char2":"char2","move":"enterLeft","pose":"walk","emotion":"happy","prop":"paper","pose2":"idle","emotion2":"happy","prop2":null}}
   ],
   "beats": [
-    {{"uid":"b_1","clipIndex":1,"start":0.0,"end":4.0,"speaker":"char1","hinglish":"...","hindi":"...","english":"..."}}
+    {{"uid":"b_1","clipIndex":1,"start":0.0,"end":4.5,"speaker":"char1","hinglish":"...","hindi":"...","english":"..."}}
   ],
-  "sfx": [{{"at":0.5,"type":"ting"}}]{render_field_spec}
+  "sfx": [{{"at":0.5,"type":"ting"}}],
+  "renderScenesJs": "if (sceneType === 'sc_1') {{ ... drawZuppoWatermark(ctx, 180, 584); }} else {{ renderSafeFallbackScene(ctx, sceneType, lt); }}"
 }}"""
 
     instr_clean = (instructions or "").strip()
@@ -431,9 +442,13 @@ Return ONLY valid JSON."""
 
 
 def _sanitize_character(cid: str, raw: dict[str, Any]) -> dict[str, Any]:
+    species = str(raw.get("species") or "human").strip().lower()
+    if species not in {"human", "monkey", "bear", "dog", "cat"}:
+        species = "human"
     return {
         "id": cid,
         "name": str(raw.get("name") or cid)[:40],
+        "species": species,
         "skin": str(raw.get("skin") or "#f2b880"),
         "skinShade": str(raw.get("skinShade") or "#dc995d"),
         "hair": str(raw.get("hair") or "#1a1412"),
@@ -445,6 +460,7 @@ def _sanitize_character(cid: str, raw: dict[str, Any]) -> dict[str, Any]:
         "outline": str(raw.get("outline") or "#14100c"),
         "bodyW": max(13.0, min(26.0, float(raw.get("bodyW") or 18))),
         "headR": max(18.0, min(26.0, float(raw.get("headR") or 22))),
+        "hasTie": bool(raw.get("hasTie", False)),
         "moustache": bool(raw.get("moustache", False)),
         "apronWear": bool(raw.get("apronWear", False)),
         "hasBun": bool(raw.get("hasBun", False)),
@@ -457,7 +473,7 @@ def _sanitize_character(cid: str, raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: dict[str, Any]) -> str:
-    """Deterministic rich Canvas 2D renderer compiled from compact clip descriptors (saves ~80% AI tokens)."""
+    """Rich procedural Canvas 2D renderer supporting indoor offices, tea stalls, homes, streets, nature, and character movement."""
     char_keys = list(characters.keys()) or ["char1"]
     default_c1 = char_keys[0]
     default_c2 = char_keys[1] if len(char_keys) > 1 else None
@@ -472,7 +488,10 @@ def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: di
         "rain": ("#334155", "#64748b", "#2d5a36", False, True, False, "none"),
         "temple": ("#f97316", "#fed7aa", "#65a30d", False, False, False, "temple"),
         "palace": ("#7c3aed", "#ddd6fe", "#4d7c0f", False, False, False, "palace"),
-        "home": ("#60a5fa", "#dbeafe", "#64748b", True, False, False, "home"),
+        "home": ("#fef3c7", "#fde68a", "#b45309", False, False, False, "home"),
+        "office": ("#cbd5e1", "#e2e8f0", "#94a3b8", False, False, False, "office"),
+        "chai_stall": ("#38bdf8", "#bae6fd", "#475569", False, False, False, "chai_stall"),
+        "school": ("#fef9c3", "#fef08a", "#94a3b8", False, False, False, "school"),
     }
     fallback_envs = ["village", "forest", "river", "sunset", "night"]
     default_poses = ["walk", "kulhadiChop", "think", "point", "cheer"]
@@ -507,75 +526,148 @@ def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: di
         pose2 = str(clip.get("pose2") or ("cheer" if idx == len(clips) - 1 else "waveBye"))
         emo2 = str(clip.get("emotion2") or "happy")
         prop2 = clip.get("prop2")
+        move1 = str(clip.get("move") or ("enterLeft" if pose1 in {"walk", "run"} else "idle"))
+        move2 = str(clip.get("move2") or ("enterRight" if pose2 in {"walk", "run"} else "idle"))
+
         prop_js = ""
         if prop1 == "knife":
             prop_js = "drawChakuKnife(ctx, 185, 318 + Math.sin(lt * 4) * 5, -0.35 + Math.sin(lt * 5) * 0.25, 1.05);"
         elif prop1 == "axe":
             prop_js = "drawKulhadiAxe(ctx, 192, 312 + Math.sin(lt * 5) * 6, -0.4 + Math.sin(lt * 6) * 0.35, 1.05);"
-        hold_prop1 = prop1 if prop1 in {"lamp", "coin", "book", "stick"} else None
-        hold_prop2 = prop2 if prop2 in {"lamp", "coin", "book", "stick"} else None
+        hold_prop1 = prop1 if prop1 in {"lamp", "coin", "book", "stick", "paper", "resume", "cup", "chai"} else None
+        hold_prop2 = prop2 if prop2 in {"lamp", "coin", "book", "stick", "paper", "resume", "cup", "chai"} else None
         hold_rose1 = "true" if prop1 == "rose" else "false"
         hold_bag1 = "true" if prop1 == "bag" else "false"
         hold_rose2 = "true" if prop2 == "rose" else "false"
         hold_bag2 = "true" if prop2 == "bag" else "false"
         is_sleep1 = "true" if pose1 == "sleepWave" else "false"
         is_sleep2 = "true" if pose2 == "sleepWave" else "false"
+        sit1 = "true" if move1 == "sit" else "false"
+        sit2 = "true" if move2 == "sit" else "false"
 
-        arch_js = ""
-        if has_hut:
-            arch_js = (
-                "ctx.fillStyle='#fef3c7';ctx.fillRect(24,272,72,62);"
-                "ctx.fillStyle='#b45309';ctx.beginPath();ctx.moveTo(16,272);ctx.lineTo(60,236);ctx.lineTo(104,272);ctx.closePath();ctx.fill();"
-                "ctx.fillStyle='#78350f';ctx.fillRect(50,302,18,32);"
-            )
-        elif arch_type == "temple":
-            arch_js = (
-                "ctx.fillStyle='#fde68a';ctx.strokeStyle='#090d16';ctx.lineWidth=2;ctx.fillRect(24,270,76,66);ctx.strokeRect(24,270,76,66);"
-                "ctx.fillStyle='#ea580c';ctx.beginPath();ctx.moveTo(20,270);ctx.lineTo(62,216);ctx.lineTo(104,270);ctx.closePath();ctx.fill();ctx.stroke();"
-                "ctx.fillStyle='#facc15';ctx.fillRect(60,202,4,16);"
-            )
-        elif arch_type == "palace":
-            arch_js = (
-                "ctx.fillStyle='#fef08a';ctx.strokeStyle='#090d16';ctx.lineWidth=2;ctx.fillRect(16,256,96,80);ctx.strokeRect(16,256,96,80);"
-                "ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(64,256,28,Math.PI,0);ctx.fill();ctx.stroke();"
-                "ctx.fillStyle='#78350f';ctx.fillRect(52,296,24,40);"
-            )
-        elif arch_type == "city":
-            arch_js = (
-                "ctx.fillStyle='#334155';ctx.fillRect(12,215,48,125);ctx.fillRect(272,235,64,105);"
-                "ctx.fillStyle='#fde047';for(let wy=230;wy<315;wy+=22){ctx.fillRect(22,wy,10,12);ctx.fillRect(40,wy,10,12);ctx.fillRect(284,wy+15,12,12);}"
-            )
+        is_indoor = arch_type in {"office", "home", "school"}
+        base_x1 = 122 if c2 else 175
+        base_x2 = 248
+        if arch_type == "office":
+            base_x1 = 124
+            base_x2 = 258
 
-        water_js = ""
-        if has_water:
-            water_js = (
-                "ctx.fillStyle='#0284c7';ctx.fillRect(0,405,360,235);"
-                "ctx.strokeStyle='rgba(255,255,255,0.45)';ctx.lineWidth=2;"
-                "for(let i=0;i<5;i++){const rx=(30+i*75+(lt*22))%340;ctx.beginPath();ctx.moveTo(rx,430+i*24);ctx.lineTo(rx+28,430+i*24);ctx.stroke();}"
+        if move1 == "enterLeft":
+            x1_expr = f"lerp(34, {base_x1}, Math.min(1, lt / Math.max(0.8, clipSrcDur * 0.45)))"
+        elif move1 == "enterRight":
+            x1_expr = f"lerp(326, {base_x1}, Math.min(1, lt / Math.max(0.8, clipSrcDur * 0.45)))"
+        elif move1 == "walkAcross":
+            x1_expr = "lerp(60, 290, Math.min(1, lt / Math.max(0.8, clipSrcDur)))"
+        elif move1 == "sit":
+            x1_expr = str(base_x1)
+        else:
+            x1_expr = f"{base_x1} + Math.sin(lt * 1.4) * 5"
+
+        if move2 == "enterRight":
+            x2_expr = f"lerp(328, {base_x2}, Math.min(1, lt / Math.max(0.8, clipSrcDur * 0.45)))"
+        elif move2 == "enterLeft":
+            x2_expr = f"lerp(34, {base_x2}, Math.min(1, lt / Math.max(0.8, clipSrcDur * 0.45)))"
+        elif move2 == "sit":
+            x2_expr = str(base_x2)
+        else:
+            x2_expr = f"{base_x2} + Math.cos(lt * 1.3) * 4"
+
+        y1_expr = "396 - Math.abs(Math.sin(lt * 7)) * 12" if move1 == "jump" else ("408" if is_indoor else "392")
+        y2_expr = "408" if is_indoor else "396"
+
+        if arch_type == "office":
+            scene_bg_js = f"""
+            ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, 0, 360, 370);
+            ctx.fillStyle = '#94a3b8'; ctx.fillRect(0, 365, 360, 275);
+            ctx.fillStyle = '#cbd5e1'; ctx.fillRect(0, 355, 360, 12);
+            // Glass office window with city skyline
+            ctx.fillStyle = '#bae6fd'; ctx.strokeStyle = '#334155'; ctx.lineWidth = 4;
+            ctx.fillRect(36, 96, 175, 130); ctx.strokeRect(36, 96, 175, 130);
+            ctx.fillStyle = '#64748b'; ctx.fillRect(52, 166, 26, 58); ctx.fillRect(92, 146, 32, 78); ctx.fillRect(142, 160, 28, 64);
+            ctx.strokeStyle = '#334155'; ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.moveTo(123, 96); ctx.lineTo(123, 226); ctx.stroke();
+            // Wall clock
+            ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 2.5;
+            ctx.beginPath(); ctx.arc(286, 135, 22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(286, 135); ctx.lineTo(286, 120); ctx.moveTo(286, 135); ctx.lineTo(298, 138); ctx.stroke();
+            // Boss Desk & Chair
+            drawOfficeDeskAndChair(ctx, 185, 412);"""
+        elif arch_type == "chai_stall":
+            scene_bg_js = f"""
+            const sky = ctx.createLinearGradient(0, 0, 0, 345);
+            sky.addColorStop(0, {json.dumps(sky_top)}); sky.addColorStop(1, {json.dumps(sky_bot)});
+            ctx.fillStyle = sky; ctx.fillRect(0, 0, 360, 345);
+            drawFluffyCloud(ctx, 68 + (lt * 8) % 50, 90, 0.95);
+            drawFluffyCloud(ctx, 258 - (lt * 5) % 30, 118, 0.82);
+            ctx.fillStyle = '#334155'; ctx.fillRect(10, 200, 56, 145); ctx.fillRect(285, 220, 62, 125);
+            ctx.fillStyle = '#475569'; ctx.fillRect(0, 340, 360, 300);
+            ctx.fillStyle = '#ffffff'; for (let rx = 20; rx < 340; rx += 64) ctx.fillRect(rx, 465, 32, 6);
+            drawTeaStall(ctx, 240, 412, lt);"""
+        elif arch_type == "home":
+            scene_bg_js = """
+            ctx.fillStyle = '#fef3c7'; ctx.fillRect(0, 0, 360, 370);
+            ctx.fillStyle = '#b45309'; ctx.fillRect(0, 365, 360, 275);
+            ctx.fillStyle = '#bae6fd'; ctx.strokeStyle = '#78350f'; ctx.lineWidth = 4;
+            ctx.fillRect(130, 108, 100, 105); ctx.strokeRect(130, 108, 100, 105);
+            ctx.beginPath(); ctx.moveTo(180, 108); ctx.lineTo(180, 213); ctx.moveTo(130, 160); ctx.lineTo(230, 160); ctx.stroke();
+            ctx.fillStyle = '#92400e'; ctx.fillRect(25, 255, 68, 110); ctx.strokeRect(25, 255, 68, 110);"""
+        elif arch_type == "school":
+            scene_bg_js = """
+            ctx.fillStyle = '#fef9c3'; ctx.fillRect(0, 0, 360, 370);
+            ctx.fillStyle = '#94a3b8'; ctx.fillRect(0, 365, 360, 275);
+            ctx.fillStyle = '#14532d'; ctx.strokeStyle = '#78350f'; ctx.lineWidth = 5;
+            ctx.fillRect(45, 96, 270, 130); ctx.strokeRect(45, 96, 270, 130);
+            ctx.fillStyle = '#f8fafc'; ctx.font = '700 14px sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText('A B C  •  1 + 1 = 2', 180, 165);"""
+        else:
+            arch_js = ""
+            if has_hut:
+                arch_js = (
+                    "ctx.fillStyle='#fef3c7';ctx.fillRect(24,272,72,62);"
+                    "ctx.fillStyle='#b45309';ctx.beginPath();ctx.moveTo(16,272);ctx.lineTo(60,236);ctx.lineTo(104,272);ctx.closePath();ctx.fill();"
+                    "ctx.fillStyle='#78350f';ctx.fillRect(50,302,18,32);"
+                )
+            elif arch_type == "temple":
+                arch_js = (
+                    "ctx.fillStyle='#fde68a';ctx.strokeStyle='#090d16';ctx.lineWidth=2;ctx.fillRect(24,270,76,66);ctx.strokeRect(24,270,76,66);"
+                    "ctx.fillStyle='#ea580c';ctx.beginPath();ctx.moveTo(20,270);ctx.lineTo(62,216);ctx.lineTo(104,270);ctx.closePath();ctx.fill();ctx.stroke();"
+                    "ctx.fillStyle='#facc15';ctx.fillRect(60,202,4,16);"
+                )
+            elif arch_type == "palace":
+                arch_js = (
+                    "ctx.fillStyle='#fef08a';ctx.strokeStyle='#090d16';ctx.lineWidth=2;ctx.fillRect(16,256,96,80);ctx.strokeRect(16,256,96,80);"
+                    "ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(64,256,28,Math.PI,0);ctx.fill();ctx.stroke();"
+                    "ctx.fillStyle='#78350f';ctx.fillRect(52,296,24,40);"
+                )
+            elif arch_type == "city":
+                arch_js = (
+                    "ctx.fillStyle='#334155';ctx.fillRect(12,215,48,125);ctx.fillRect(272,235,64,105);"
+                    "ctx.fillStyle='#fde047';for(let wy=230;wy<315;wy+=22){ctx.fillRect(22,wy,10,12);ctx.fillRect(40,wy,10,12);ctx.fillRect(284,wy+15,12,12);}"
+                )
+            water_js = ""
+            if has_water:
+                water_js = (
+                    "ctx.fillStyle='#0284c7';ctx.fillRect(0,405,360,235);"
+                    "ctx.strokeStyle='rgba(255,255,255,0.45)';ctx.lineWidth=2;"
+                    "for(let i=0;i<5;i++){const rx=(30+i*75+(lt*22))%340;ctx.beginPath();ctx.moveTo(rx,430+i*24);ctx.lineTo(rx+28,430+i*24);ctx.stroke();}"
+                )
+            rain_js = ""
+            if env == "rain":
+                rain_js = (
+                    "ctx.strokeStyle='rgba(186,230,253,0.55)';ctx.lineWidth=1.5;"
+                    "for(let r=0;r<16;r++){const rx=(r*29)%360;const ry=((r*47+lt*220)%360);ctx.beginPath();ctx.moveTo(rx,ry);ctx.lineTo(rx-4,ry+14);ctx.stroke();}"
+                )
+            sky_body = (
+                "ctx.fillStyle='#fde68a';ctx.beginPath();ctx.arc(285,112,28,0,Math.PI*2);ctx.fill();"
+                "ctx.fillStyle='#0f172a';ctx.beginPath();ctx.arc(296,104,24,0,Math.PI*2);ctx.fill();"
+                "ctx.fillStyle='#ffffff';[[44,76],[110,118],[180,68],[230,104]].forEach(([sx,sy])=>{ctx.beginPath();ctx.arc(sx,sy,1.5,0,Math.PI*2);ctx.fill();});"
+                if is_night else
+                "const sunG=ctx.createRadialGradient(285,120,8,285,120,56);sunG.addColorStop(0,'#fef08a');sunG.addColorStop(1,'rgba(254,240,138,0)');"
+                "ctx.fillStyle=sunG;ctx.beginPath();ctx.arc(285,120,56,0,Math.PI*2);ctx.fill();"
+                "drawFluffyCloud(ctx,68+(lt*8)%50,90,0.95);drawFluffyCloud(ctx,258-(lt*5)%30,118,0.82);"
             )
-        rain_js = ""
-        if env == "rain":
-            rain_js = (
-                "ctx.strokeStyle='rgba(186,230,253,0.55)';ctx.lineWidth=1.5;"
-                "for(let r=0;r<16;r++){const rx=(r*29)%360;const ry=((r*47+lt*220)%360);ctx.beginPath();ctx.moveTo(rx,ry);ctx.lineTo(rx-4,ry+14);ctx.stroke();}"
-            )
-        sky_body = (
-            "ctx.fillStyle='#fde68a';ctx.beginPath();ctx.arc(285,112,28,0,Math.PI*2);ctx.fill();"
-            "ctx.fillStyle='#0f172a';ctx.beginPath();ctx.arc(296,104,24,0,Math.PI*2);ctx.fill();"
-            "ctx.fillStyle='#ffffff';[[44,76],[110,118],[180,68],[230,104]].forEach(([sx,sy])=>{ctx.beginPath();ctx.arc(sx,sy,1.5,0,Math.PI*2);ctx.fill();});"
-            if is_night else
-            "const sunG=ctx.createRadialGradient(285,120,8,285,120,56);sunG.addColorStop(0,'#fef08a');sunG.addColorStop(1,'rgba(254,240,138,0)');"
-            "ctx.fillStyle=sunG;ctx.beginPath();ctx.arc(285,120,56,0,Math.PI*2);ctx.fill();"
-            "drawFluffyCloud(ctx,68+(lt*8)%50,90,0.95);drawFluffyCloud(ctx,258-(lt*5)%30,118,0.82);"
-        )
-        char2_draw = (
-            f"drawCharacterActor(ctx, CHARACTERS[{json.dumps(c2)}], {{ x: 238, y: 396, facing: -1, scale: 1.02, pose: {json.dumps(pose2)}, emotion: {json.dumps(emo2)}, holdProp: {json.dumps(hold_prop2)}, holdRose: {hold_rose2}, holdBag: {hold_bag2}, isSleeping: {is_sleep2}, activeAction: true }}, lt);"
-            if c2 else ""
-        )
-        x1 = 132 if c2 else "152 + Math.sin(lt * 1.4) * 16"
-        kw = "if" if not branches else "else if"
-        branches.append(
-            f"""{kw} (sceneType === {json.dumps(st)}) {{
+            trees_js = "" if arch_type == "city" else "drawCartoonTree(ctx, 48, 354, 0.72); drawCartoonTree(ctx, 276, 408, 1.2);"
+            scene_bg_js = f"""
             const sky = ctx.createLinearGradient(0, 0, 0, 345);
             sky.addColorStop(0, {json.dumps(sky_top)});
             sky.addColorStop(1, {json.dumps(sky_bot)});
@@ -589,10 +681,18 @@ def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: di
             ctx.closePath(); ctx.fill();
             {water_js}
             {rain_js}
-            drawCartoonTree(ctx, 48, 354, 0.72);
-            drawCartoonTree(ctx, 276, 408, 1.2);
+            {trees_js}"""
+
+        char2_draw = (
+            f"drawCharacterActor(ctx, CHARACTERS[{json.dumps(c2)}], {{ x: {x2_expr}, y: {y2_expr}, facing: -1, scale: 1.02, pose: {json.dumps(pose2)}, emotion: {json.dumps(emo2)}, sitting: {sit2}, holdProp: {json.dumps(hold_prop2)}, holdRose: {hold_rose2}, holdBag: {hold_bag2}, isSleeping: {is_sleep2}, activeAction: true }}, lt);"
+            if c2 else ""
+        )
+        kw = "if" if not branches else "else if"
+        branches.append(
+            f"""{kw} (sceneType === {json.dumps(st)}) {{
+            {scene_bg_js}
             {prop_js}
-            drawCharacterActor(ctx, CHARACTERS[{json.dumps(c1)}], {{ x: {x1}, y: 392, facing: 1, scale: 1.05, pose: {json.dumps(pose1)}, emotion: {json.dumps(emo1)}, holdProp: {json.dumps(hold_prop1)}, holdRose: {hold_rose1}, holdBag: {hold_bag1}, isSleeping: {is_sleep1}, activeAction: true }}, lt);
+            drawCharacterActor(ctx, CHARACTERS[{json.dumps(c1)}], {{ x: {x1_expr}, y: {y1_expr}, facing: 1, scale: 1.05, pose: {json.dumps(pose1)}, emotion: {json.dumps(emo1)}, sitting: {sit1}, holdProp: {json.dumps(hold_prop1)}, holdRose: {hold_rose1}, holdBag: {hold_bag1}, isSleeping: {is_sleep1}, activeAction: true }}, lt);
             {char2_draw}
             drawZuppoWatermark(ctx, 180, 584);
         }}"""
@@ -737,6 +837,8 @@ def normalize_and_validate_spec(
             "pose2": str(c.get("pose2") or ""),
             "emotion2": str(c.get("emotion2") or ""),
             "prop2": c.get("prop2"),
+            "move": str(c.get("move") or ""),
+            "move2": str(c.get("move2") or ""),
             "skyColor": c.get("skyColor"),
             "groundColor": c.get("groundColor"),
         })
@@ -1132,57 +1234,88 @@ def generate_local_story_spec(
                 raw_parts[longest_idx : longest_idx + 1] = [" ".join(words[:mid]), " ".join(words[mid:])]
 
     low_all = f"{raw_story.lower()} {instr_low}"
-    has_two = compose_mode or any(k in low_all for k in ("dost", "friend", "two", "pappu", "motu", "customer", "bhai", "queen", "spirit", "fairy", "pari", "she", "he ", "girl", "king", "raja", "villain", "ladke", "boys"))
-    char1_name = "Raju" if ("raju" in low_all or compose_mode) else "Hero"
-    if any(k in low_all for k in ("kisan", "woodcutter", "lakadhara", "farmer")):
-        char1_name = "Woodcutter"
-    elif "motu" in low_all:
-        char1_name = "Motu"
-    elif "ram" in low_all:
-        char1_name = "Ram"
-    elif "raja" in low_all or "king" in low_all:
-        char1_name = "King"
+    has_monkey = any(k in low_all for k in ("monkey", "bandar", "बंदर"))
+    has_boss = any(k in low_all for k in ("boss", "manager", "बॉस", "मैनेजर", "office", "ऑफिस"))
+    has_chai = any(k in low_all for k in ("chai", "tea", "tapri", "चाय"))
+    has_two = compose_mode or has_monkey or has_boss or any(k in low_all for k in ("dost", "friend", "two", "pappu", "motu", "customer", "bhai", "queen", "spirit", "fairy", "pari", "she", "he ", "girl", "king", "raja", "villain", "ladke", "boys", "आदमी", "सर"))
 
-    c1_top = "#ef4444" if "red" in instr_low or "laal" in instr_low else ("#facc15" if "yellow" in instr_low or "peela" in instr_low else ("#22c55e" if "green" in instr_low or "hara" in instr_low else "#38bdf8"))
-    c1_shade = "#b91c1c" if c1_top == "#ef4444" else ("#ca8a04" if c1_top == "#facc15" else ("#15803d" if c1_top == "#22c55e" else "#0284c7"))
+    if has_monkey:
+        char1_name = "Bandar"
+        c1_species = "monkey"
+        c1_top = "#854d0e"
+        c1_shade = "#713f12"
+    else:
+        c1_species = "human"
+        char1_name = "Raju" if ("raju" in low_all or compose_mode) else "Hero"
+        if any(k in low_all for k in ("kisan", "woodcutter", "lakadhara", "farmer", "किसान")):
+            char1_name = "Woodcutter"
+        elif "motu" in low_all:
+            char1_name = "Motu"
+        elif "ram" in low_all:
+            char1_name = "Ram"
+        elif "raja" in low_all or "king" in low_all or "राजा" in low_all:
+            char1_name = "King"
+        c1_top = "#ef4444" if "red" in instr_low or "laal" in instr_low else ("#facc15" if "yellow" in instr_low or "peela" in instr_low else ("#22c55e" if "green" in instr_low or "hara" in instr_low else "#38bdf8"))
+        c1_shade = "#b91c1c" if c1_top == "#ef4444" else ("#ca8a04" if c1_top == "#facc15" else ("#15803d" if c1_top == "#22c55e" else "#0284c7"))
 
     characters: dict[str, Any] = {
         "char1": {
             "id": "char1",
             "name": char1_name,
-            "skin": "#f2b880",
-            "skinShade": "#dc995d",
+            "species": c1_species,
+            "skin": "#fde68a" if c1_species == "monkey" else "#f2b880",
+            "skinShade": "#fcd34d" if c1_species == "monkey" else "#dc995d",
             "hair": "#1a1412",
             "top": c1_top,
             "topShade": c1_shade,
             "hem": "#1e293b",
-            "bodyW": 22 if any(k in instr_low for k in ("fat", "motu", "heavy")) else 18,
-            "headR": 22,
-            "moustache": any(k in low_all for k in ("kisan", "motu", "moustache", "mooch")),
-            "hasBeard": any(k in instr_low for k in ("beard", "dadhi", "baba", "saint", "rishi")),
-            "hasCrown": any(k in low_all for k in ("king", "raja", "crown", "prince")),
-            "hasGlasses": any(k in instr_low for k in ("glasses", "chashma", "specs")),
-            "hasHat": any(k in instr_low for k in ("hat", "cap", "topi")) or any(k in instr_low for k in ("sardi", "winter", "thand")),
-            "voiceHz": 172,
+            "bodyW": 15 if c1_species == "monkey" else (22 if any(k in instr_low for k in ("fat", "motu", "heavy")) else 18),
+            "headR": 19 if c1_species == "monkey" else 22,
+            "hasTie": False,
+            "moustache": False if c1_species == "monkey" else any(k in low_all for k in ("kisan", "motu", "moustache", "mooch")),
+            "hasBeard": False if c1_species == "monkey" else any(k in instr_low for k in ("beard", "dadhi", "baba", "saint", "rishi")),
+            "hasCrown": False if c1_species == "monkey" else any(k in low_all for k in ("king", "raja", "crown", "prince")),
+            "hasGlasses": False if c1_species == "monkey" else any(k in instr_low for k in ("glasses", "chashma", "specs")),
+            "hasHat": False if c1_species == "monkey" else (any(k in instr_low for k in ("hat", "cap", "topi")) or any(k in instr_low for k in ("sardi", "winter", "thand"))),
+            "voiceHz": 235 if c1_species == "monkey" else 172,
         }
     }
     if has_two and "solo" not in instr_low and "single character" not in instr_low:
-        is_fem = any(w in low_all for w in ("fairy", "pari", "girl", "she", "queen", "rani", "girlfriend"))
+        is_fem = (not has_boss) and any(w in low_all for w in ("fairy", "pari", "girl", "she", "queen", "rani", "girlfriend", "लड़की", "परी", "रानी"))
         characters["char2"] = {
             "id": "char2",
-            "name": "Spirit" if ("fairy" in low_all or "pari" in low_all) else ("Girl" if is_fem else "Pappu"),
+            "name": "Boss" if has_boss else ("Spirit" if ("fairy" in low_all or "pari" in low_all) else ("Girl" if is_fem else "Pappu")),
+            "species": "human",
             "skin": "#f4be86",
             "skinShade": "#dc9b5c",
             "hair": "#1a1412",
-            "top": "#f472b6" if is_fem else "#10b981",
-            "topShade": "#db2777" if is_fem else "#059669",
-            "hem": "#27272a",
+            "top": "#1e293b" if has_boss else ("#f472b6" if is_fem else "#10b981"),
+            "topShade": "#0f172a" if has_boss else ("#db2777" if is_fem else "#059669"),
+            "hem": "#0f172a" if has_boss else "#27272a",
+            "bodyW": 20 if has_boss else 17,
+            "headR": 22 if has_boss else 21,
+            "hasTie": has_boss,
+            "hasBun": is_fem,
+            "hasGlasses": has_boss,
+            "hasCrown": (not has_boss) and ("queen" in low_all or "rani" in low_all),
+            "hasHat": (not has_boss) and any(k in instr_low for k in ("sardi", "winter", "thand")),
+            "voiceHz": 152 if has_boss else 215,
+        }
+    if has_monkey and any(k in low_all for k in ("आदमी", "man", "candidate", "aadmi", "ladka", "boy")):
+        characters["char3"] = {
+            "id": "char3",
+            "name": "Candidate",
+            "species": "human",
+            "skin": "#e5a773",
+            "skinShade": "#cc8953",
+            "hair": "#1a1412",
+            "top": "#38bdf8",
+            "topShade": "#0284c7",
+            "hem": "#1e293b",
             "bodyW": 17,
             "headR": 21,
-            "hasBun": is_fem,
-            "hasCrown": "queen" in low_all or "rani" in low_all,
-            "hasHat": any(k in instr_low for k in ("sardi", "winter", "thand")),
-            "voiceHz": 215,
+            "hasTie": True,
+            "voiceHz": 190,
         }
 
     clips: list[dict[str, Any]] = []
@@ -1194,17 +1327,25 @@ def generate_local_story_spec(
     spd_hint = 1.25 if any(k in instr_low for k in ("fast", "tez")) else (0.85 if any(k in instr_low for k in ("slow", "dhima")) else 1.0)
     zoom_hint = 1.12 if any(k in instr_low for k in ("zoom", "close")) else 1.0
 
+    global_env = "office" if has_boss else ("chai_stall" if has_chai else None)
+
     for i, line in enumerate(raw_parts, start=1):
         seg_dur = round(max(2.0, desired_total * (len(line) / total_chars)), 2)
+        c1_id = "char1"
+        c2_id = "char2" if "char2" in characters else None
+        move1 = "idle"
+        move2 = "idle"
         if compose_mode and i - 1 < len(composed_scenes):
             sc_def = composed_scenes[i - 1]
-            env = sc_def["env"]
+            env = "chai_stall" if sc_def["env"] == "city" and has_chai else sc_def["env"]
             pose = sc_def["pose"]
             emotion = sc_def["emotion"]
             prop = sc_def["prop"]
             pose2 = sc_def["pose2"]
             emotion2 = sc_def["emotion2"]
             prop2 = sc_def["prop2"]
+            move1 = "enterLeft" if pose in {"walk", "run"} else "idle"
+            move2 = "enterRight" if pose2 in {"walk", "run"} else "idle"
             sc_title = sc_def["title"]
             sfx.append({"at": round(cur_t + 0.35, 2), "type": sc_def.get("sfx", "ting")})
             beat_hinglish = sc_def["hinglish"]
@@ -1213,22 +1354,30 @@ def generate_local_story_spec(
         else:
             sc_title = f"SCENE {i}"
             low = line.lower()
-            env = "village"
-            if any(w in low for w in ("river", "nadi", "water", "paani", "lake")):
+            env = global_env or "village"
+            if any(w in low for w in ("office", "ऑफिस", "टेबल", "कुर्सी", "मैनेजर", "रिज्यूमे", "desk", "chair", "boss")):
+                env = "office"
+            elif any(w in low for w in ("chai", "tea", "tapri", "चाय")):
+                env = "chai_stall"
+            elif any(w in low for w in ("school", "स्कूल", "class", "exam")):
+                env = "school"
+            elif any(w in low for w in ("home", "ghar", "घर", "room", "कमरा")):
+                env = "home"
+            elif any(w in low for w in ("river", "nadi", "water", "paani", "lake", "नदी", "पानी")):
                 env = "river"
-            elif any(w in low for w in ("forest", "jungle", "tree", "ped")):
+            elif any(w in low for w in ("forest", "jungle", "tree", "ped", "जंगल", "पेड़")):
                 env = "forest"
-            elif any(w in low for w in ("night", "raat", "moon", "sleep", "goodnight")):
+            elif any(w in low for w in ("night", "raat", "moon", "sleep", "goodnight", "रात")):
                 env = "night"
-            elif any(w in low for w in ("rain", "baarish", "storm")):
+            elif any(w in low for w in ("rain", "baarish", "storm", "बारिश")):
                 env = "rain"
-            elif any(w in low for w in ("evening", "sunset", "shaam")):
+            elif any(w in low for w in ("evening", "sunset", "shaam", "शाम")):
                 env = "sunset"
-            elif any(w in low for w in ("temple", "mandir")):
+            elif any(w in low for w in ("temple", "mandir", "मंदिर")):
                 env = "temple"
-            elif any(w in low for w in ("palace", "mahal", "kingdom")):
+            elif any(w in low for w in ("palace", "mahal", "kingdom", "महल")):
                 env = "palace"
-            elif any(w in low for w in ("city", "shop", "market", "stall", "chai")):
+            elif any(w in low for w in ("city", "shop", "market", "stall", "शहर", "दुकान")):
                 env = "city"
 
             pose = "walk" if i == 1 else ("cheer" if i == len(raw_parts) else "point")
@@ -1237,7 +1386,26 @@ def generate_local_story_spec(
             pose2 = "cheer" if i == len(raw_parts) else "waveBye"
             emotion2 = "happy"
             prop2 = None
-            if any(w in low for w in ("axe", "kulhadi", "cut", "tree")):
+
+            if any(w in low for w in ("आदमी", "हांफता", "सर", "man", "panting")) and "char3" in characters:
+                c1_id = "char3"
+                pose = "run"
+                move1 = "enterLeft"
+                prop = "paper"
+                emotion = "sad"
+                sfx.append({"at": round(cur_t + 0.3, 2), "type": "whoosh"})
+            elif any(w in low for w in ("रिज्यूमे", "टेबल", "कुर्सी", "resume", "desk", "chair")) and has_monkey:
+                c1_id = "char1"
+                pose = "point"
+                move1 = "sit" if ("कुर्सी" in low or "chair" in low) else "enterLeft"
+                prop = "paper"
+                sfx.append({"at": round(cur_t + 0.4, 2), "type": "ting"})
+            elif any(w in low for w in ("बॉस", "मैनेजर", "टैलेंट", "boss", "manager", "talent")) and "char2" in characters:
+                pose = "cheer"
+                pose2 = "point"
+                move1 = "jump" if has_monkey else "idle"
+                sfx.append({"at": round(cur_t + 0.4, 2), "type": "sparkle" if i < len(raw_parts) else "cheer"})
+            elif any(w in low for w in ("axe", "kulhadi", "cut", "tree")):
                 pose = "kulhadiChop"
                 prop = "axe"
                 sfx.append({"at": round(cur_t + 0.5, 2), "type": "axeChop"})
@@ -1245,7 +1413,7 @@ def generate_local_story_spec(
                 pose = "chakuSaw"
                 prop = "knife"
                 sfx.append({"at": round(cur_t + 0.4, 2), "type": "knifeScrape"})
-            elif any(w in low for w in ("cry", "rone", "sad", "heart", "broken", "lost", "fell", "gir")):
+            elif any(w in low for w in ("cry", "rone", "sad", "heart", "broken", "lost", "fell", "gir", "रो")):
                 emotion = "crying"
                 pose = "think"
                 emotion2 = "sad"
@@ -1277,19 +1445,21 @@ def generate_local_story_spec(
             "speed": spd_hint,
             "zoom": zoom_hint,
             "env": env,
-            "char1": "char1",
-            "char2": "char2" if "char2" in characters else None,
+            "char1": c1_id,
+            "char2": c2_id,
             "pose": pose,
             "emotion": emotion,
             "prop": prop,
             "pose2": pose2,
             "emotion2": emotion2,
             "prop2": prop2,
+            "move": move1,
+            "move2": move2,
         })
         beats.append({
             "uid": f"b_{i}",
             "clipIndex": i,
-            "speaker": "char1",
+            "speaker": c1_id,
             "start": round(cur_t, 2),
             "end": round(cur_t + seg_dur, 2),
             "hinglish": beat_hinglish,

@@ -3183,7 +3183,7 @@ async def _call_single_provider_with_key(
             return {
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": [{"role": "user", "parts": gp}],
-                "generationConfig": {"temperature": 0.35, "maxOutputTokens": 2800, "responseMimeType": "application/json"},
+                "generationConfig": {"temperature": 0.35, "maxOutputTokens": 4500, "responseMimeType": "application/json"},
             }
 
         try:
@@ -3219,7 +3219,7 @@ async def _call_single_provider_with_key(
                 },
                 json={
                     "model": use_model,
-                    "max_tokens": 2800,
+                    "max_tokens": 4500,
                     "temperature": 0.35,
                     "system": system_prompt,
                     "messages": [{"role": "user", "content": claude_content}],
@@ -3256,7 +3256,7 @@ async def _call_single_provider_with_key(
         payload = {
             "model": use_model,
             "temperature": 0.35,
-            "max_tokens": 2800,
+            "max_tokens": 4500,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": oai_user_content},

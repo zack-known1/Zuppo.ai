@@ -942,6 +942,66 @@
         ctx.restore();
     }
 
+    function drawOfficeDeskAndChair(ctx, deskX = 185, floorY = 415) {
+        ctx.save();
+        ctx.strokeStyle = '#090d16';
+        ctx.lineWidth = 2.2;
+        // Office chair (behind/beside desk)
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath(); ctx.roundRect(deskX - 78, floorY - 82, 34, 42, 6); ctx.fill(); ctx.stroke();
+        ctx.fillRect(deskX - 80, floorY - 42, 38, 9); ctx.strokeRect(deskX - 80, floorY - 42, 38, 9);
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(deskX - 63, floorY - 33, 5, 24);
+        ctx.fillRect(deskX - 76, floorY - 9, 30, 5);
+        // Wooden Boss Desk
+        ctx.fillStyle = '#92400e';
+        ctx.fillRect(deskX - 42, floorY - 52, 128, 12); ctx.strokeRect(deskX - 42, floorY - 52, 128, 12);
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(deskX - 34, floorY - 40, 14, 40); ctx.strokeRect(deskX - 34, floorY - 40, 14, 40);
+        ctx.fillRect(deskX + 64, floorY - 40, 14, 40); ctx.strokeRect(deskX + 64, floorY - 40, 14, 40);
+        ctx.fillRect(deskX - 20, floorY - 40, 84, 24); ctx.strokeRect(deskX - 20, floorY - 40, 84, 24);
+        // Laptop on desk
+        ctx.fillStyle = '#cbd5e1';
+        ctx.beginPath(); ctx.moveTo(deskX + 22, floorY - 52); ctx.lineTo(deskX + 34, floorY - 76); ctx.lineTo(deskX + 66, floorY - 76); ctx.lineTo(deskX + 54, floorY - 52); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath(); ctx.moveTo(deskX + 27, floorY - 55); ctx.lineTo(deskX + 36, floorY - 73); ctx.lineTo(deskX + 61, floorY - 73); ctx.lineTo(deskX + 52, floorY - 55); ctx.closePath(); ctx.fill();
+        // Resume paper stack on desk
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(deskX - 26, floorY - 58, 28, 6); ctx.strokeRect(deskX - 26, floorY - 58, 28, 6);
+        ctx.restore();
+    }
+
+    function drawTeaStall(ctx, stallX = 245, floorY = 410, lt = 0) {
+        ctx.save();
+        ctx.strokeStyle = '#090d16';
+        ctx.lineWidth = 2.2;
+        // Awning posts & striped canopy
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(stallX - 58, floorY - 135, 6, 135);
+        ctx.fillRect(stallX + 52, floorY - 135, 6, 135);
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath(); ctx.moveTo(stallX - 68, floorY - 135); ctx.lineTo(stallX + 68, floorY - 135); ctx.lineTo(stallX + 58, floorY - 110); ctx.lineTo(stallX - 58, floorY - 110); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        for (let sx = stallX - 48; sx < stallX + 48; sx += 24) ctx.fillRect(sx, floorY - 133, 12, 22);
+        // Counter
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(stallX - 60, floorY - 48, 120, 48); ctx.strokeRect(stallX - 60, floorY - 48, 120, 48);
+        // Tea kettle + steaming cups
+        ctx.fillStyle = '#94a3b8';
+        ctx.beginPath(); ctx.arc(stallX - 20, floorY - 58, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(stallX + 12, floorY - 60, 10, 12); ctx.strokeRect(stallX + 12, floorY - 60, 10, 12);
+        ctx.fillRect(stallX + 28, floorY - 60, 10, 12); ctx.strokeRect(stallX + 28, floorY - 60, 10, 12);
+        // Rising steam
+        ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+        ctx.lineWidth = 1.6;
+        for (let s = 0; s < 3; s++) {
+            const sy = floorY - 66 - ((lt * 18 + s * 8) % 20);
+            ctx.beginPath(); ctx.arc(stallX + 17 + s * 11, sy, 3, 0, Math.PI); ctx.stroke();
+        }
+        ctx.restore();
+    }
+
     function drawCharacterActor(ctx, idObj, opts, t) {
         const safeChar = idObj || Object.values(CHARACTERS)[0] || {
             skin: '#f2b880', skinShade: '#dc995d', hair: '#1a1412',
@@ -953,11 +1013,14 @@
             x = 180, y = 390, facing = 1, scale = 1.0,
             pose = 'idle', emotion = 'happy',
             isSleeping = false, holdBag = false, holdRose = false,
-            holdProp = null, activeAction = true
+            holdProp = null, activeAction = true, sitting = false
         } = opts || {};
 
-        const bodyW = safeChar.bodyW || 18;
-        const headR = safeChar.headR || 22;
+        const species = String(safeChar.species || 'human').toLowerCase();
+        const isMonkey = species === 'monkey';
+        const isAnimal = species !== 'human';
+        const bodyW = safeChar.bodyW || (isMonkey ? 15 : 18);
+        const headR = safeChar.headR || (isMonkey ? 19 : 22);
         const outlineCol = safeChar.outline || '#14100c';
 
         ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
@@ -969,28 +1032,54 @@
         ctx.translate(x, y);
         ctx.scale(scale, scale);
 
-        const walkSwing = pose === 'walk' && activeAction ? Math.sin(t * 9) * 7 : 0;
+        // Animal tail (behind body)
+        if (isMonkey || species === 'cat' || species === 'dog') {
+            const wag = Math.sin(t * 7) * 8;
+            ctx.strokeStyle = isMonkey ? (safeChar.top || '#854d0e') : (safeChar.top || '#92400e');
+            ctx.lineWidth = isMonkey ? 5 : 4;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(-facing * (bodyW - 2), -44);
+            ctx.bezierCurveTo(-facing * (bodyW + 24), -52 + wag, -facing * (bodyW + 34), -88 + wag, -facing * (bodyW + 16), -96 + wag);
+            ctx.stroke();
+            ctx.strokeStyle = outlineCol;
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+        }
+
+        const isMoving = (pose === 'walk' || pose === 'run') && activeAction;
+        const speedMul = pose === 'run' ? 16 : 9;
+        const walkSwing = isMoving ? Math.sin(t * speedMul) * (pose === 'run' ? 11 : 7) : 0;
+        const sitOffset = sitting ? 18 : 0;
+
         ctx.strokeStyle = outlineCol;
         ctx.lineWidth = 2.4;
         ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(-6, -32); ctx.lineTo(-6 + walkSwing, -2);
-        ctx.moveTo(6, -32); ctx.lineTo(6 - walkSwing, -2);
-        ctx.stroke();
+        if (sitting) {
+            ctx.beginPath();
+            ctx.moveTo(-6, -30 + sitOffset); ctx.lineTo(facing * 12, -26 + sitOffset); ctx.lineTo(facing * 14, -4);
+            ctx.moveTo(6, -30 + sitOffset); ctx.lineTo(facing * 18, -26 + sitOffset); ctx.lineTo(facing * 20, -4);
+            ctx.stroke();
+        } else {
+            ctx.beginPath();
+            ctx.moveTo(-6, -32); ctx.lineTo(-6 + walkSwing, -2);
+            ctx.moveTo(6, -32); ctx.lineTo(6 - walkSwing, -2);
+            ctx.stroke();
 
-        ctx.fillStyle = safeChar.sandal || '#334155';
-        ctx.beginPath();
-        ctx.ellipse(-6 + walkSwing + facing * 2, -1.5, 5.5, 2.5, 0, 0, Math.PI * 2);
-        ctx.ellipse(6 - walkSwing + facing * 2, -1.5, 5.5, 2.5, 0, 0, Math.PI * 2);
-        ctx.fill();
+            ctx.fillStyle = safeChar.sandal || '#334155';
+            ctx.beginPath();
+            ctx.ellipse(-6 + walkSwing + facing * 2, -1.5, 5.5, 2.5, 0, 0, Math.PI * 2);
+            ctx.ellipse(6 - walkSwing + facing * 2, -1.5, 5.5, 2.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+        }
 
         ctx.save();
-        const bobY = pose === 'walk' && activeAction ? Math.abs(Math.sin(t * 9)) * -3 : 0;
+        const bobY = (isMoving ? Math.abs(Math.sin(t * speedMul)) * (pose === 'run' ? -5 : -3) : 0) + sitOffset;
         ctx.translate(0, -60 + bobY);
 
         ctx.beginPath();
         ctx.roundRect(-bodyW, -28, bodyW * 2, 56, bodyW);
-        ctx.fillStyle = safeChar.top || '#facc15';
+        ctx.fillStyle = isMonkey ? (safeChar.top || '#854d0e') : (safeChar.top || '#facc15');
         ctx.fill();
 
         ctx.save();
@@ -998,7 +1087,12 @@
         ctx.fillStyle = safeChar.topShade || safeChar.top || '#eab308';
         ctx.fillRect(6, -28, bodyW, 56);
 
-        if (safeChar.apronWear) {
+        if (isMonkey) {
+            ctx.fillStyle = safeChar.skin || '#fde68a';
+            ctx.beginPath();
+            ctx.ellipse(0, 2, bodyW * 0.62, 18, 0, 0, Math.PI * 2);
+            ctx.fill();
+        } else if (safeChar.apronWear) {
             ctx.fillStyle = safeChar.apron || '#f8fafc';
             ctx.fillRect(-bodyW * 0.72, -12, bodyW * 1.44, 30);
             ctx.strokeStyle = '#cbd5e1';
@@ -1016,10 +1110,18 @@
         ctx.roundRect(-bodyW, -28, bodyW * 2, 56, bodyW);
         ctx.stroke();
 
-        ctx.fillStyle = '#f8fafc';
-        ctx.beginPath();
-        ctx.moveTo(-6, -27); ctx.lineTo(0, -19); ctx.lineTo(6, -27);
-        ctx.closePath(); ctx.fill(); ctx.stroke();
+        if (!isAnimal) {
+            ctx.fillStyle = '#f8fafc';
+            ctx.beginPath();
+            ctx.moveTo(-6, -27); ctx.lineTo(0, -19); ctx.lineTo(6, -27);
+            ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+        if (safeChar.hasTie) {
+            ctx.fillStyle = '#dc2626';
+            ctx.beginPath();
+            ctx.moveTo(-3, -19); ctx.lineTo(3, -19); ctx.lineTo(4, 2); ctx.lineTo(0, 8); ctx.lineTo(-4, 2);
+            ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
 
         ctx.strokeStyle = outlineCol;
         ctx.lineWidth = 2.4;
@@ -1066,6 +1168,12 @@
             ctx.moveTo(-10, -12); ctx.quadraticCurveTo(-14, 4, -6, 14);
             ctx.moveTo(10, -12); ctx.lineTo(14, -26);
             ctx.stroke();
+        } else if (pose === 'run') {
+            const armSw = Math.sin(t * 16) * 10;
+            ctx.beginPath();
+            ctx.moveTo(-10, -12); ctx.lineTo(-18 + armSw, 6);
+            ctx.moveTo(10, -12); ctx.lineTo(20 - armSw, 4);
+            ctx.stroke();
         } else if (pose === 'sleepWave') {
             ctx.beginPath();
             ctx.moveTo(-10, -12); ctx.lineTo(-12, 12);
@@ -1099,6 +1207,18 @@
         } else if (holdProp === 'book') {
             ctx.fillStyle = '#2563eb'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.8;
             ctx.fillRect(10, -2, 14, 16); ctx.strokeRect(10, -2, 14, 16);
+        } else if (holdProp === 'paper' || holdProp === 'resume') {
+            ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.8;
+            ctx.fillRect(12 * facing, -10, 14, 18); ctx.strokeRect(12 * facing, -10, 14, 18);
+            ctx.strokeStyle = '#64748b'; ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(15 * facing, -5); ctx.lineTo(15 * facing + 8, -5);
+            ctx.moveTo(15 * facing, 0); ctx.lineTo(15 * facing + 8, 0);
+            ctx.stroke();
+        } else if (holdProp === 'cup' || holdProp === 'chai') {
+            ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.8;
+            ctx.fillRect(14 * facing, -2, 10, 11); ctx.strokeRect(14 * facing, -2, 10, 11);
+            ctx.fillStyle = '#b45309'; ctx.fillRect(15 * facing, -1, 8, 3);
         } else if (holdProp === 'stick') {
             ctx.strokeStyle = '#78350f'; ctx.lineWidth = 3;
             ctx.beginPath(); ctx.moveTo(14, -14); ctx.lineTo(18, 56); ctx.stroke();
@@ -1108,6 +1228,19 @@
         ctx.save();
         ctx.translate(0, -112 + bobY);
 
+        // Animal ears
+        if (isMonkey || species === 'bear') {
+            ctx.fillStyle = safeChar.top || '#854d0e'; ctx.strokeStyle = outlineCol; ctx.lineWidth = 2.0;
+            ctx.beginPath(); ctx.arc(-headR - 2, -2, 7.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.arc(headR + 2, -2, 7.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = safeChar.skin || '#fde68a';
+            ctx.beginPath(); ctx.arc(-headR - 2, -2, 4, 0, Math.PI * 2); ctx.arc(headR + 2, -2, 4, 0, Math.PI * 2); ctx.fill();
+        } else if (species === 'cat' || species === 'dog') {
+            ctx.fillStyle = safeChar.top || '#92400e'; ctx.strokeStyle = outlineCol; ctx.lineWidth = 2.0;
+            ctx.beginPath(); ctx.moveTo(-headR + 4, -headR + 4); ctx.lineTo(-headR + 1, -headR - 11); ctx.lineTo(-4, -headR + 1); ctx.closePath(); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(headR - 4, -headR + 4); ctx.lineTo(headR - 1, -headR - 11); ctx.lineTo(4, -headR + 1); ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+
         if (safeChar.hasBun) {
             ctx.fillStyle = safeChar.hair || '#1a1412'; ctx.strokeStyle = outlineCol; ctx.lineWidth = 2.2;
             ctx.beginPath(); ctx.arc(-18, -6, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -1115,15 +1248,21 @@
 
         ctx.beginPath();
         ctx.arc(0, 0, headR, 0, Math.PI * 2);
-        ctx.fillStyle = safeChar.skin || '#f2b880';
+        ctx.fillStyle = isMonkey ? (safeChar.top || '#854d0e') : (safeChar.skin || '#f2b880');
         ctx.fill();
 
         ctx.save();
         ctx.clip();
-        ctx.fillStyle = safeChar.skinShade || safeChar.skin || '#dc995d';
-        ctx.fillRect(8, -25, 18, 52);
-        ctx.fillStyle = safeChar.hair || '#1a1412';
-        ctx.beginPath(); ctx.ellipse(0, -17, headR + 2, 10.5, 0, 0, Math.PI * 2); ctx.fill();
+        if (isMonkey) {
+            ctx.fillStyle = safeChar.skin || '#fde68a';
+            ctx.beginPath(); ctx.arc(-5, -2, 8.5, 0, Math.PI * 2); ctx.arc(5, -2, 8.5, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.ellipse(0, 9, 13, 9, 0, 0, Math.PI * 2); ctx.fill();
+        } else {
+            ctx.fillStyle = safeChar.skinShade || safeChar.skin || '#dc995d';
+            ctx.fillRect(8, -25, 18, 52);
+            ctx.fillStyle = safeChar.hair || '#1a1412';
+            ctx.beginPath(); ctx.ellipse(0, -17, headR + 2, 10.5, 0, 0, Math.PI * 2); ctx.fill();
+        }
         ctx.restore();
 
         ctx.strokeStyle = outlineCol;
