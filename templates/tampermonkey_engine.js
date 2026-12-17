@@ -19,6 +19,7 @@
     // =========================================================================
     const CHARACTERS = Object.freeze(__CHARACTERS_JSON__);
     const CHARACTERS_LIST = Object.freeze(__CHARACTERS_LIST_JSON__);
+    const STAGE2_MODULE_JS = __STAGE2_MODULE_JS_JSON__;
     const RENDER_SCENE_BODY = __RENDER_SCENE_BODY_JSON__;
 
     // =========================================================================
@@ -66,15 +67,17 @@
         timelineZoomPx: 46,          // Pixels per second on InShot timeline
         audioEnabled: true,
         sfxEnabled: true,
+        musicEnabled: true,
         audioVolume: 100,            // 0% to 200%
         audioOffset: 0.0,            // -5.0s to +5.0s
         audioTrimStart: 0.0,         // 0.0s to 15.0s
         lang: __DEFAULT_LANG_JSON__, // 'hinglish' | 'hindi' | 'english'
-        subtitleStyle: 'refBold',    // 'refBold' | 'karaoke' | 'yellowBox'
+        subtitleStyle: 'refBold',    // 'darkCard' | 'refBold' | 'karaoke' | 'yellowBox' | 'tornPaper'
         subtitleYPercent: 82.5,      // Subtitle safe zone y = 495..565 on 640px height
         subtitleFontSize: 20,        // Balanced size inside safe pill margins
         subtitleBgPill: false,
-        subtitleEnabled: __SUBTITLE_ENABLED_JSON__
+        subtitleEnabled: __SUBTITLE_ENABLED_JSON__,
+        isFloatingPanel: false
     };
 
     function getCurrentFormat() {
@@ -257,6 +260,9 @@
             .drawer-resizer.is-open { display: block; }
             .studio-drawer { width: min(420px, 46vw); min-width: 280px; max-width: 78vw; height: 100vh; flex-shrink: 0; background: #0c101d; border-left: 1px solid rgba(74,222,128,0.35); display: none; flex-direction: column; overflow: hidden; color: #f8fafc; }
             .studio-drawer.is-open { display: flex; }
+            .studio-drawer.is-floating { position: fixed; top: 24px; right: 20px; width: min(440px, 92vw); max-height: 90vh; height: auto; border: 1px solid rgba(74,222,128,0.45); border-radius: 14px; box-shadow: 0 22px 60px rgba(0,0,0,0.92); z-index: 2147483647; }
+            .studio-drawer.is-floating .drawer-hdr { cursor: grab; }
+            .studio-drawer.is-floating .drawer-hdr:active { cursor: grabbing; }
             @media (max-width: 820px) {
                 .drawer-resizer { display: none !important; }
                 .studio-drawer { position: fixed; inset: 0 0 0 auto; width: min(410px, 95vw); z-index: 2147483647; box-shadow: -14px 0 44px rgba(0,0,0,0.85); }
@@ -398,6 +404,7 @@
                     <div class="drawer-actions">
                         <button class="drawer-mini-btn" id="drawerPlayPauseBtn" title="Play / Pause">▶/⏸</button>
                         <button class="drawer-mini-btn" id="drawerReplayBtn" title="Replay">↻</button>
+                        <button class="drawer-mini-btn" id="toggleFloatPanelBtn" title="Float / Dock Editor Panel">✥</button>
                         <button class="drawer-close" id="drawerCloseBtn" title="Hide editor sidebar">✕</button>
                     </div>
                 </div>
@@ -545,6 +552,7 @@
                         <div class="toggle-row">
                             <label class="chk-label"><input type="checkbox" id="audioEnableChk" checked /> Audio ON</label>
                             <label class="chk-label"><input type="checkbox" id="sfxEnableChk" checked /> Foley SFX ON</label>
+                            <label class="chk-label"><input type="checkbox" id="musicEnableChk" checked /> Music ON</label>
                         </div>
                     </div>
                 </div>
@@ -559,9 +567,11 @@
                             <div class="field">
                                 <label>Style</label>
                                 <select id="styleSel">
-                                    <option value="refBold" selected>1. Bold White/Gold</option>
-                                    <option value="karaoke">2. Karaoke Green Word</option>
-                                    <option value="yellowBox">3. Yellow Box Highlight</option>
+                                    <option value="darkCard">1. Dark Pill / Card</option>
+                                    <option value="refBold" selected>2. Bold White/Gold Outline</option>
+                                    <option value="karaoke">3. Karaoke Highlight</option>
+                                    <option value="yellowBox">4. Yellow Box Highlight</option>
+                                    <option value="tornPaper">5. Torn-Paper Red/Black</option>
                                 </select>
                             </div>
                             <div class="field">
@@ -912,6 +922,22 @@
             STORY.sfx.forEach(c => {
                 if (c.at < totalDur) scheduleFoleyTone(offlineCtx, masterGain, c.type, c.at);
             });
+        }
+
+        if (studioState.musicEnabled) {
+            const notes = [196.0, 246.94, 293.66, 261.63];
+            for (let t = 0; t < totalDur; t += 1.2) {
+                const f = notes[Math.floor(t / 1.2) % notes.length];
+                const osc = offlineCtx.createOscillator();
+                const g = offlineCtx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(f, t);
+                g.gain.setValueAtTime(0.001, t);
+                g.gain.linearRampToValueAtTime(0.032, t + 0.15);
+                g.gain.exponentialRampToValueAtTime(0.002, Math.min(totalDur, t + 1.15));
+                osc.connect(g); g.connect(masterGain);
+                osc.start(t); osc.stop(Math.min(totalDur, t + 1.18));
+            }
         }
 
         if (loadedAudioBuffer) {
@@ -1371,9 +1397,10 @@
     const drawCharacterActor = __toolkitScope.drawCharacter;
 
     // =========================================================================
-    // 6B. ISOLATED sandbox="allow-scripts" IFRAME ENGINE FOR renderSceneBody
+    // 6B. ISOLATED sandbox="allow-scripts" IFRAME ENGINE (STAGE 2 + LEGACY BODY)
     // =========================================================================
-    const USE_SANDBOX_RENDERER = typeof RENDER_SCENE_BODY === 'string' && RENDER_SCENE_BODY.trim().length > 10;
+    const HAS_STAGE2_MODULE = typeof STAGE2_MODULE_JS === 'string' && STAGE2_MODULE_JS.trim().length > 10;
+    const USE_SANDBOX_RENDERER = HAS_STAGE2_MODULE || (typeof RENDER_SCENE_BODY === 'string' && RENDER_SCENE_BODY.trim().length > 10);
     const sandboxStageCanvas = document.createElement('canvas');
     sandboxStageCanvas.width = 360;
     sandboxStageCanvas.height = 640;
@@ -1388,15 +1415,36 @@
 
     if (USE_SANDBOX_RENDERER) {
         const sandboxHelpersCode = createToolkitFactorySource().replace(/__TOOLKIT_HANDLE__/g, JSON.stringify(STORY.handle || '@zuppo.ai4'));
-        const sandboxHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"/></head><body style="margin:0;overflow:hidden;"><canvas id="c" width="360" height="640"></canvas><script>
+        const sandboxHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"/></head><body style="margin:0;overflow:hidden;"><canvas id="c" width="360" height="640"></canvas><canvas id="sm" width="18" height="32"></canvas><script>
         (function(){
             'use strict';
             const canvas = document.getElementById('c');
             const ctx = canvas.getContext('2d', { alpha: false });
+            const smCanvas = document.getElementById('sm');
+            const smCtx = smCanvas.getContext('2d', { willReadFrequently: true });
             let compiledFn = null;
+            let stage2Renderers = null;
+            let stage2Helpers = null;
             let helpersObj = null;
 
             ${sandboxHelpersCode}
+
+            function sampleThumb() {
+                smCtx.clearRect(0, 0, 18, 32);
+                smCtx.drawImage(canvas, 0, 0, 18, 32);
+                const d = smCtx.getImageData(0, 0, 18, 32).data;
+                let rMin = 255, rMax = 0, gMin = 255, gMax = 0, bMin = 255, bMax = 0;
+                const vec = new Uint8Array(18 * 32 * 3);
+                for (let i = 0, j = 0; i < d.length; i += 4, j += 3) {
+                    const r = d[i], g = d[i + 1], b = d[i + 2];
+                    vec[j] = r; vec[j + 1] = g; vec[j + 2] = b;
+                    if (r < rMin) rMin = r; if (r > rMax) rMax = r;
+                    if (g < gMin) gMin = g; if (g > gMax) gMax = g;
+                    if (b < bMin) bMin = b; if (b > bMax) bMax = b;
+                }
+                const variance = (rMax - rMin) + (gMax - gMin) + (bMax - bMin);
+                return { vec, variance };
+            }
 
             window.addEventListener('message', async function(ev) {
                 const msg = ev.data;
@@ -1409,8 +1457,23 @@
                             characters: msg.characters || {},
                             handle: msg.handle || '@zuppo.ai4'
                         });
-                        compiledFn = new Function('ctx', 'sceneType', 'lt', 'clipSrcDur', 'zoom', 'helpers', msg.renderSceneBody || '');
+                        const modSrc = String(msg.stage2ModuleJs || '').trim();
+                        if (modSrc) {
+                            const modFactory = new Function(
+                                'helpers',
+                                modSrc + '\\nreturn { helpers: (typeof SCENE_HELPERS !== "undefined" ? SCENE_HELPERS : {}), renderers: (typeof SCENE_RENDERERS !== "undefined" ? SCENE_RENDERERS : {}) };'
+                            );
+                            const modOut = modFactory(helpersObj) || {};
+                            stage2Helpers = modOut.helpers || {};
+                            stage2Renderers = modOut.renderers || {};
+                            compiledFn = null;
+                        } else {
+                            stage2Renderers = null;
+                            compiledFn = new Function('ctx', 'sceneType', 'lt', 'clipSrcDur', 'zoom', 'helpers', msg.renderSceneBody || '');
+                        }
+
                         const seen = new Set();
+                        const thumbs = [];
                         const clips = Array.isArray(msg.clips) ? msg.clips : [];
                         for (let i = 0; i < clips.length; i++) {
                             const cl = clips[i];
@@ -1418,10 +1481,35 @@
                             seen.add(cl.sceneType);
                             const dur = Math.max(0.5, Number(cl.srcDuration) || 4.0);
                             const pts = [0, dur * 0.5, Math.max(0, dur - 0.1)];
+                            let midThumb = null;
                             for (let p = 0; p < pts.length; p++) {
                                 ctx.setTransform(1,0,0,1,0,0);
-                                ctx.clearRect(0, 0, 360, 640);
-                                compiledFn(ctx, cl.sceneType, pts[p], dur, Number(cl.zoom) || 1.0, helpersObj);
+                                ctx.fillStyle = '#0f172a';
+                                ctx.fillRect(0, 0, 360, 640);
+                                const stateArg = { isSpeaking: p === 1, mouthOpen: p === 1, handle: msg.handle || '@zuppo.ai4', characters: msg.characters || {} };
+                                if (stage2Renderers) {
+                                    const fn = stage2Renderers[cl.sceneType];
+                                    if (typeof fn !== 'function') throw new Error('Missing SCENE_RENDERERS.' + cl.sceneType);
+                                    fn(ctx, pts[p], dur, p === 1 ? 1.0 : (Number(cl.zoom) || 1.0), stateArg);
+                                } else if (compiledFn) {
+                                    compiledFn(ctx, cl.sceneType, pts[p], dur, p === 1 ? 1.0 : (Number(cl.zoom) || 1.0), helpersObj);
+                                }
+                                if (p === 1) midThumb = sampleThumb();
+                            }
+                            if (midThumb && midThumb.variance < 12) {
+                                throw new Error('Blank/solid-color scene rendered for ' + cl.sceneType);
+                            }
+                            if (midThumb) thumbs.push({ sceneType: cl.sceneType, vec: midThumb.vec });
+                        }
+                        for (let a = 0; a < thumbs.length; a++) {
+                            for (let b = a + 1; b < thumbs.length; b++) {
+                                const va = thumbs[a].vec, vb = thumbs[b].vec;
+                                let diff = 0;
+                                for (let k = 0; k < va.length; k++) diff += Math.abs(va[k] - vb[k]);
+                                const meanDelta = diff / va.length;
+                                if (meanDelta < 1.2) {
+                                    throw new Error('Duplicate scene visuals: ' + thumbs[a].sceneType + ' vs ' + thumbs[b].sceneType);
+                                }
                             }
                         }
                         parent.postMessage({ source: 'zuppo-scene-sandbox', type: 'INIT_RESULT', ok: true }, '*');
@@ -1437,7 +1525,23 @@
                         if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
                         ctx.setTransform(scale, 0, 0, scale, 0, 0);
                         ctx.clearRect(0, 0, 360, 640);
-                        if (compiledFn && helpersObj) {
+                        const stateArg = {
+                            isSpeaking: Boolean(msg.isSpeaking),
+                            mouthOpen: Boolean(msg.mouthOpen),
+                            handle: msg.handle || '@zuppo.ai4',
+                            characters: (helpersObj && helpersObj.characters) || {}
+                        };
+                        if (stage2Renderers) {
+                            const fn = stage2Renderers[msg.sceneType];
+                            if (typeof fn === 'function') {
+                                ctx.save();
+                                if ((msg.zoom || 1) > 1) {
+                                    ctx.translate(180, 320); ctx.scale(msg.zoom, msg.zoom); ctx.translate(-180, -320);
+                                }
+                                fn(ctx, msg.lt, msg.clipSrcDur, msg.zoom, stateArg);
+                                ctx.restore();
+                            }
+                        } else if (compiledFn && helpersObj) {
                             ctx.save();
                             if ((msg.zoom || 1) > 1) {
                                 ctx.translate(180, 320); ctx.scale(msg.zoom, msg.zoom); ctx.translate(-180, -320);
@@ -1472,7 +1576,8 @@
             if (msg.type === 'SANDBOX_BOOTED') {
                 sandboxIframe.contentWindow.postMessage({
                     type: 'INIT_SCRIPT',
-                    renderSceneBody: RENDER_SCENE_BODY,
+                    stage2ModuleJs: STAGE2_MODULE_JS || '',
+                    renderSceneBody: RENDER_SCENE_BODY || '',
                     characters: CHARACTERS,
                     handle: STORY.handle || '@zuppo.ai4',
                     clips: STORY.clips
@@ -1481,7 +1586,7 @@
                 if (msg.ok) {
                     sandboxReady = true;
                     const first = STORY.clips[0];
-                    if (first) requestSandboxPreviewBitmap(first.sceneType, 0, first.srcDuration, first.zoom || 1.0);
+                    if (first) requestSandboxPreviewBitmap(first.sceneType, 0, first.srcDuration, first.zoom || 1.0, false, false);
                 } else {
                     sandboxBroken = true;
                     notifyParent('SANDBOX_ERROR', { message: msg.error || 'Dry-run smoke test failed inside sandbox' });
@@ -1503,14 +1608,17 @@
         });
     }
 
-    function requestSandboxPreviewBitmap(sceneType, lt, clipSrcDur, zoom = 1.0) {
+    function requestSandboxPreviewBitmap(sceneType, lt, clipSrcDur, zoom = 1.0, isSpeaking = false, mouthOpen = false) {
         if (!sandboxReady || sandboxBroken || sandboxFrameInFlight || !sandboxIframe || !sandboxIframe.contentWindow) return;
         sandboxFrameInFlight = true;
         const reqId = ++sandboxReqCounter;
-        sandboxIframe.contentWindow.postMessage({ type: 'RENDER_FRAME', reqId, sceneType, lt, clipSrcDur, zoom, scale: 1 }, '*');
+        sandboxIframe.contentWindow.postMessage({
+            type: 'RENDER_FRAME', reqId, sceneType, lt, clipSrcDur, zoom, scale: 1,
+            isSpeaking, mouthOpen, handle: STORY.handle || '@zuppo.ai4'
+        }, '*');
     }
 
-    function awaitSandboxFrameBitmap(sceneType, lt, clipSrcDur, zoom = 1.0, scale = 2) {
+    function awaitSandboxFrameBitmap(sceneType, lt, clipSrcDur, zoom = 1.0, scale = 2, isSpeaking = false, mouthOpen = false) {
         return new Promise(resolve => {
             if (!sandboxReady || sandboxBroken || !sandboxIframe || !sandboxIframe.contentWindow) return resolve(null);
             const reqId = ++sandboxReqCounter;
@@ -1519,7 +1627,10 @@
                 clearTimeout(timer);
                 resolve(msg && msg.ok && msg.bmp ? msg.bmp : null);
             });
-            sandboxIframe.contentWindow.postMessage({ type: 'RENDER_FRAME', reqId, sceneType, lt, clipSrcDur, zoom, scale }, '*');
+            sandboxIframe.contentWindow.postMessage({
+                type: 'RENDER_FRAME', reqId, sceneType, lt, clipSrcDur, zoom, scale,
+                isSpeaking, mouthOpen, handle: STORY.handle || '@zuppo.ai4'
+            }, '*');
         });
     }
 
@@ -1601,7 +1712,7 @@
         drawZuppoWatermark(ctx, 180, 584);
     }
 
-    function renderSceneByType(ctx, sceneType, lt, clipSrcDur, zoom = 1.0, overrideBmp = null) {
+    function renderSceneByType(ctx, sceneType, lt, clipSrcDur, zoom = 1.0, overrideBmp = null, isSpeaking = false, mouthOpen = false) {
         if (overrideBmp) {
             try {
                 ctx.drawImage(overrideBmp, 0, 0, 360, 640);
@@ -1609,7 +1720,7 @@
             } catch (e) {}
         }
         if (USE_SANDBOX_RENDERER && !sandboxBroken) {
-            requestSandboxPreviewBitmap(sceneType, lt, clipSrcDur, zoom);
+            requestSandboxPreviewBitmap(sceneType, lt, clipSrcDur, zoom, isSpeaking, mouthOpen);
             if (sandboxHasFrame) {
                 try {
                     ctx.drawImage(sandboxStageCanvas, 0, 0, 360, 640);
@@ -1676,7 +1787,9 @@ __RENDER_SCENES_JS__
             return;
         }
 
-        renderSceneByType(ctx, c.sceneType, localSrcTime, totalSrcEnd, c.zoom || 1.0, overrideBmp);
+        const isSpeaking = STORY.beats.some(b => videoT >= b.start && videoT < b.end);
+        const mouthOpen = isSpeaking && ((videoT * 7.5) % 1 > 0.42);
+        renderSceneByType(ctx, c.sceneType, localSrcTime, totalSrcEnd, c.zoom || 1.0, overrideBmp, isSpeaking, mouthOpen);
     }
 
     // =========================================================================
@@ -1716,8 +1829,8 @@ __RENDER_SCENES_JS__
         const activeWordIdx = Math.min(words.length - 1, Math.floor((age / dur) * words.length));
 
         const posY = (studioState.subtitleYPercent / 100) * vH;
-        const maxBoxW = vW - 24;
-        const maxTextW = Math.max(180, maxBoxW - 28);
+        const maxBoxW = vW === 360 ? 332 : (vW - 24);
+        const maxTextW = vW === 360 ? 304 : Math.max(180, maxBoxW - 28);
         let fs = vW > vH ? Math.max(15, Math.round(studioState.subtitleFontSize * 0.9)) : studioState.subtitleFontSize;
 
         ctx.save();
@@ -1775,14 +1888,49 @@ __RENDER_SCENES_JS__
                     cx += ctx.measureText(tk.word).width + spW;
                 });
             });
+        } else if (studioState.subtitleStyle === 'tornPaper') {
+            const boxW = Math.min(maxBoxW, maxLineW + 30);
+            const boxH = visLines.length * lineStep + 16;
+            const halfW = boxW * 0.5;
+            const halfH = boxH * 0.5;
+            ctx.fillStyle = '#b91c1c';
+            ctx.strokeStyle = '#090d16';
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.moveTo(-halfW + 4, -halfH);
+            for (let x = -halfW + 14; x < halfW; x += 14) ctx.lineTo(x, -halfH + (((x >> 2) & 1) ? 3 : -1));
+            ctx.lineTo(halfW, -halfH + 4);
+            ctx.lineTo(halfW - 3, halfH - 3);
+            for (let x = halfW - 12; x > -halfW; x -= 14) ctx.lineTo(x, halfH + (((x >> 2) & 1) ? -3 : 1));
+            ctx.closePath();
+            ctx.fill(); ctx.stroke();
+
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            visLines.forEach((ln, li) => {
+                let cx = -lineWidths[li] * 0.5;
+                const dy = firstY + li * lineStep;
+                ln.forEach(tk => {
+                    const isHl = tk.idx === activeWordIdx || (hlWord && tk.word.toLowerCase().includes(hlWord));
+                    ctx.lineWidth = 3.6;
+                    ctx.strokeStyle = '#090d16';
+                    ctx.strokeText(tk.word, cx, dy);
+                    ctx.fillStyle = isHl ? '#facc15' : '#ffffff';
+                    ctx.fillText(tk.word, cx, dy);
+                    cx += ctx.measureText(tk.word).width + spW;
+                });
+            });
         } else {
-            if (studioState.subtitleBgPill) {
+            if (studioState.subtitleBgPill || studioState.subtitleStyle === 'darkCard') {
                 const pillW = Math.min(maxBoxW, maxLineW + 24);
-                const pillH = visLines.length * lineStep + 12;
-                ctx.fillStyle = 'rgba(9, 13, 22, 0.72)';
+                const pillH = visLines.length * lineStep + 14;
+                ctx.fillStyle = studioState.subtitleStyle === 'darkCard' ? 'rgba(15, 23, 42, 0.88)' : 'rgba(9, 13, 22, 0.72)';
+                ctx.strokeStyle = studioState.subtitleStyle === 'darkCard' ? 'rgba(250, 204, 21, 0.55)' : 'rgba(255,255,255,0.18)';
+                ctx.lineWidth = studioState.subtitleStyle === 'darkCard' ? 1.8 : 1.0;
                 ctx.beginPath();
                 ctx.roundRect(-pillW * 0.5, -pillH * 0.5, pillW, pillH, 9);
                 ctx.fill();
+                ctx.stroke();
             }
 
             ctx.textAlign = 'left';
@@ -2137,8 +2285,10 @@ __RENDER_SCENES_JS__
                         <button class="seek-line-btn" data-act="seek" title="Jump to this line">▶</button>
                     </div>
                     <div class="shift-grp" title="Shift ONLY this line forward or backward">
-                        <button class="sm-btn" data-act="shiftMinus">◀ -0.2s</button>
-                        <button class="sm-btn" data-act="shiftPlus">+0.2s ▶</button>
+                        <button class="sm-btn" data-act="shiftMinus02">-0.2</button>
+                        <button class="sm-btn" data-act="shiftMinus01">-0.1</button>
+                        <button class="sm-btn" data-act="shiftPlus01">+0.1</button>
+                        <button class="sm-btn" data-act="shiftPlus02">+0.2</button>
                     </div>
                     <div class="time-inputs">
                         <input type="number" class="time-num" data-field="start" step="0.1" min="0" max="${totalDur}" value="${beat.start.toFixed(1)}" />
@@ -2194,15 +2344,17 @@ __RENDER_SCENES_JS__
                     liveCue.triggered.clear();
                     if (loadedAudioBuffer && !isPaused) playLoadedBufferFrom(elapsed);
                     refreshNow();
-                } else if (act === 'shiftMinus') {
-                    const delta = Math.max(-beat.start, -0.2);
+                } else if (act === 'shiftMinus' || act === 'shiftMinus02' || act === 'shiftMinus01') {
+                    const step = act === 'shiftMinus01' ? -0.1 : -0.2;
+                    const delta = Math.max(-beat.start, step);
                     beat.start = roundTenth(beat.start + delta);
                     beat.end = roundTenth(beat.end + delta);
                     renderSubtitleLinesEditor();
                     renderInShotTimeline();
                     refreshNow();
-                } else if (act === 'shiftPlus') {
-                    const delta = Math.min(totalDur - beat.end, 0.2);
+                } else if (act === 'shiftPlus' || act === 'shiftPlus02' || act === 'shiftPlus01') {
+                    const step = act === 'shiftPlus01' ? 0.1 : 0.2;
+                    const delta = Math.min(totalDur - beat.end, step);
                     beat.start = roundTenth(beat.start + delta);
                     beat.end = roundTenth(beat.end + delta);
                     renderSubtitleLinesEditor();
@@ -2598,7 +2750,9 @@ __RENDER_SCENES_JS__
                 const info = getClipAtVideoTime(frameT);
                 const c = info.clip;
                 const localSrcTime = c.srcStart + info.offsetInPlay * (c.speed || 1.0);
-                sBmp = await awaitSandboxFrameBitmap(c.sceneType, localSrcTime, c.srcStart + c.srcDuration, c.zoom || 1.0, exportScale);
+                const isSpk = STORY.beats.some(b => frameT >= b.start && frameT < b.end);
+                const mOpen = isSpk && ((frameT * 7.5) % 1 > 0.42);
+                sBmp = await awaitSandboxFrameBitmap(c.sceneType, localSrcTime, c.srcStart + c.srcDuration, c.zoom || 1.0, exportScale, isSpk, mOpen);
             }
             try {
                 renderCompositeFrame(exportCtx, preset.width, preset.height, frameT, null, sBmp);
@@ -3067,6 +3221,49 @@ __RENDER_SCENES_JS__
         cachedBlob = cachedQuality = null;
         updateDownloadLabel();
     };
+    if ($('musicEnableChk')) {
+        $('musicEnableChk').onchange = e => {
+            studioState.musicEnabled = e.target.checked;
+            cachedBlob = cachedQuality = null;
+            updateDownloadLabel();
+        };
+    }
+
+    if ($('toggleFloatPanelBtn')) {
+        $('toggleFloatPanelBtn').onclick = () => {
+            studioState.isFloatingPanel = !studioState.isFloatingPanel;
+            studioDrawer.classList.toggle('is-floating', studioState.isFloatingPanel);
+            if (!studioState.isFloatingPanel) {
+                studioDrawer.style.left = '';
+                studioDrawer.style.top = '';
+                studioDrawer.style.right = '';
+            }
+            notifyEditorState();
+        };
+    }
+
+    if (drawerDragHeader) {
+        drawerDragHeader.addEventListener('mousedown', startEvt => {
+            if (!studioState.isFloatingPanel || startEvt.target.closest('button')) return;
+            startEvt.preventDefault();
+            const rect = studioDrawer.getBoundingClientRect();
+            const offX = startEvt.clientX - rect.left;
+            const offY = startEvt.clientY - rect.top;
+            const onMove = mv => {
+                const nx = Math.max(8, Math.min(window.innerWidth - 180, mv.clientX - offX));
+                const ny = Math.max(8, Math.min(window.innerHeight - 120, mv.clientY - offY));
+                studioDrawer.style.left = `${nx}px`;
+                studioDrawer.style.top = `${ny}px`;
+                studioDrawer.style.right = 'auto';
+            };
+            const onUp = () => {
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+            };
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+        });
+    }
 
     $('langSel').onchange = e => {
         studioState.lang = e.target.value;
@@ -3204,6 +3401,53 @@ __RENDER_SCENES_JS__
         notifyParent('PLAY_STATE', { isPaused: true, isEnded: false });
     };
 
+    function downloadStandaloneUserJs() {
+        const totalDur = getTotalVideoDuration().toFixed(1);
+        const slug = String(STORY.id || 'zuppo-video').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 32);
+        const stageCode = HAS_STAGE2_MODULE
+            ? STAGE2_MODULE_JS
+            : `const SCENE_HELPERS = {};\nconst SCENE_RENDERERS = {\n  // Compiled from blueprint renderSceneBody\n};`;
+        const userScript = [
+            '// ==UserScript==',
+            `// @name         Zuppo Studio - ${String(STORY.title || 'Story Video').replace(/\r?\n/g, ' ')} (${STORY.handle || '@zuppo.ai4'})`,
+            '// @namespace    https://zuppo.studio/',
+            '// @version      40.0',
+            `// @description  Standalone 9:16 2D Canvas animation export (${totalDur}s) generated by Zuppo AI Video Studio`,
+            '// @match        *://*/*',
+            '// @grant        none',
+            '// ==/UserScript==',
+            '',
+            '(function () {',
+            "  'use strict';",
+            `  const STORY_CONFIG = ${JSON.stringify({
+                id: STORY.id,
+                title: STORY.title,
+                handle: STORY.handle,
+                fps: STORY.fps,
+                aspectRatio: studioState.aspectRatio,
+                lang: studioState.lang,
+                characters: CHARACTERS,
+                clips: STORY.clips,
+                beats: STORY.beats,
+                sfx: STORY.sfx
+            }, null, 2)};`,
+            '',
+            stageCode,
+            '',
+            '  window.__ZUPPO_USERJS_DATA__ = { STORY_CONFIG, SCENE_HELPERS, SCENE_RENDERERS };',
+            '})();',
+            ''
+        ].join('\n');
+        const blob = new Blob([userScript], { type: 'text/javascript;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${slug}-${totalDur}s.user.js`;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 10000);
+    }
+
     window.addEventListener('message', e => {
         const msg = e.data;
         if (!msg || typeof msg !== 'object') return;
@@ -3218,6 +3462,8 @@ __RENDER_SCENES_JS__
             toggleSettingsPanel();
         } else if (msg.type === 'DOWNLOAD_SRT') {
             downloadSRTFile();
+        } else if (msg.type === 'EXPORT_USERJS') {
+            downloadStandaloneUserJs();
         } else if (msg.type === 'SET_ASPECT' && FORMAT_PRESETS[msg.aspectRatio]) {
             studioState.aspectRatio = msg.aspectRatio;
             applyAspectRatioUI();

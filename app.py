@@ -41,21 +41,25 @@ from pydantic import BaseModel, Field
 
 from engine_builder import (
     BASE_STORY_SPEC,
-    build_blueprint_llm_prompt,
-    build_hybrid_llm_prompt,
-    build_hybrid_repair_prompt,
-    build_llm_story_prompt,
-    build_scene_repair_llm_prompt,
-    build_scenes_from_blueprint_prompt,
+    assemble_stage2_module,
+    build_local_stage2_module_for_clips,
+    build_stage1_repair_prompt,
+    build_stage1_storyboard_prompt,
+    build_stage2_code_prompt,
+    build_stage2_repair_prompt,
+    build_stage_patch_prompt,
     compile_runner_js,
     detect_story_instruction_conflict,
-    dry_run_render_scene_body,
+    extract_story_js_block,
     generate_local_story_spec,
     normalize_and_validate_spec,
-    normalize_blueprint,
-    repair_invalid_scenes_in_spec,
+    parse_and_apply_patch,
+    parse_helpers_and_renderers_js,
+    parse_imported_tampermonkey_userjs,
     strip_markdown_text,
+    validate_stage1_storyboard,
     validate_story_spec,
+    verify_stage2_module_in_node,
 )
 
 def _resolve_data_dir() -> Path:
@@ -1063,6 +1067,8 @@ class GenerateVideoReq(BaseModel):
     mode: str = "new"
     current_blueprint: Optional[dict[str, Any]] = None
     current_render_scene_body: Optional[str] = None
+    current_helpers_source: Optional[str] = None
+    current_renderers_map: Optional[dict[str, str]] = None
     selected_clip_id: str = ""
     playhead_sec: Optional[float] = None
     allow_fallback: bool = False
@@ -1071,11 +1077,20 @@ class GenerateVideoReq(BaseModel):
 class RestoreSnapshotReq(BaseModel):
     blueprint: dict[str, Any]
     render_scene_body: str = ""
+    scene_helpers_source: str = ""
+    scene_renderers_map: Optional[dict[str, str]] = None
     lang: str = "hinglish"
     aspect_ratio: str = "9:16"
     handle: str = "@zuppo.ai4"
     subtitle_enabled: bool = True
     mode: str = "edit"
+
+
+class ImportUserJsReq(BaseModel):
+    script: str = Field(..., min_length=20, max_length=350000)
+    handle: str = "@zuppo.ai4"
+    lang: str = "hinglish"
+    aspect_ratio: str = "9:16"
 
 
 class ExtractUrlReq(BaseModel):
@@ -3259,16 +3274,20 @@ async def _call_single_provider_with_key(
     user: dict[str, Any],
     media_list: list[dict[str, Any]],
     reference_ids: Optional[list[str]],
+    expect_json: bool = True,
 ) -> tuple[dict[str, Any], str]:
     if provider == "gemini":
         def _gem_payload(mp_list: list[dict[str, Any]]) -> dict[str, Any]:
             gp: list[dict[str, Any]] = [{"text": user_msg}]
             for mp in mp_list:
                 gp.append({"inline_data": {"mime_type": mp["mime"], "data": mp["b64"]}})
+            gen_cfg: dict[str, Any] = {"temperature": 0.35, "maxOutputTokens": 16384}
+            if expect_json:
+                gen_cfg["responseMimeType"] = "application/json"
             return {
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": [{"role": "user", "parts": gp}],
-                "generationConfig": {"temperature": 0.35, "maxOutputTokens": 16384, "responseMimeType": "application/json"},
+                "generationConfig": gen_cfg,
             }
 
         try:
@@ -3281,6 +3300,8 @@ async def _call_single_provider_with_key(
             else:
                 raise
         txt, finish_reason = _extract_gemini_text(data)
+        if not expect_json:
+            return {"raw_text": txt, "finish_reason": finish_reason}, used_m
         try:
             return parse_json_from_llm(txt), used_m
         except LLMParseError as exc:
@@ -3309,7 +3330,7 @@ async def _call_single_provider_with_key(
                 },
                 json={
                     "model": use_model,
-                    "max_tokens": 8192,
+                    "max_tokens": 16384,
                     "temperature": 0.35,
                     "system": system_prompt,
                     "messages": [{"role": "user", "content": claude_content}],
@@ -3321,6 +3342,8 @@ async def _call_single_provider_with_key(
                 raise HTTPException(status_code=resp.status_code, detail=f"Claude error: {resp.text[:350]}")
             data = resp.json()
             text = "".join(block.get("text", "") for block in data.get("content", []) if block.get("type") == "text")
+            if not expect_json:
+                return {"raw_text": text, "finish_reason": str(data.get("stop_reason") or "")}, use_model
             return parse_json_from_llm(text), use_model
 
         headers = {
@@ -3343,18 +3366,19 @@ async def _call_single_provider_with_key(
             if img_blocks:
                 oai_user_content = [{"type": "text", "text": user_msg}, *img_blocks]
 
-        payload = {
+        payload: dict[str, Any] = {
             "model": use_model,
             "temperature": 0.35,
-            "max_tokens": 8192,
+            "max_tokens": 16384,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": oai_user_content},
             ],
-            "response_format": {"type": "json_object"},
         }
+        if expect_json:
+            payload["response_format"] = {"type": "json_object"}
         resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
-        if resp.status_code == 400 and "response_format" in resp.text:
+        if resp.status_code == 400 and expect_json and "response_format" in resp.text:
             payload.pop("response_format", None)
             resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
         if resp.status_code != 200:
@@ -3363,6 +3387,8 @@ async def _call_single_provider_with_key(
             raise HTTPException(status_code=resp.status_code, detail=f"{MODEL_CATALOG[provider]['name']} error: {resp.text[:350]}")
         data = resp.json()
         text = data["choices"][0]["message"]["content"]
+        if not expect_json:
+            return {"raw_text": text, "finish_reason": ""}, use_model
         return parse_json_from_llm(text), use_model
 
 
@@ -3374,6 +3400,7 @@ async def call_connected_model(
     user: dict[str, Any],
     media_parts: Optional[list[dict[str, Any]]] = None,
     reference_ids: Optional[list[str]] = None,
+    expect_json: bool = True,
 ) -> tuple[dict[str, Any], str, str]:
     """Run user's own API key FIRST, then rotate Admin's key pool; surface exact errors (no silent Zero-API fallback)."""
     media_list = media_parts or []
@@ -3408,7 +3435,7 @@ async def call_connected_model(
         if not keys_to_try and pid == "gemini" and conn.get("google_oauth_token"):
             tried_any_key = True
             raw, used_m = await _call_single_provider_with_key(
-                pid, "", use_model, base_url, system_prompt, user_msg, user, media_list, reference_ids
+                pid, "", use_model, base_url, system_prompt, user_msg, user, media_list, reference_ids, expect_json=expect_json
             )
             return raw, pid, used_m
 
@@ -3425,6 +3452,7 @@ async def call_connected_model(
                     user,
                     media_list,
                     reference_ids,
+                    expect_json=expect_json,
                 )
                 return raw, pid, used_m
             except (HTTPException, LLMParseError) as exc:
@@ -3530,6 +3558,18 @@ async def api_studio_generate(
     conflict_warning = ""
     ref_audio_path: Optional[Path] = None
 
+    def _classify_stage2_error(err_list: list[str]) -> str:
+        joined = " | ".join(err_list)
+        if "compile" in joined.lower() or "syntax" in joined.lower():
+            return f"Stage 2 Compile Error: {joined}"
+        if "missing scenerenderers" in joined.lower() or "missing scenetype" in joined.lower():
+            return f"Missing sceneType: {joined}"
+        if "blank" in joined.lower() or "duplicate" in joined.lower():
+            return f"Blank/Duplicate Scene: {joined}"
+        if "runtime" in joined.lower() or "error" in joined.lower() or "threw" in joined.lower():
+            return f"Dry-Run Throw: {joined}"
+        return f"Stage 2 Pre-Flight Error: {joined}"
+
     if req.use_base_template:
         spec = json.loads(json.dumps(BASE_STORY_SPEC))
         spec["id"] = run_id
@@ -3540,12 +3580,12 @@ async def api_studio_generate(
         spec["duration"] = min(60.0, round(sum(c["srcDuration"] / max(0.25, c.get("speed", 1.0)) for c in spec["clips"]), 2))
         spec = normalize_and_validate_spec(spec, lang=lang, handle=handle, run_id=run_id, aspect_ratio=aspect_ratio, mode="new")
         provider_used = "base-template"
-        model_used = "tampermonkey-v38"
+        model_used = "tampermonkey-v39"
     else:
         story_txt = strip_markdown_text(req.story)
         instr_txt = req.prompt.strip()
         if mode == "edit" and not req.current_blueprint:
-            raise HTTPException(status_code=400, detail="Generate or load a video first before using Edit Current Video mode.")
+            raise HTTPException(status_code=400, detail="Generate or load a video first before using Edit Current mode.")
         if mode != "edit" and len(story_txt) < 4 and len(instr_txt) < 4 and not req.reference_ids:
             raise HTTPException(status_code=400, detail="Please paste your story or explain video instructions / upload reference media.")
         if mode == "edit" and len(instr_txt) < 3 and len(story_txt) < 3:
@@ -3584,111 +3624,240 @@ async def api_studio_generate(
             effective_story = story_txt
             effective_instr = instr_txt or ("Clone the attached reference video/image scene style, characters, colors, actions, audio timing and replace any watermark with handle." if not story_txt and media_parts else "")
 
-            sys_prompt, user_msg = build_hybrid_llm_prompt(
-                effective_story,
-                effective_instr,
-                lang=lang,
-                target_duration=clamped_target_dur,
-                handle=handle,
-                aspect_ratio=aspect_ratio,
-                mode=mode,
-                has_media=bool(media_parts),
-                ref_duration_sec=ref_duration_sec,
-                current_blueprint=req.current_blueprint,
-                current_render_scene_body=req.current_render_scene_body or "",
-                selected_clip_id=req.selected_clip_id,
-                playhead_sec=req.playhead_sec,
-            )
-
             spec = None
             provider_used = req.provider
             model_used = req.model or ""
-            broken_raw_for_repair = ""
             exact_error = ""
+            sb: dict[str, Any] = {}
+            helpers_src = (req.current_helpers_source or "").strip()
+            renderers_map: dict[str, str] = dict(req.current_renderers_map or {})
+            module_js = ""
 
             try:
-                ai_raw, provider_used, model_used = await call_connected_model(
-                    req.provider,
-                    req.model or "",
-                    sys_prompt,
-                    user_msg,
-                    user,
-                    media_parts=media_parts,
-                    reference_ids=req.reference_ids,
-                )
-                try:
-                    missing_keys = [k for k in ("title", "characters", "clips", "beats", "renderSceneBody") if k not in ai_raw]
-                    if missing_keys:
-                        raise ValueError(f"Missing required schema keys: {', '.join(missing_keys)}")
-                    spec = normalize_and_validate_spec(
-                        ai_raw,
-                        lang=lang,
-                        handle=handle,
-                        run_id=run_id,
-                        aspect_ratio=aspect_ratio,
-                        target_duration=clamped_target_dur,
-                        instructions=effective_instr,
-                        mode=mode,
+                if mode == "edit":
+                    # SURGICAL PATCH MODE
+                    base_bp = dict(req.current_blueprint or {})
+                    if not renderers_map and base_bp.get("clips"):
+                        helpers_src, renderers_map, _ = build_local_stage2_module_for_clips(
+                            base_bp["clips"], base_bp.get("characters") or [], handle=handle
+                        )
+                    p_sys, p_user = build_stage_patch_prompt(
+                        base_bp,
+                        helpers_src,
+                        renderers_map,
+                        effective_instr or effective_story,
+                        selected_clip_id=req.selected_clip_id,
+                        playhead_sec=req.playhead_sec,
                     )
-                    dry_ok, dry_err = dry_run_render_scene_body(spec["renderSceneBody"], spec["clips"], spec["characters"], handle)
-                    if not dry_ok:
-                        raise ValueError(f"renderSceneBody dry-run failed: {dry_err}")
-                except Exception as val_exc:
-                    exact_error = str(val_exc)
-                    broken_raw_for_repair = json.dumps(ai_raw, ensure_ascii=False)
-            except LLMParseError as parse_exc:
-                exact_error = parse_exc.reason
-                broken_raw_for_repair = parse_exc.raw_text
+                    p_res, provider_used, model_used = await call_connected_model(
+                        req.provider,
+                        req.model or "",
+                        p_sys,
+                        p_user,
+                        user,
+                        media_parts=media_parts,
+                        reference_ids=req.reference_ids,
+                        expect_json=False,
+                    )
+                    patch_txt = str(p_res.get("raw_text") or "")
+                    patched_sb, helpers_src, renderers_map, changed_scenes = parse_and_apply_patch(
+                        patch_txt, base_bp, helpers_src, renderers_map
+                    )
+                    if not changed_scenes and "===PATCH_STORYBOARD_JSON===" not in patch_txt and "===PATCH_HELPERS===" not in patch_txt:
+                        raise ValueError("Patch Parse Error: model response contained no valid ===PATCH_*=== blocks.")
+                    sb, sb_errs = validate_stage1_storyboard(
+                        patched_sb,
+                        story_text=effective_story,
+                        instructions=effective_instr,
+                        target_duration=patched_sb.get("totalDuration") or clamped_target_dur,
+                        handle=handle,
+                        aspect_ratio=aspect_ratio,
+                        mode="edit",
+                    )
+                    if sb_errs and any("missing" in e.lower() or "empty" in e.lower() for e in sb_errs):
+                        raise ValueError(f"Stage 1 Patch Validation Error: {'; '.join(sb_errs)}")
+                    module_js = assemble_stage2_module(helpers_src, renderers_map)
+                else:
+                    # =============================================================
+                    # STAGE 1: PURE STORYBOARD BLUEPRINT JSON (NO JAVASCRIPT CODE)
+                    # =============================================================
+                    s1_sys, s1_user = build_stage1_storyboard_prompt(
+                        effective_story,
+                        effective_instr,
+                        lang=lang,
+                        target_duration=clamped_target_dur,
+                        handle=handle,
+                        aspect_ratio=aspect_ratio,
+                        mode=mode,
+                        has_media=bool(media_parts),
+                        ref_duration_sec=ref_duration_sec,
+                    )
+                    s1_broken = ""
+                    s1_err_msg = ""
+                    try:
+                        s1_raw, provider_used, model_used = await call_connected_model(
+                            req.provider,
+                            req.model or "",
+                            s1_sys,
+                            s1_user,
+                            user,
+                            media_parts=media_parts,
+                            reference_ids=req.reference_ids,
+                            expect_json=True,
+                        )
+                        sb, s1_errs = validate_stage1_storyboard(
+                            s1_raw,
+                            story_text=effective_story,
+                            instructions=effective_instr,
+                            target_duration=clamped_target_dur,
+                            handle=handle,
+                            aspect_ratio=aspect_ratio,
+                            mode=mode,
+                        )
+                        if s1_errs:
+                            s1_err_msg = "; ".join(s1_errs)
+                            s1_broken = json.dumps(s1_raw, ensure_ascii=False)
+                    except LLMParseError as p_exc:
+                        label = "Stage 1 JSON Truncated" if "MAX_TOKENS" in p_exc.reason else "Stage 1 JSON Parse Error"
+                        s1_err_msg = f"{label}: {p_exc.reason}"
+                        s1_broken = p_exc.raw_text
+
+                    if s1_err_msg:
+                        # 1 automatic Stage 1 repair retry
+                        r1_sys, r1_user = build_stage1_repair_prompt(s1_broken, s1_err_msg, handle=handle)
+                        try:
+                            s1_rep, provider_used, model_used = await call_connected_model(
+                                req.provider,
+                                req.model or "",
+                                r1_sys,
+                                r1_user,
+                                user,
+                                expect_json=True,
+                            )
+                            sb, s1_rep_errs = validate_stage1_storyboard(
+                                s1_rep,
+                                story_text=effective_story,
+                                instructions=effective_instr,
+                                target_duration=clamped_target_dur,
+                                handle=handle,
+                                aspect_ratio=aspect_ratio,
+                                mode=mode,
+                            )
+                            if s1_rep_errs:
+                                raise ValueError(f"Stage 1 Validation Failed after repair: {'; '.join(s1_rep_errs)}")
+                        except LLMParseError as p2_exc:
+                            tag = "Stage 1 JSON Truncated" if "MAX_TOKENS" in p2_exc.reason else "Stage 1 JSON Parse Error"
+                            raise ValueError(f"{tag} after auto-repair: {p2_exc.reason}") from p2_exc
+
+                    # =============================================================
+                    # STAGE 2: PURE STANDALONE JAVASCRIPT (BATCHED FOR >5 SCENES)
+                    # =============================================================
+                    all_scene_types = list(dict.fromkeys(c["sceneType"] for c in sb["clips"]))
+                    if len(all_scene_types) <= 5:
+                        batches = [all_scene_types]
+                    else:
+                        batches = [all_scene_types[:4]] + [
+                            all_scene_types[i:i + 4] for i in range(4, len(all_scene_types), 4)
+                        ]
+
+                    helpers_src = ""
+                    renderers_map = {}
+                    for b_idx, batch_types in enumerate(batches, start=1):
+                        s2_sys, s2_user = build_stage2_code_prompt(
+                            sb,
+                            batch_types,
+                            batch_num=b_idx,
+                            total_batches=len(batches),
+                            locked_helpers_source=helpers_src,
+                        )
+                        s2_res, provider_used, model_used = await call_connected_model(
+                            req.provider,
+                            req.model or "",
+                            s2_sys,
+                            s2_user,
+                            user,
+                            expect_json=False,
+                        )
+                        raw_js = extract_story_js_block(str(s2_res.get("raw_text") or ""))
+                        b_helpers, b_renderers = parse_helpers_and_renderers_js(raw_js)
+                        if b_idx == 1 and b_helpers:
+                            helpers_src = b_helpers
+                        renderers_map.update(b_renderers)
+
+                    if not helpers_src:
+                        helpers_src = "const SCENE_HELPERS = {};"
+                    module_js = assemble_stage2_module(helpers_src, renderers_map)
+
+                # =================================================================
+                # PRE-FLIGHT VERIFICATION & AUTO-REPAIR LOOP (UP TO 2 RETRIES)
+                # =================================================================
+                pre_ok, pre_errs, failing_types = await asyncio.to_thread(
+                    verify_stage2_module_in_node, module_js, sb["clips"], handle
+                )
+                repair_attempt = 0
+                while not pre_ok and repair_attempt < 2:
+                    repair_attempt += 1
+                    all_st = list(dict.fromkeys(c["sceneType"] for c in sb["clips"]))
+                    target_fail = failing_types or all_st[:4]
+                    failing_src = {st: renderers_map.get(st, "") for st in target_fail}
+                    r2_sys, r2_user = build_stage2_repair_prompt(pre_errs, failing_src, helpers_src, sb)
+                    r2_res, provider_used, model_used = await call_connected_model(
+                        req.provider,
+                        req.model or "",
+                        r2_sys,
+                        r2_user,
+                        user,
+                        expect_json=False,
+                    )
+                    rep_js = extract_story_js_block(str(r2_res.get("raw_text") or ""))
+                    rep_helpers, rep_renderers = parse_helpers_and_renderers_js(rep_js)
+                    if rep_helpers:
+                        helpers_src = rep_helpers
+                    if rep_renderers:
+                        renderers_map.update(rep_renderers)
+                    module_js = assemble_stage2_module(helpers_src, renderers_map)
+                    pre_ok, pre_errs, failing_types = await asyncio.to_thread(
+                        verify_stage2_module_in_node, module_js, sb["clips"], handle
+                    )
+
+                if not pre_ok:
+                    raise ValueError(_classify_stage2_error(pre_errs))
+
+                spec = normalize_and_validate_spec(
+                    {
+                        **sb,
+                        "sceneHelpersSource": helpers_src,
+                        "sceneRenderersMap": renderers_map,
+                        "stage2ModuleJs": module_js,
+                    },
+                    lang=lang,
+                    handle=handle,
+                    run_id=run_id,
+                    aspect_ratio=aspect_ratio,
+                    target_duration=clamped_target_dur,
+                    instructions=effective_instr,
+                    mode=mode,
+                )
+                spec["validationReport"] = validate_story_spec(
+                    spec, story_text=effective_story, instructions=effective_instr
+                )
             except HTTPException as http_exc:
                 if req.allow_fallback:
                     exact_error = str(http_exc.detail)
                     spec = None
                 else:
                     raise
-
-            # 1-step automatic repair retry if JSON parse, required fields, or renderSceneBody dry-run failed
-            if spec is None and exact_error and broken_raw_for_repair:
-                rep_sys, rep_user = build_hybrid_repair_prompt(broken_raw_for_repair, exact_error, handle=handle)
-                try:
-                    rep_raw, rep_prov, rep_model = await call_connected_model(
-                        req.provider,
-                        req.model or "",
-                        rep_sys,
-                        rep_user,
-                        user,
-                    )
-                    missing_keys = [k for k in ("title", "characters", "clips", "beats", "renderSceneBody") if k not in rep_raw]
-                    if missing_keys:
-                        raise ValueError(f"Repair output still missing keys: {', '.join(missing_keys)}")
-                    spec = normalize_and_validate_spec(
-                        rep_raw,
-                        lang=lang,
-                        handle=handle,
-                        run_id=run_id,
-                        aspect_ratio=aspect_ratio,
-                        target_duration=clamped_target_dur,
-                        instructions=effective_instr,
-                        mode=mode,
-                    )
-                    dry_ok, dry_err = dry_run_render_scene_body(spec["renderSceneBody"], spec["clips"], spec["characters"], handle)
-                    if not dry_ok:
-                        raise ValueError(f"Repair renderSceneBody dry-run still failed: {dry_err}")
-                    provider_used = rep_prov
-                    model_used = rep_model
-                except Exception as rep_exc:
-                    final_reason = str(getattr(rep_exc, "detail", None) or getattr(rep_exc, "reason", None) or rep_exc)
-                    if not req.allow_fallback:
-                        raise HTTPException(
-                            status_code=502,
-                            detail=f"{MODEL_CATALOG[req.provider]['name']} failed initial validation ({exact_error}) and auto-repair failed ({final_reason}).",
-                        ) from rep_exc
-                    spec = None
+            except Exception as exc:
+                exact_error = str(exc)
+                if not req.allow_fallback:
+                    raise HTTPException(status_code=502, detail=exact_error) from exc
+                spec = None
 
             if spec is None:
                 if not req.allow_fallback:
                     raise HTTPException(
                         status_code=502,
-                        detail=exact_error or f"{MODEL_CATALOG[req.provider]['name']} could not generate a valid Story Blueprint.",
+                        detail=exact_error or f"{MODEL_CATALOG[req.provider]['name']} failed to generate a verified video.",
                     )
                 spec = generate_local_story_spec(
                     effective_story,
@@ -3702,7 +3871,7 @@ async def api_studio_generate(
                 vr = dict(spec.get("validationReport") or {})
                 warns = list(vr.get("warnings") or [])
                 if exact_error:
-                    warns.append(f"Used Zero-API Engine after cloud error: {exact_error}")
+                    warns.append(f"Manual Zero-API Engine after cloud error: {exact_error}")
                 vr["warnings"] = warns
                 vr["note"] = " ".join(warns)
                 spec["validationReport"] = vr
@@ -3719,6 +3888,10 @@ async def api_studio_generate(
     (rdir / "runner.js").write_text(compiled_js, encoding="utf-8")
     (rdir / "blueprint.json").write_text(json.dumps(spec.get("blueprint") or {}, ensure_ascii=False, indent=2), encoding="utf-8")
     (rdir / "render_scene_body.js").write_text(spec.get("renderSceneBody") or "", encoding="utf-8")
+    (rdir / "scene_helpers.js").write_text(spec.get("sceneHelpersSource") or "", encoding="utf-8")
+    (rdir / "scene_renderers.json").write_text(json.dumps(spec.get("sceneRenderersMap") or {}, ensure_ascii=False, indent=2), encoding="utf-8")
+    if spec.get("stage2ModuleJs"):
+        (rdir / "stage2_module.js").write_text(spec["stage2ModuleJs"], encoding="utf-8")
 
     auto_audio_name = None
     if mode == "clone" and ref_audio_path and ref_audio_path.exists():
@@ -3765,6 +3938,92 @@ async def api_studio_generate(
         "conflict_warning": conflict_warning,
         "blueprint": spec.get("blueprint") or {},
         "render_scene_body": spec.get("renderSceneBody") or "",
+        "scene_helpers_source": spec.get("sceneHelpersSource") or "",
+        "scene_renderers_map": spec.get("sceneRenderersMap") or {},
+        "preview_url": f"/preview/{run_id}",
+    }
+
+
+@app.post("/api/studio/import-userjs")
+async def api_import_userjs(
+    req: ImportUserJsReq,
+    user: dict = Depends(require_verified_access),
+):
+    """Parse an uploaded/pasted standalone Tampermonkey .user.js animation script into Zuppo Studio preview."""
+    run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    handle = (req.handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
+    lang = req.lang if req.lang in {"hinglish", "hindi", "english"} else "hinglish"
+    aspect_ratio = req.aspect_ratio if req.aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else "9:16"
+
+    try:
+        imported = parse_imported_tampermonkey_userjs(req.script)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f".user.js Import Error: {exc}") from exc
+
+    module_js = imported.get("stage2ModuleJs") or assemble_stage2_module(
+        imported.get("sceneHelpersSource") or "", imported.get("sceneRenderersMap") or {}
+    )
+    if module_js.strip():
+        pre_ok, pre_errs, _ = await asyncio.to_thread(
+            verify_stage2_module_in_node, module_js, imported.get("clips") or [], handle
+        )
+        if not pre_ok:
+            raise HTTPException(status_code=400, detail=f".user.js Verification Failed: {' | '.join(pre_errs)}")
+
+    spec = normalize_and_validate_spec(
+        imported,
+        lang=lang,
+        handle=handle,
+        run_id=run_id,
+        aspect_ratio=aspect_ratio,
+        mode="new",
+    )
+    spec["validationReport"] = validate_story_spec(spec)
+    compiled_js = compile_runner_js(spec)
+
+    rdir = PROJECTS_DIR / run_id
+    rdir.mkdir(parents=True, exist_ok=True)
+    (rdir / "runner.js").write_text(compiled_js, encoding="utf-8")
+    (rdir / "blueprint.json").write_text(json.dumps(spec.get("blueprint") or {}, ensure_ascii=False, indent=2), encoding="utf-8")
+    (rdir / "scene_helpers.js").write_text(spec.get("sceneHelpersSource") or "", encoding="utf-8")
+    (rdir / "scene_renderers.json").write_text(json.dumps(spec.get("sceneRenderersMap") or {}, ensure_ascii=False, indent=2), encoding="utf-8")
+    if spec.get("stage2ModuleJs"):
+        (rdir / "stage2_module.js").write_text(spec["stage2ModuleJs"], encoding="utf-8")
+
+    meta = {
+        "run_id": run_id,
+        "title": spec["title"],
+        "mode": "import",
+        "handle": spec["handle"],
+        "lang": spec["lang"],
+        "aspect_ratio": spec.get("aspectRatio", aspect_ratio),
+        "duration": spec["duration"],
+        "clips_count": len(spec["clips"]),
+        "beats_count": len(spec["beats"]),
+        "provider": "tampermonkey-import",
+        "model": "userjs",
+        "prompt": spec["title"],
+        "owner": user["email"],
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "audio_file": None,
+        "validation_report": spec["validationReport"],
+    }
+    (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "run_id": run_id,
+        "title": meta["title"],
+        "mode": "import",
+        "duration": meta["duration"],
+        "aspect_ratio": meta["aspect_ratio"],
+        "clips_count": meta["clips_count"],
+        "beats_count": meta["beats_count"],
+        "provider": meta["provider"],
+        "model": meta["model"],
+        "validation_report": meta["validation_report"],
+        "blueprint": spec.get("blueprint") or {},
+        "render_scene_body": spec.get("renderSceneBody") or "",
+        "scene_helpers_source": spec.get("sceneHelpersSource") or "",
+        "scene_renderers_map": spec.get("sceneRenderersMap") or {},
         "preview_url": f"/preview/{run_id}",
     }
 
@@ -3779,6 +4038,15 @@ async def api_restore_snapshot(
     raw_bp = dict(req.blueprint or {})
     if req.render_scene_body:
         raw_bp["renderSceneBody"] = req.render_scene_body
+    if req.scene_helpers_source:
+        raw_bp["sceneHelpersSource"] = req.scene_helpers_source
+    if req.scene_renderers_map:
+        raw_bp["sceneRenderersMap"] = req.scene_renderers_map
+    if raw_bp.get("sceneHelpersSource") or raw_bp.get("sceneRenderersMap"):
+        raw_bp["stage2ModuleJs"] = assemble_stage2_module(
+            str(raw_bp.get("sceneHelpersSource") or ""),
+            dict(raw_bp.get("sceneRenderersMap") or {}),
+        )
     spec = normalize_and_validate_spec(
         raw_bp,
         lang=req.lang,
@@ -3792,6 +4060,10 @@ async def api_restore_snapshot(
     rdir = PROJECTS_DIR / run_id
     rdir.mkdir(parents=True, exist_ok=True)
     (rdir / "runner.js").write_text(compiled_js, encoding="utf-8")
+    (rdir / "blueprint.json").write_text(json.dumps(spec.get("blueprint") or {}, ensure_ascii=False, indent=2), encoding="utf-8")
+    (rdir / "render_scene_body.js").write_text(spec.get("renderSceneBody") or "", encoding="utf-8")
+    (rdir / "scene_helpers.js").write_text(spec.get("sceneHelpersSource") or "", encoding="utf-8")
+    (rdir / "scene_renderers.json").write_text(json.dumps(spec.get("sceneRenderersMap") or {}, ensure_ascii=False, indent=2), encoding="utf-8")
     meta = {
         "run_id": run_id,
         "title": spec["title"],
@@ -3823,6 +4095,8 @@ async def api_restore_snapshot(
         "model": meta["model"],
         "blueprint": spec.get("blueprint") or {},
         "render_scene_body": spec.get("renderSceneBody") or "",
+        "scene_helpers_source": spec.get("sceneHelpersSource") or "",
+        "scene_renderers_map": spec.get("sceneRenderersMap") or {},
         "preview_url": f"/preview/{run_id}",
     }
 
@@ -3896,7 +4170,23 @@ async def api_get_run_blueprint(run_id: str, _user: dict = Depends(require_verif
     body = ""
     if (rdir / "render_scene_body.js").exists():
         body = (rdir / "render_scene_body.js").read_text(encoding="utf-8")
-    return {"run_id": run_id, "meta": meta, "blueprint": bp, "render_scene_body": body}
+    helpers_src = ""
+    if (rdir / "scene_helpers.js").exists():
+        helpers_src = (rdir / "scene_helpers.js").read_text(encoding="utf-8")
+    renderers_map = {}
+    if (rdir / "scene_renderers.json").exists():
+        try:
+            renderers_map = json.loads((rdir / "scene_renderers.json").read_text(encoding="utf-8"))
+        except Exception:
+            renderers_map = {}
+    return {
+        "run_id": run_id,
+        "meta": meta,
+        "blueprint": bp,
+        "render_scene_body": body,
+        "scene_helpers_source": helpers_src,
+        "scene_renderers_map": renderers_map,
+    }
 
 
 # ---------------------------------------------------------------------------

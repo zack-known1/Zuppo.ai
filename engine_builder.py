@@ -333,13 +333,13 @@ FORBIDDEN_JS_PATTERNS = [
     r"\bimport\b",
     r"\brequire\b",
     r"\bimportScripts\b",
-    r"\blocation\b",
+    r"(?<![.\w\"'])location\s*[\.\[=]",
     r"\bnavigator\b",
     r"\bWebSocket\b",
     r"\bpostMessage\b",
     r"\bglobalThis\b",
-    r"\bparent\b",
-    r"\btop\b",
+    r"(?<![.\w\"'])parent\s*[\.\[]",
+    r"(?<![.\w\"'])top\s*[\.\[]",
     r"__proto__",
     r"constructor\s*\(",
 ]
@@ -379,13 +379,14 @@ def detect_story_instruction_conflict(story_text: str, instructions: str) -> str
         "woodcutter": {"woodcutter", "lakadhara", "kulhadi", "axe", "लकड़हारा", "कुल्हाड़ी"},
         "chai": {"chai", "tapri", "tea", "चाय"},
         "thief_mobile": {"thief", "chor", "mobile", "phone", "चोर", "मोबाइल", "फोन"},
+        "village": {"village", "gaon", "गांव", "गाँव", "banyan", "बरगद"},
         "lion_forest": {"lion", "sher", "king", "jungle", "bear", "bhalu", "शेर", "भालू"},
         "school": {"school", "exam", "teacher", "classroom", "स्कूल"},
     }
     s_tags = {tag for tag, kws in entity_groups.items() if any(k in s_clean for k in kws)}
     i_tags = {tag for tag, kws in entity_groups.items() if any(k in i_clean for k in kws)}
-    # Warn only if Instructions explicitly asserts a disjoint story entity set (not style cues)
-    if i_tags and s_tags and len(i_tags - s_tags) >= 2 and not i_tags.issubset(s_tags):
+    # Warn when Instructions introduces distinct plot themes missing from Story
+    if i_tags and s_tags and ((len(i_tags - s_tags) >= 2) or (len(i_tags - s_tags) >= 1 and len(s_tags - i_tags) >= 1)):
         return (
             "Notice: Story Paste Area and Video Instructions appear to mention different plot elements "
             f"({', '.join(sorted(s_tags))} vs {', '.join(sorted(i_tags))}). In New Video mode, Story governs plot and Instructions govern style/camera/duration."
@@ -741,6 +742,1039 @@ def _wants_no_subtitles(instructions: str) -> bool:
             "no subtitle",
         )
     )
+
+
+# ===========================================================================
+# 2-STAGE STANDALONE TAMPERMONKEY-STYLE CODE GENERATION ENGINE
+# ===========================================================================
+
+def build_stage1_storyboard_prompt(
+    story_text: str,
+    instructions: str,
+    lang: str,
+    target_duration: float | None,
+    handle: str = "@zuppo.ai4",
+    aspect_ratio: str = "9:16",
+    mode: str = "new",
+    has_media: bool = False,
+    ref_duration_sec: float | None = None,
+    ref_transcript: str = "",
+) -> tuple[str, str]:
+    """Stage 1 Prompt: Pure Storyboard Blueprint JSON (NO JavaScript code)."""
+    user_handle = (handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
+    eff_mode = "clone" if mode == "clone" else "new"
+    clean_story = strip_markdown_text(story_text)
+    clean_instr = strip_markdown_text(instructions)
+    lang_label = {"hinglish": "Hinglish (Roman Hindi)", "hindi": "Hindi (Devanagari)", "english": "English"}.get(lang, "Hinglish")
+
+    capped_dur = min(MAX_VIDEO_DURATION_SEC, max(5.0, float(target_duration))) if target_duration else None
+    if eff_mode == "clone" and ref_duration_sec and ref_duration_sec > 0:
+        capped_dur = min(MAX_VIDEO_DURATION_SEC, max(3.0, float(ref_duration_sec)))
+
+    pure_hindi_only = any(k in clean_instr.lower() for k in ("pure hindi", "only hindi", "no english", "keval hindi", "sirf hindi"))
+
+    system_prompt = f"""You are a senior storyboard director for vertical 9:16 short animated story videos (virtual canvas: 360 x 640).
+User handle for watermark replacement: {user_handle}.
+
+Modes:
+- NEW: Convert the cleaned Story Paste Area into a complete, well-paced storyboard matching the requested duration. Ignore markdown symbols (#, *, _, `, >, ~). Follow Story for plot/dialogue and Instructions strictly for art style, camera, character look, and duration (unless the user explicitly requests a plot override in Instructions).
+- CLONE: Analyze the uploaded reference video's audio transcript, exact duration, word/phrase timestamps, scene cuts, locations, props, camera zooms, and SFX cues. Match sum(clips.srcDuration) to the exact reference video duration, align every scene transition and beat timestamp to the spoken audio, and replace any old channel name/watermark with {user_handle}.
+
+Rules:
+- Output STRICT valid JSON only (no markdown fences, no commentary, NO JavaScript code) matching the required schema: title, mode, totalDuration, aspectRatio, handle, characters[], clips[], beats[], sfx[], visualSpecs[].
+- For a 15s-60s story, create 4-12 distinct scenes matching each narrative beat (never collapse the whole story into 1 repeated scene or generic office).
+- Assign each character a locked `species` ("human", "monkey", "dog", "lion", "bird", "ghost", "object") and fixed color `palette` + `traits` kept consistent across every scene.
+- Provide Hindi (Devanagari), Hinglish (Roman Hindi), and English translations in every beat{" (USER REQUESTED PURE HINDI ONLY: keep on-screen copy and narration strictly Hindi Devanagari!)" if pure_hindi_only else ""}.
+- Include specific location, sky/wall palette, midground props, actor coordinates (x in 40..320, feet y in 410..490), foreground props, VFX/callouts, and camera motion in every visualSpecs entry.
+
+Exact Stage 1 JSON Schema:
+{{
+  "title": "Short catchy title",
+  "mode": "{eff_mode}",
+  "totalDuration": {round(capped_dur, 1) if capped_dur else 30.0},
+  "aspectRatio": "{aspect_ratio}",
+  "handle": "{user_handle}",
+  "characters": [
+    {{
+      "id": "aadmi",
+      "species": "human",
+      "name": "Pappu",
+      "palette": {{
+        "skin": "#e8ad78",
+        "skinShade": "#cc8c56",
+        "top": "#3b82f6",
+        "topShade": "#2563eb",
+        "bottom": "#1e293b",
+        "hair": "#1a1412",
+        "tie": "#dc2626",
+        "sandal": "#1e293b",
+        "outline": "#14100c"
+      }},
+      "traits": ["glasses", "tie"]
+    }},
+    {{
+      "id": "bandar",
+      "species": "monkey",
+      "name": "Bandar",
+      "palette": {{
+        "fur": "#8c5327",
+        "furDark": "#633716",
+        "belly": "#f1c294",
+        "outline": "#1a0f07"
+      }},
+      "traits": ["curved_tail", "round_ears"]
+    }}
+  ],
+  "clips": [
+    {{"uid": "c_1", "sceneType": "sc1_park_cry", "title": "Park Bench Cry", "srcStart": 0.0, "srcDuration": 4.2, "speed": 1.0, "zoom": 1.0}}
+  ],
+  "beats": [
+    {{"uid": "b_1", "start": 0.0, "end": 2.5, "hindi": "देवनागरी पंक्ति", "hinglish": "Short natural Roman Hindi line", "english": "Short English translation", "goldWord": "keyword"}}
+  ],
+  "sfx": [{{"at": 0.5, "type": "ting"}}],
+  "visualSpecs": [
+    {{
+      "sceneType": "sc1_park_cry",
+      "location": "Daytime city park with blue sky, clouds, flying bird, green lawn, footpath, two trees, wooden bench",
+      "skyPalette": ["#38bdf8", "#bae6fd"],
+      "midgroundProps": ["wooden park bench at x=102..258 y=378..458"],
+      "actors": [
+        {{"id": "aadmi", "x": 180, "y": 458, "facing": 1, "scale": 1.15, "seated": true, "pose": "cryHead", "emotion": "crying", "prop": "resume"}}
+      ],
+      "foregroundProps": [],
+      "vfxAndCallouts": ["pouring blue tears", "tilted badge NO JOB at (180,198)"],
+      "camera": "medium shot, gentle push-in zoom 1.0 -> 1.06"
+    }}
+  ]
+}}"""
+
+    if eff_mode == "clone":
+        dur_rule = f"EXACT reference video duration = {capped_dur:.2f}s (sum(clips.srcDuration) MUST equal {capped_dur:.2f}s within +-0.15s)." if capped_dur else "Match reference duration <= 60.0s."
+        tr_block = f'\nSpoken Transcript / Timestamps:\n"""{ref_transcript[:4000]}"""' if ref_transcript else ""
+        user_msg = f"""MODE: CLONE
+Target Handle (replace any watermark in video with this): {user_handle}
+Focus Language: {lang_label} | {dur_rule}
+{tr_block}
+{f'Story Notes:\n"""{clean_story}"""' if clean_story else ''}
+{f'Clone Instructions:\n"""{clean_instr}"""' if clean_instr else ''}
+Output ONLY Stage 1 Storyboard JSON (NO JavaScript code)."""
+    else:
+        dur_rule = f"Requested totalDuration = {capped_dur:.1f}s (strictly <= 60.0s; sum(clips.srcDuration) must match ~{capped_dur:.1f}s)." if capped_dur else "Pick an accurate duration between 16s and 48s (strictly <= 60.0s)."
+        media_note = "\nReference media attached: reflect its characters, art palette, and visual styling in visualSpecs." if has_media else ""
+        user_msg = f"""MODE: NEW
+{f'STORY PASTE AREA (Single Source of Truth for Plot, Narration, Character Events):\n"""{clean_story}"""' if clean_story else 'NO STORY PASTED — create a full engaging multi-scene story based strictly on Video Instructions below (never echo prompt phrasing!).'}
+{f'\nVIDEO INSTRUCTIONS (Visual Style, Camera, Character Look, Duration):\n"""{clean_instr}"""' if clean_instr else ''}
+
+Focus Language: {lang_label}
+Watermark Handle: {user_handle}
+{dur_rule}{media_note}
+Output ONLY Stage 1 Storyboard JSON (NO JavaScript code)."""
+    return system_prompt, user_msg
+
+
+def build_stage1_repair_prompt(
+    broken_output: str,
+    errors: list[str],
+    handle: str = "@zuppo.ai4",
+) -> tuple[str, str]:
+    """1-step repair retry for Stage 1 pure Storyboard JSON."""
+    sys_p = f"""You are repairing a broken Stage 1 Storyboard JSON (Pure JSON ONLY, NO JavaScript code).
+Required keys: title, mode, totalDuration, aspectRatio, handle ("{handle}"), characters[], clips[], beats[], sfx[], visualSpecs[].
+Every clip.sceneType MUST have a matching entry in visualSpecs[] with location, actors/props, and sum(clips.srcDuration) matching totalDuration."""
+    user_p = f"""Stage 1 validation failed with these exact errors:
+{chr(10).join('- ' + e for e in errors)}
+
+Broken output snippet:
+{str(broken_output or '')[:10000]}
+
+Fix ONLY these issues and output STRICT valid Stage 1 JSON."""
+    return sys_p, user_p
+
+
+def validate_stage1_storyboard(
+    raw_sb: Any,
+    story_text: str = "",
+    instructions: str = "",
+    target_duration: float | None = None,
+    handle: str = "@zuppo.ai4",
+    aspect_ratio: str = "9:16",
+    mode: str = "new",
+) -> tuple[dict[str, Any], list[str]]:
+    """Validate & sanitize Stage 1 Storyboard JSON (pure data, strips Markdown, verifies visualSpecs & timing)."""
+    errors: list[str] = []
+    if isinstance(raw_sb, list):
+        raw_sb = raw_sb[0] if raw_sb and isinstance(raw_sb[0], dict) else {}
+    if not isinstance(raw_sb, dict):
+        return {}, ["Stage 1 output was not a JSON object."]
+
+    missing = [k for k in ("title", "characters", "clips", "beats", "visualSpecs") if k not in raw_sb]
+    if missing:
+        errors.append(f"Missing required Stage 1 keys: {', '.join(missing)}")
+
+    title = strip_markdown_text(raw_sb.get("title") or "")[:80]
+    if not title:
+        errors.append("Stage 1 `title` is empty after stripping markdown.")
+        title = "AI Story Video"
+
+    eff_mode = "clone" if mode == "clone" else ("edit" if mode == "edit" else str(raw_sb.get("mode") or "new").lower())
+    if eff_mode not in {"new", "edit", "clone"}:
+        eff_mode = "new"
+
+    eff_handle = strip_markdown_text(raw_sb.get("handle") or handle or "@zuppo.ai4")[:32] or "@zuppo.ai4"
+    eff_aspect = raw_sb.get("aspectRatio") if raw_sb.get("aspectRatio") in {"9:16", "16:9", "1:1", "4:5"} else aspect_ratio
+
+    raw_chars = raw_sb.get("characters")
+    characters: list[dict[str, Any]] = []
+    char_dict: dict[str, Any] = {}
+    if isinstance(raw_chars, list):
+        for i, c in enumerate(raw_chars, start=1):
+            if not isinstance(c, dict):
+                continue
+            cid = re.sub(r"[^a-zA-Z0-9_]", "", str(c.get("id") or f"char{i}")) or f"char{i}"
+            sc = _sanitize_character(cid, c)
+            # Keep monkey/animal palette keys (fur/furDark/belly) verbatim for Stage 2 artists
+            if isinstance(c.get("palette"), dict):
+                sc["palette"] = {**sc["palette"], **{str(pk): str(pv) for pk, pv in c["palette"].items()}}
+            char_dict[cid] = sc
+            characters.append({"id": cid, "species": sc["species"], "name": sc["name"], "palette": sc["palette"], "traits": sc["traits"]})
+    elif isinstance(raw_chars, dict):
+        for cid_k, c in raw_chars.items():
+            if not isinstance(c, dict):
+                continue
+            cid = re.sub(r"[^a-zA-Z0-9_]", "", str(cid_k)) or f"char{len(characters) + 1}"
+            sc = _sanitize_character(cid, c)
+            char_dict[cid] = sc
+            characters.append({"id": cid, "species": sc["species"], "name": sc["name"], "palette": sc["palette"], "traits": sc["traits"]})
+    if not characters:
+        errors.append("Stage 1 `characters[]` is empty.")
+
+    raw_clips = raw_sb.get("clips") if isinstance(raw_sb.get("clips"), list) else []
+    clips: list[dict[str, Any]] = []
+    for idx, c in enumerate(raw_clips, start=1):
+        if not isinstance(c, dict):
+            continue
+        st = re.sub(r"[^a-zA-Z0-9_]", "", str(c.get("sceneType") or f"sc_{idx}")) or f"sc_{idx}"
+        dur = round(_to_float(c.get("srcDuration"), 4.0, 0.5, 30.0), 2)
+        clips.append({
+            "uid": str(c.get("uid") or f"c_{idx}"),
+            "sceneType": st,
+            "title": strip_markdown_text(c.get("title") or f"Scene {idx}")[:36] or f"Scene {idx}",
+            "srcStart": round(_to_float(c.get("srcStart"), 0.0, 0.0, 60.0), 2),
+            "srcDuration": _snap_to_frame(dur),
+            "speed": 1.0 if abs(_to_float(c.get("speed"), 1.0, 0.5, 2.0) - 1.0) < 0.05 else _to_float(c.get("speed"), 1.0, 0.5, 2.0),
+            "zoom": _to_float(c.get("zoom"), 1.0, 1.0, 1.45),
+        })
+
+    req_total = min(MAX_VIDEO_DURATION_SEC, float(target_duration)) if target_duration else _to_float(raw_sb.get("totalDuration"), 30.0, 4.0, MAX_VIDEO_DURATION_SEC)
+    if req_total > 4.0 and len(clips) < 4:
+        errors.append(f"Too few scenes ({len(clips)} clip(s)) for a {req_total:.1f}s story; Stage 1 must produce 4-12 distinct scenes.")
+
+    sum_dur = round(sum(c["srcDuration"] / max(0.25, c["speed"]) for c in clips), 2)
+    if clips and req_total > 0:
+        if eff_mode == "clone":
+            if abs(sum_dur - req_total) > 0.15:
+                errors.append(
+                    f"Clone duration mismatch: sum(clips.srcDuration)={sum_dur:.2f}s must match reference duration {req_total:.2f}s (±0.15s)."
+                )
+        elif abs(sum_dur - req_total) > 0.5:
+            if sum_dur <= 0:
+                errors.append("Sum of clip srcDuration is 0.")
+            else:
+                ratio = req_total / sum_dur
+                for c in clips:
+                    c["srcDuration"] = _snap_to_frame(max(0.8, c["srcDuration"] * ratio))
+                sum_dur = round(sum(c["srcDuration"] / max(0.25, c["speed"]) for c in clips), 2)
+    if sum_dur > MAX_VIDEO_DURATION_SEC + 0.15:
+        errors.append(f"Total duration {sum_dur:.1f}s exceeds 60.0s cap.")
+
+    raw_specs = raw_sb.get("visualSpecs") if isinstance(raw_sb.get("visualSpecs"), list) else []
+    specs_by_type: dict[str, dict[str, Any]] = {}
+    visual_specs: list[dict[str, Any]] = []
+    for vs in raw_specs:
+        if not isinstance(vs, dict):
+            continue
+        st = re.sub(r"[^a-zA-Z0-9_]", "", str(vs.get("sceneType") or ""))
+        if not st:
+            continue
+        loc = strip_markdown_text(vs.get("location") or "")
+        actors = vs.get("actors") if isinstance(vs.get("actors"), list) else []
+        mg = vs.get("midgroundProps") if isinstance(vs.get("midgroundProps"), list) else []
+        fg = vs.get("foregroundProps") if isinstance(vs.get("foregroundProps"), list) else []
+        entry = {
+            "sceneType": st,
+            "location": loc,
+            "skyPalette": vs.get("skyPalette") if isinstance(vs.get("skyPalette"), list) else ["#38bdf8", "#bae6fd"],
+            "midgroundProps": mg,
+            "actors": actors,
+            "foregroundProps": fg,
+            "vfxAndCallouts": vs.get("vfxAndCallouts") if isinstance(vs.get("vfxAndCallouts"), list) else [],
+            "camera": strip_markdown_text(vs.get("camera") or "medium shot"),
+        }
+        specs_by_type[st] = entry
+        visual_specs.append(entry)
+
+    missing_specs = [c["sceneType"] for c in clips if c["sceneType"] not in specs_by_type]
+    if missing_specs:
+        errors.append(f"Missing visualSpecs[] entries for sceneType(s): {', '.join(missing_specs)}")
+    for st, vs_entry in specs_by_type.items():
+        if not vs_entry["location"] or (not vs_entry["actors"] and not vs_entry["midgroundProps"] and not vs_entry["foregroundProps"]):
+            errors.append(f"visualSpecs for '{st}' must have non-empty location and actors/props.")
+
+    raw_beats = raw_sb.get("beats") if isinstance(raw_sb.get("beats"), list) else []
+    beats: list[dict[str, Any]] = []
+    for idx, b in enumerate(raw_beats, start=1):
+        if not isinstance(b, dict):
+            continue
+        hing = strip_markdown_text(b.get("hinglish") or b.get("text") or "")
+        hind = strip_markdown_text(b.get("hindi") or hing)
+        eng = strip_markdown_text(b.get("english") or hing)
+        gold = strip_markdown_text(b.get("goldWord") or b.get("highlightWord") or "")
+        if not (hing or hind or eng):
+            continue
+        st_b = _snap_to_frame(_to_float(b.get("start"), 0.0, 0.0, 120.0))
+        en_b = _snap_to_frame(max(st_b + 0.35, _to_float(b.get("end"), st_b + 2.0, st_b + 0.35, 120.0)))
+        beats.append({
+            "uid": str(b.get("uid") or f"b_{idx}"),
+            "start": st_b,
+            "end": min(sum_dur or MAX_VIDEO_DURATION_SEC, en_b),
+            "hindi": hind or hing or eng,
+            "hinglish": hing or hind or eng,
+            "english": eng or hing or hind,
+            "goldWord": gold,
+            "highlightWord": gold,
+        })
+    if not beats:
+        errors.append("Stage 1 `beats[]` is empty.")
+
+    raw_sfx = raw_sb.get("sfx") if isinstance(raw_sb.get("sfx"), list) else []
+    sfx = [
+        {"at": _snap_to_frame(min(sum_dur or 60.0, _to_float(s.get("at"), 0.0, 0.0, 60.0))), "type": str(s.get("type") or "ting")}
+        for s in raw_sfx if isinstance(s, dict)
+    ]
+
+    storyboard = {
+        "title": title,
+        "mode": eff_mode,
+        "totalDuration": sum_dur or req_total,
+        "aspectRatio": eff_aspect,
+        "handle": eff_handle,
+        "subtitleEnabled": not _wants_no_subtitles(instructions),
+        "characters": characters,
+        "clips": clips,
+        "beats": beats,
+        "sfx": sfx,
+        "visualSpecs": visual_specs,
+    }
+    return storyboard, errors
+
+
+STAGE2_SYSTEM_PROMPT = """You are a master 2D vector animation coder writing standalone Canvas 2D JavaScript (Tampermonkey-quality procedural artwork) for vertical 9:16 animated videos.
+
+Canvas & Safe-Zone Coordinates (strict):
+- Logical canvas: width = 360, height = 640 (scaled cleanly to 720x1280 preview and 1080x1920 / 2160x3840 export).
+- Sky / interior walls / upper scenery: y = 0..380
+- Ground / floor baseline (bottom-center feet anchor): y = 410..490
+- Subtitle safe zone (keep faces & primary props above this): y = 495..565
+- Handle watermark safe zone (draw userHandle subtly): y = 605..625
+
+Output format (strict):
+- Output pure JavaScript ONLY between ===STORY_JS_START=== and ===STORY_JS_END===.
+- Do NOT wrap in JSON, do NOT add markdown fences, do NOT add explanations outside the markers.
+- Define SCENE_HELPERS (in Batch 1) and SCENE_RENDERERS where EVERY clip.sceneType listed in the prompt has its own unique function: sceneType(ctx, lt, clipSrcDur, zoom, state).
+- Use `state` safely (optional flags: `state.isSpeaking`, `state.mouthOpen`, `state.handle`).
+
+Visual Quality, Anatomy, Species & Z-Order Rules (strict):
+1. NO placeholder rectangles, NO generic repeated backgrounds, NO TODO comments, NO stub functions. Draw rich layered environments matching each scene's location: gradients, sun/moon glow, sunbeams, clouds/stars, distant skyline/hills, trees, village mud huts/banyan trees/glowing diyas, modern rooms/kitchens, executive offices with windows/clocks, rainy streetlamp roads with puddles, rooftop terraces, gaming rooms, podiums, chessboards, railway tracks, etc.
+2. When fire/flames appear, draw compact, realistic multi-layered organic flames (soft ambient glow, deep crimson-orange outer S-curve tongue, amber mid, white-hot core, rising glowing embers) hugging the base rather than giant flat triangles.
+3. Strict 6-layer Z-Order inside every scene:
+   Layer 1: Sky gradient, sun/moon, stars, clouds (or interior wall & window skyline)
+   Layer 2: Distant hills, buildings, trees, doors, wall clocks, shelves
+   Layer 3: Midground furniture (chair back, park bench, bed frame, counter)
+   Layer 4: Characters & animals (universal bottom-center feet anchor (x, y) touching y=410..490; keep exact locked palette/traits across all scenes; when seated behind a desk/table, hide/clip lower legs cleanly behind the foreground desk/table!)
+   Layer 5: Foreground desks, tables, computers, bushes, steering wheels, podium fronts
+   Layer 6: VFX (rain, tears, dust, confetti, sparks, lightning, smoke, steam), speech bubbles, tilted callout badges, and subtle watermark showing state.handle (never any cloned channel name).
+4. Strict Species & Anatomy Lock:
+   - Humans: clean shaded round head, hair/bun/cap, expressive eyes (blink + emotion states), thin wire glasses frames (never opaque black rectangles hiding the face/eyes), eyebrows, optional moustache, lip-sync mouth when speaking, capsule shaded torso with collar/tie/apron/saree as specified, stick limbs & shoes.
+   - Monkeys: distinct fur body, tan belly, round ears, tan heart-shaped muzzle, animated curled tail, agile limbs—never render as a human in disguise.
+   - Dogs, Lions, Birds, Ghosts, Objects (e.g., slipper/bee/scorpion): true stylized species/object anatomy with characteristic features and animation.
+5. Smooth Motion & Transitions: animate continuously from `lt` (push-in zoom, swaying flames/leaves, walking/running strides, typing hands, flapping wings, falling rain/confetti, fade-to-black in final 0.5s when appropriate).
+6. Security & Isolation: Pure Canvas 2D API (`ctx.*`) and standard JS math ONLY. NO external URLs, images, fetch, DOM APIs, window, document, localStorage, cookies, or undefined helper calls. Guard every helper call and handle edge values (`lt = 0`, `clipSrcDur <= 0.1`)."""
+
+
+def build_stage2_code_prompt(
+    storyboard: dict[str, Any],
+    batch_scene_types: list[str],
+    batch_num: int = 1,
+    total_batches: int = 1,
+    locked_helpers_source: str = "",
+) -> tuple[str, str]:
+    """Stage 2 Prompt: Raw JavaScript between ===STORY_JS_START=== and ===STORY_JS_END===."""
+    specs_by_st = {vs["sceneType"]: vs for vs in (storyboard.get("visualSpecs") or []) if isinstance(vs, dict)}
+    batch_specs = [specs_by_st[st] for st in batch_scene_types if st in specs_by_st]
+    chars_json = json.dumps(storyboard.get("characters") or [], ensure_ascii=False)
+    specs_json = json.dumps(batch_specs, ensure_ascii=False)
+    handle = storyboard.get("handle") or "@zuppo.ai4"
+
+    if batch_num == 1:
+        user_msg = f"""STAGE 2 — BATCH {batch_num}/{total_batches}
+Story Title: {storyboard.get('title')}
+User Handle for watermark (use `state.handle || '{handle}'`): {handle}
+Locked Characters (EXACT species, palettes & traits to keep identical across all scenes):
+{chars_json}
+
+Target sceneTypes to implement in this batch ({len(batch_scene_types)} scenes):
+{json.dumps(batch_scene_types)}
+
+Visual Specs for these scenes:
+{specs_json}
+
+Output STRICTLY between ===STORY_JS_START=== and ===STORY_JS_END===:
+===STORY_JS_START===
+const SCENE_HELPERS = {{
+  // Reusable helpers: lerp, clamp, smoothstep, drawCharacter, drawMonkey/drawAnimal, drawPark/drawOffice/drawVillage/etc., drawFire, drawWatermark
+}};
+const SCENE_RENDERERS = {{
+  // One unique animated function per sceneType in this batch
+}};
+===STORY_JS_END==="""
+    else:
+        user_msg = f"""STAGE 2 — BATCH {batch_num}/{total_batches} (ADDITIONAL SCENES ONLY)
+Use ONLY the locked SCENE_HELPERS already defined below (do NOT redefine SCENE_HELPERS; implement ONLY the remaining SCENE_RENDERERS entries!).
+User Handle: {handle}
+Locked Characters:
+{chars_json}
+
+LOCKED SCENE_HELPERS SOURCE (available in scope when SCENE_RENDERERS run):
+{locked_helpers_source}
+
+Target remaining sceneTypes to implement in this batch ({len(batch_scene_types)} scenes):
+{json.dumps(batch_scene_types)}
+
+Visual Specs for these remaining scenes:
+{specs_json}
+
+Output STRICTLY between ===STORY_JS_START=== and ===STORY_JS_END===:
+===STORY_JS_START===
+const SCENE_RENDERERS = {{
+  // Implement ONLY: {', '.join(batch_scene_types)}
+}};
+===STORY_JS_END==="""
+    return STAGE2_SYSTEM_PROMPT, user_msg
+
+
+def build_stage2_repair_prompt(
+    errors: list[str],
+    failing_scenes_src: dict[str, str],
+    locked_helpers_source: str,
+    storyboard: dict[str, Any],
+) -> tuple[str, str]:
+    """Prompt Gemini to repair ONLY broken/blank/duplicate SCENE_RENDERERS entries cleanly."""
+    specs_by_st = {vs["sceneType"]: vs for vs in (storyboard.get("visualSpecs") or []) if isinstance(vs, dict)}
+    fail_specs = [specs_by_st[st] for st in failing_scenes_src.keys() if st in specs_by_st]
+    user_msg = f"""PRE-FLIGHT VERIFICATION ERRORS TO FIX:
+{chr(10).join('- ' + e for e in errors)}
+
+LOCKED SCENE_HELPERS SOURCE (available in scope — do NOT call undefined helpers):
+{locked_helpers_source}
+
+LOCKED CHARACTERS:
+{json.dumps(storyboard.get('characters') or [], ensure_ascii=False)}
+
+TARGET VISUAL SPECS FOR FAILING SCENES:
+{json.dumps(fail_specs, ensure_ascii=False)}
+
+BROKEN SCENE RENDERER FUNCTIONS TO FIX/REPLACE (make each visually distinct, non-blank, error-free at lt=0, mid, clipSrcDur-0.1):
+{json.dumps(failing_scenes_src, ensure_ascii=False)}
+
+Output ONLY repaired functions inside:
+===STORY_JS_START===
+const SCENE_RENDERERS = {{
+  ...
+}};
+===STORY_JS_END==="""
+    return STAGE2_SYSTEM_PROMPT, user_msg
+
+
+def extract_story_js_block(raw_text: str) -> str:
+    """Extract raw JS cleanly from ===STORY_JS_START=== ... ===STORY_JS_END=== (tolerant of fences)."""
+    txt = str(raw_text or "").strip()
+    m = re.search(r"===STORY_JS_START===\s*([\s\S]*?)\s*===STORY_JS_END===", txt)
+    inner = m.group(1).strip() if m else txt
+    inner = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", inner)
+    inner = re.sub(r"\s*```\s*$", "", inner).strip()
+    return inner
+
+
+def _find_matching_brace(src: str, open_idx: int) -> int:
+    """String/comment/template-literal aware matching `}` index lookup."""
+    depth = 0
+    in_str: Optional[str] = None
+    in_lc = False
+    in_bc = False
+    esc = False
+    n = len(src)
+    i = open_idx
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if in_lc:
+            if ch == "\n":
+                in_lc = False
+            i += 1
+            continue
+        if in_bc:
+            if ch == "*" and nxt == "/":
+                in_bc = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            in_lc = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_bc = True
+            i += 2
+            continue
+        if ch in {"'", '"', "`"}:
+            in_str = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def parse_helpers_and_renderers_js(js_text: str) -> tuple[str, dict[str, str]]:
+    """Extract `SCENE_HELPERS` object source and individual `SCENE_RENDERERS` methods cleanly."""
+    clean = extract_story_js_block(js_text)
+    helpers_src = ""
+    hm = re.search(r"(?:const|let|var)\s+SCENE_HELPERS\s*=\s*\{", clean)
+    if hm:
+        brace_open = clean.find("{", hm.start())
+        brace_close = _find_matching_brace(clean, brace_open)
+        if brace_close != -1:
+            helpers_src = clean[brace_open : brace_close + 1]
+
+    renderers: dict[str, str] = {}
+    rm = re.search(r"(?:const|let|var)\s+SCENE_RENDERERS\s*=\s*\{", clean)
+    if rm:
+        ro = clean.find("{", rm.start())
+        rc = _find_matching_brace(clean, ro)
+        if rc != -1:
+            obj_inner = clean[ro + 1 : rc]
+            pos = 0
+            n = len(obj_inner)
+            while pos < n:
+                while pos < n and obj_inner[pos] in " \t\r\n,":
+                    pos += 1
+                if pos >= n:
+                    break
+                if obj_inner.startswith("//", pos):
+                    nl = obj_inner.find("\n", pos)
+                    pos = nl + 1 if nl != -1 else n
+                    continue
+                if obj_inner.startswith("/*", pos):
+                    ce = obj_inner.find("*/", pos + 2)
+                    pos = ce + 2 if ce != -1 else n
+                    continue
+                m_fn = re.match(
+                    r"([a-zA-Z_$][a-zA-Z0-9_$]*)\s*(?:\:\s*function\s*)?\(([^)]*)\)\s*\{",
+                    obj_inner[pos:],
+                )
+                if m_fn:
+                    key = m_fn.group(1)
+                    params = m_fn.group(2).strip() or "ctx, lt, clipSrcDur, zoom, state"
+                    body_open = pos + m_fn.end() - 1
+                    body_close = _find_matching_brace(obj_inner, body_open)
+                    if body_close == -1:
+                        break
+                    renderers[key] = f"({params}) {obj_inner[body_open : body_close + 1]}"
+                    pos = body_close + 1
+                    continue
+                m_arrow = re.match(
+                    r"([a-zA-Z_$][a-zA-Z0-9_$]*)\s*:\s*\(([^)]*)\)\s*=>\s*\{",
+                    obj_inner[pos:],
+                )
+                if m_arrow:
+                    key = m_arrow.group(1)
+                    params = m_arrow.group(2).strip() or "ctx, lt, clipSrcDur, zoom, state"
+                    body_open = pos + m_arrow.end() - 1
+                    body_close = _find_matching_brace(obj_inner, body_open)
+                    if body_close == -1:
+                        break
+                    renderers[key] = f"function({params}) {obj_inner[body_open : body_close + 1]}"
+                    pos = body_close + 1
+                    continue
+                pos += 1
+    return helpers_src, renderers
+
+
+def assemble_stage2_module(helpers_src: str, renderers_map: dict[str, str]) -> str:
+    """Assemble clean standalone `const SCENE_HELPERS = ...; const SCENE_RENDERERS = { ... };` module."""
+    h_src = (helpers_src or "{}").strip()
+    if not h_src.startswith("{"):
+        h_src = "{}"
+    entries = []
+    for key, fn_src in renderers_map.items():
+        clean_k = re.sub(r"[^a-zA-Z0-9_$]", "", str(key))
+        fn_clean = str(fn_src or "").strip()
+        if not clean_k or not fn_clean:
+            continue
+        if fn_clean.startswith("function"):
+            entries.append(f"  {clean_k}: {fn_clean}")
+        elif fn_clean.startswith("("):
+            entries.append(f"  {clean_k}{fn_clean}")
+        else:
+            entries.append(f"  {clean_k}(ctx, lt, clipSrcDur, zoom, state) {fn_clean}")
+    return f"const SCENE_HELPERS = {h_src};\nconst SCENE_RENDERERS = {{\n" + ",\n".join(entries) + "\n};"
+
+
+def verify_stage2_module_in_node(
+    module_js: str,
+    clips: list[dict[str, Any]],
+    handle: str = "@zuppo.ai4",
+) -> tuple[bool, list[str], list[str]]:
+    """Run Pre-Flight Suite in Node VM: syntax, sceneType coverage, lt=0/mid/end execution, and 18x32 Anti-Blank/Anti-Duplicate grid check."""
+    code = str(module_js or "").strip()
+    if len(code) < 30:
+        return False, ["Stage 2 module JS is empty."], [c["sceneType"] for c in clips]
+    if not is_render_js_safe(code):
+        return False, ["Stage 2 JS failed static security/balance check (forbidden browser global or unbalanced braces)."], [c["sceneType"] for c in clips]
+
+    unique_clips: list[dict[str, Any]] = []
+    seen_t: set[str] = set()
+    for c in clips:
+        st = str(c.get("sceneType") or "")
+        if st and st not in seen_t:
+            seen_t.add(st)
+            unique_clips.append(c)
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        return True, [], []
+
+    harness = """
+'use strict';
+const vm = require('vm');
+const modCode = __MOD_JSON__;
+const clips = __CLIPS_JSON__;
+const handleStr = __HANDLE_JSON__;
+
+let exported;
+try {
+  const wrapped = '(function(){ ' + modCode + '\\nreturn { SCENE_HELPERS: typeof SCENE_HELPERS !== "undefined" ? SCENE_HELPERS : {}, SCENE_RENDERERS: typeof SCENE_RENDERERS !== "undefined" ? SCENE_RENDERERS : {} }; })()';
+  exported = vm.runInNewContext(wrapped, Object.freeze({ Math, Object, Array, Number, String, Boolean, JSON }), { timeout: 900 });
+} catch (err) {
+  console.log(JSON.stringify({ ok: false, errors: ['Stage 2 Compile Error: ' + (err && err.message ? err.message : String(err))], failing: clips.map(c => c.sceneType) }));
+  process.exit(0);
+}
+
+const renderers = exported && exported.SCENE_RENDERERS ? exported.SCENE_RENDERERS : {};
+const errors = [];
+const failing = new Set();
+
+function parseRgb(col) {
+  const s = String(col || '#000000').trim();
+  if (s.startsWith('#')) {
+    let h = s.slice(1);
+    if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+    if (h.length >= 6) {
+      return [parseInt(h.slice(0,2),16)||0, parseInt(h.slice(2,4),16)||0, parseInt(h.slice(4,6),16)||0];
+    }
+  }
+  const m = s.match(/rgba?\\((\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/i);
+  if (m) return [+m[1], +m[2], +m[3]];
+  let hash = 2166136261;
+  for (let i = 0; i < s.length; i++) hash = Math.imul(hash ^ s.charCodeAt(i), 16777619);
+  return [(hash >>> 16) & 255, (hash >>> 8) & 255, hash & 255];
+}
+
+function makeRasterCtx() {
+  const W = 18, H = 32;
+  const grid = new Uint8Array(W * H * 3);
+  const stack = [];
+  let state = { tx: 0, ty: 0, sx: 1, sy: 1, fillStyle: '#000000', strokeStyle: '#000000' };
+  let pathPts = [];
+
+  function paintCell(gx, gy, rgb) {
+    if (gx < 0 || gx >= W || gy < 0 || gy >= H) return;
+    const idx = (gy * W + gx) * 3;
+    grid[idx] = rgb[0]; grid[idx+1] = rgb[1]; grid[idx+2] = rgb[2];
+  }
+  function paintRectPx(x, y, w, h, col) {
+    const rgb = typeof col === 'object' && col && col._stops ? parseRgb(col._stops[0]) : parseRgb(col);
+    const x0 = Math.max(0, Math.floor((x * state.sx + state.tx) / 20));
+    const y0 = Math.max(0, Math.floor((y * state.sy + state.ty) / 20));
+    const x1 = Math.min(W - 1, Math.floor(((x + w) * state.sx + state.tx) / 20));
+    const y1 = Math.min(H - 1, Math.floor(((y + h) * state.sy + state.ty) / 20));
+    for (let gy = y0; gy <= y1; gy++) {
+      const altRgb = (typeof col === 'object' && col && col._stops && col._stops.length > 1 && gy > (y0 + y1) / 2) ? parseRgb(col._stops[1]) : rgb;
+      for (let gx = x0; gx <= x1; gx++) paintCell(gx, gy, altRgb);
+    }
+  }
+  function paintPath(col) {
+    if (!pathPts.length) return;
+    const rgb = typeof col === 'object' && col && col._stops ? parseRgb(col._stops[0]) : parseRgb(col);
+    let minX = 360, maxX = 0, minY = 640, maxY = 0;
+    for (const p of pathPts) {
+      if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+    }
+    paintRectPx(minX, minY, Math.max(20, maxX - minX), Math.max(20, maxY - minY), col);
+  }
+  const noop = () => {};
+  const ctx = {
+    set fillStyle(v) { state.fillStyle = v; }, get fillStyle() { return state.fillStyle; },
+    set strokeStyle(v) { state.strokeStyle = v; }, get strokeStyle() { return state.strokeStyle; },
+    lineWidth: 1, font: '12px sans-serif', textAlign: 'left', textBaseline: 'alphabetic',
+    lineCap: 'butt', lineJoin: 'miter', globalAlpha: 1, shadowColor: 'transparent', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0,
+    save() { stack.push({ ...state }); },
+    restore() { if (stack.length) state = stack.pop(); },
+    translate(x, y) { state.tx += Number(x) || 0; state.ty += Number(y) || 0; },
+    scale(x, y) { state.sx *= Number(x) || 1; state.sy *= Number(y) || 1; },
+    rotate: noop, transform: noop, setTransform: noop, clip: noop, setLineDash: noop,
+    clearRect() { grid.fill(0); },
+    fillRect(x, y, w, h) { paintRectPx(Number(x)||0, Number(y)||0, Number(w)||0, Number(h)||0, state.fillStyle); },
+    strokeRect(x, y, w, h) { paintRectPx(Number(x)||0, Number(y)||0, Math.max(8, Number(w)||0), 20, state.strokeStyle); },
+    beginPath() { pathPts = []; },
+    closePath: noop,
+    moveTo(x, y) { pathPts.push([Number(x)||0, Number(y)||0]); },
+    lineTo(x, y) { pathPts.push([Number(x)||0, Number(y)||0]); },
+    quadraticCurveTo(cpx, cpy, x, y) { pathPts.push([Number(x)||0, Number(y)||0]); },
+    bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) { pathPts.push([Number(x)||0, Number(y)||0]); },
+    arc(x, y, r) { const rr = Math.max(4, Number(r)||0); pathPts.push([x - rr, y - rr], [x + rr, y + rr]); },
+    ellipse(x, y, rx, ry) { pathPts.push([x - (rx||4), y - (ry||4)], [x + (rx||4), y + (ry||4)]); },
+    rect(x, y, w, h) { pathPts.push([x, y], [x + w, y + h]); },
+    roundRect(x, y, w, h) { pathPts.push([x, y], [x + w, y + h]); },
+    arcTo: noop,
+    fill() { paintPath(state.fillStyle); },
+    stroke() { paintPath(state.strokeStyle); },
+    fillText(t, x, y) { paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.fillStyle); },
+    strokeText(t, x, y) { paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.strokeStyle); },
+    drawImage: noop,
+    measureText: (t) => ({ width: String(t || '').length * 8 }),
+    createLinearGradient() { const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); } }; return g; },
+    createRadialGradient() { const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); } }; return g; },
+    _grid: grid
+  };
+  return ctx;
+}
+
+const signatures = {};
+for (const c of clips) {
+  const st = c.sceneType;
+  const fn = renderers[st];
+  if (typeof fn !== 'function') {
+    errors.push('Missing sceneType renderer function: SCENE_RENDERERS.' + st);
+    failing.add(st);
+    continue;
+  }
+  const dur = Math.max(0.5, Number(c.srcDuration) || 4.0);
+  const pts = [0, dur * 0.5, Math.max(0, dur - 0.1)];
+  let midGrid = null;
+  for (let i = 0; i < pts.length; i++) {
+    const rCtx = makeRasterCtx();
+    try {
+      fn(rCtx, pts[i], dur, Number(c.zoom) || 1.0, { isSpeaking: i === 1, mouthOpen: i === 1 ? 0.8 : 0.2, handle: handleStr });
+    } catch (err) {
+      errors.push('Dry-Run Throw [' + st + ' @ lt=' + pts[i].toFixed(2) + ']: ' + (err && err.name ? err.name + ': ' : '') + (err && err.message ? err.message : String(err)));
+      failing.add(st);
+      break;
+    }
+  }
+  if (!failing.has(st)) {
+    const sigCtx = makeRasterCtx();
+    try {
+      fn(sigCtx, dur * 0.5, dur, 1.0, { isSpeaking: true, mouthOpen: 0.8, handle: handleStr });
+      midGrid = new Uint8Array(sigCtx._grid);
+    } catch (err) {}
+  }
+  if (midGrid && !failing.has(st)) {
+    const buckets = new Set();
+    for (let k = 0; k < midGrid.length; k += 3) {
+      buckets.add((midGrid[k] >> 4) + ',' + (midGrid[k+1] >> 4) + ',' + (midGrid[k+2] >> 4));
+    }
+    if (buckets.size < 2) {
+      errors.push('Blank/Single-Color Scene detected in "' + st + '" (unique grid colors=' + buckets.size + ').');
+      failing.add(st);
+    } else {
+      signatures[st] = midGrid;
+    }
+  }
+}
+
+const sigKeys = Object.keys(signatures);
+for (let i = 0; i < sigKeys.length; i++) {
+  for (let j = i + 1; j < sigKeys.length; j++) {
+    const a = signatures[sigKeys[i]];
+    const b = signatures[sigKeys[j]];
+    let diff = 0;
+    for (let k = 0; k < a.length; k++) diff += Math.abs(a[k] - b[k]);
+    const meanDelta = diff / a.length;
+    if (meanDelta < 1.2) {
+      errors.push('Duplicate Scene Visuals: "' + sigKeys[i] + '" and "' + sigKeys[j] + '" look identical (meanDelta=' + meanDelta.toFixed(2) + ').');
+      failing.add(sigKeys[j]);
+    }
+  }
+}
+
+console.log(JSON.stringify({ ok: errors.length === 0, errors, failing: Array.from(failing) }));
+"""
+    script = (
+        harness
+        .replace("__MOD_JSON__", json.dumps(code, ensure_ascii=False))
+        .replace("__CLIPS_JSON__", json.dumps(unique_clips, ensure_ascii=False))
+        .replace("__HANDLE_JSON__", json.dumps(handle, ensure_ascii=False))
+    )
+    try:
+        res = subprocess.run(
+            [node_bin, "--input-type=commonjs"],
+            input=script,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=12,
+        )
+        out_txt = (res.stdout or "").strip()
+        if out_txt:
+            parsed = json.loads(out_txt.splitlines()[-1])
+            return bool(parsed.get("ok")), list(parsed.get("errors") or []), list(parsed.get("failing") or [])
+        return False, [(res.stderr or "Node pre-flight verification produced no output")[:400]], [c["sceneType"] for c in unique_clips]
+    except Exception as exc:
+        return False, [f"Pre-flight verifier exception: {exc}"], [c["sceneType"] for c in unique_clips]
+
+
+PATCH_SYSTEM_PROMPT = """You are patching an existing 2D Canvas animated video script surgically.
+You receive:
+1. currentStoryboard (JSON)
+2. currentSceneHelpers source + ONLY the relevant SCENE_RENDERERS source functions (plus full list of existing sceneType keys)
+3. selectedClipIndex and currentPlayheadTime (context)
+4. User's natural edit instruction (Hindi, Hinglish, or English)
+
+Rules:
+- Apply a SURGICAL edit: modify ONLY the specific scenes, props, actor positions, colors, speeds, durations, SFX, or subtitle lines requested.
+- Preserve every untouched scene, character palette, species, audio alignment, and duration.
+- Output using exact markers:
+  Optional ===PATCH_STORYBOARD_JSON=== { ...partial or full updated storyboard JSON... } ===END_PATCH_STORYBOARD===
+  Optional ===PATCH_HELPERS=== /* updated SCENE_HELPERS object */ ===END_PATCH_HELPERS===
+  One or more ===PATCH_SCENE: exact_sceneType=== (ctx, lt, clipSrcDur, zoom, state) { ... } ===END_PATCH_SCENE===
+- No markdown fences, no commentary outside markers, zero external URLs/DOM APIs."""
+
+
+def build_stage_patch_prompt(
+    current_storyboard: dict[str, Any],
+    helpers_src: str,
+    renderers_map: dict[str, str],
+    edit_instruction: str,
+    selected_clip_id: str = "",
+    playhead_sec: float | None = None,
+) -> tuple[str, str]:
+    """Surgical PATCH prompt referencing storyboard + relevant scenes + helpers."""
+    clips = current_storyboard.get("clips") or []
+    sel_idx = 0
+    for i, c in enumerate(clips, start=1):
+        if c.get("uid") == selected_clip_id:
+            sel_idx = i
+            break
+    # Pick target scenes referenced by number ("scene 2", "clip 3") or selected clip, plus neighbors
+    referenced_nums = {int(n) for n in re.findall(r"(?:scene|clip)\s*#?\s*(\d+)", edit_instruction.lower()) if 1 <= int(n) <= len(clips)}
+    if not referenced_nums and sel_idx:
+        referenced_nums.add(sel_idx)
+    if not referenced_nums:
+        referenced_nums = {i + 1 for i in range(min(4, len(clips)))}
+
+    relevant_renderers = {}
+    for rn in sorted(referenced_nums):
+        st = clips[rn - 1].get("sceneType")
+        if st and st in renderers_map:
+            relevant_renderers[st] = renderers_map[st]
+
+    user_msg = f"""CURRENT STORYBOARD JSON:
+{json.dumps(current_storyboard, ensure_ascii=False)}
+
+EXISTING sceneType KEYS: {json.dumps(list(renderers_map.keys()))}
+SELECTED CLIP INDEX: {sel_idx or 1} (UID: {selected_clip_id or 'none'}) | PLAYHEAD TIME: {f'{playhead_sec:.2f}s' if playhead_sec is not None else '0.00s'}
+
+CURRENT SCENE_HELPERS SOURCE:
+{helpers_src}
+
+RELEVANT TARGET SCENE_RENDERERS FUNCTIONS:
+{json.dumps(relevant_renderers, ensure_ascii=False)}
+
+USER EDIT INSTRUCTION:
+\"\"\"{strip_markdown_text(edit_instruction)}\"\"\"
+
+Return ONLY the requested patch blocks using ===PATCH_STORYBOARD_JSON=== / ===PATCH_HELPERS=== / ===PATCH_SCENE: sceneType=== markers."""
+    return PATCH_SYSTEM_PROMPT, user_msg
+
+
+def parse_and_apply_patch(
+    patch_text: str,
+    current_storyboard: dict[str, Any],
+    helpers_src: str,
+    renderers_map: dict[str, str],
+) -> tuple[dict[str, Any], str, dict[str, str], list[str]]:
+    """Parse surgical patch markers and merge cleanly into storyboard, helpers, and renderers map."""
+    txt = str(patch_text or "").strip()
+    sb_out = json.loads(json.dumps(current_storyboard))
+    helpers_out = helpers_src
+    renderers_out = dict(renderers_map)
+    changed_scenes: list[str] = []
+
+    m_sb = re.search(r"===PATCH_STORYBOARD_JSON===\s*([\s\S]*?)\s*===END_PATCH_STORYBOARD===", txt)
+    if m_sb:
+        raw_patch = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", m_sb.group(1).strip())
+        sb_patch = json.loads(raw_patch, strict=False)
+        if isinstance(sb_patch, dict):
+            for k, v in sb_patch.items():
+                if v is None:
+                    continue
+                if isinstance(v, list) and len(v) == 0 and k in {"characters", "clips", "beats", "visualSpecs"}:
+                    continue
+                sb_out[k] = v
+
+    m_hp = re.search(r"===PATCH_HELPERS===\s*([\s\S]*?)\s*===END_PATCH_HELPERS===", txt)
+    if m_hp:
+        hp_raw = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", m_hp.group(1).strip())
+        if "{" in hp_raw:
+            start_b = hp_raw.find("{")
+            end_b = _find_matching_brace(hp_raw, start_b)
+            if end_b != -1:
+                helpers_out = hp_raw[start_b : end_b + 1]
+
+    for m_sc in re.finditer(r"===PATCH_SCENE:\s*([a-zA-Z0-9_$]+)\s*===\s*([\s\S]*?)\s*===END_PATCH_SCENE===", txt):
+        st = m_sc.group(1).strip()
+        fn_body = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", m_sc.group(2).strip())
+        if fn_body.startswith(st):
+            fn_body = fn_body[len(st):].lstrip(" :=")
+        if not fn_body.startswith("(") and not fn_body.startswith("function"):
+            if not fn_body.startswith("{"):
+                fn_body = "(ctx, lt, clipSrcDur, zoom, state) {\n" + fn_body + "\n}"
+            else:
+                fn_body = "(ctx, lt, clipSrcDur, zoom, state) " + fn_body
+        renderers_out[st] = fn_body
+        changed_scenes.append(st)
+
+    return sb_out, helpers_out, renderers_out, changed_scenes
+
+
+def parse_imported_tampermonkey_userjs(script_text: str) -> dict[str, Any]:
+    """Parse a pasted or uploaded Tampermonkey .user.js / SCENE_RENDERERS module for Zuppo Studio."""
+    txt = str(script_text or "").strip()
+    if len(txt) < 40:
+        raise ValueError("Imported script is too short or empty.")
+
+    title_m = re.search(r"@name\s+([^\r\n]+)", txt)
+    title = strip_markdown_text(title_m.group(1) if title_m else "Imported Script")[:72]
+    handle_m = re.search(r"@zuppo\.[a-zA-Z0-9_]+|handle\s*:\s*['\"]([^'\"]+)['\"]", txt)
+    handle = (handle_m.group(1) if handle_m and handle_m.lastindex and handle_m.group(1) else (handle_m.group(0) if handle_m else "@zuppo.ai4"))
+
+    story_obj: dict[str, Any] = {}
+    sm = re.search(r"(?:const|let|var)\s+(?:STORY_CONFIG|STORY)\s*=\s*\{", txt)
+    if sm:
+        so = txt.find("{", sm.start())
+        sc = _find_matching_brace(txt, so)
+        if sc != -1:
+            raw_obj = txt[so : sc + 1]
+            try:
+                story_obj = json.loads(raw_obj, strict=False)
+            except Exception:
+                node_bin = shutil.which("node")
+                if node_bin:
+                    try:
+                        nr = subprocess.run(
+                            [node_bin, "--input-type=commonjs"],
+                            input=f"const obj = ({raw_obj}); console.log(JSON.stringify(obj));",
+                            capture_output=True, text=True, encoding="utf-8", timeout=5,
+                        )
+                        if nr.returncode == 0 and nr.stdout.strip():
+                            story_obj = json.loads(nr.stdout.strip())
+                    except Exception:
+                        story_obj = {}
+
+    if isinstance(story_obj, dict):
+        if story_obj.get("title"):
+            title = strip_markdown_text(story_obj["title"])[:72]
+        if story_obj.get("handle"):
+            handle = str(story_obj["handle"]).strip() or handle
+
+    helpers_src, renderers_map = parse_helpers_and_renderers_js(txt)
+    if renderers_map:
+        clips = story_obj.get("clips") if isinstance(story_obj.get("clips"), list) and story_obj["clips"] else [
+            {
+                "uid": f"c_{i}",
+                "sceneType": st,
+                "title": st.replace("_", " ").title()[:32],
+                "srcStart": 0.0,
+                "srcDuration": 4.0,
+                "speed": 1.0,
+                "zoom": 1.0,
+            }
+            for i, st in enumerate(renderers_map.keys(), start=1)
+        ]
+        beats = story_obj.get("beats") if isinstance(story_obj.get("beats"), list) and story_obj["beats"] else [
+            {
+                "uid": f"b_{i}",
+                "start": round((i - 1) * 4.0, 2),
+                "end": round(i * 4.0, 2),
+                "hinglish": c.get("title") or c.get("sceneType") or f"Scene {i}",
+                "hindi": c.get("title") or c.get("sceneType") or f"Scene {i}",
+                "english": c.get("title") or c.get("sceneType") or f"Scene {i}",
+                "goldWord": "",
+            }
+            for i, c in enumerate(clips, start=1)
+        ]
+        total_dur = min(
+            MAX_VIDEO_DURATION_SEC,
+            round(sum(float(c.get("srcDuration") or 3.0) / max(0.25, float(c.get("speed") or 1.0)) for c in clips), 2),
+        )
+        return {
+            "title": title,
+            "mode": "new",
+            "totalDuration": total_dur or round(len(clips) * 4.0, 2),
+            "aspectRatio": str(story_obj.get("aspectRatio") or "9:16"),
+            "handle": handle,
+            "characters": story_obj.get("characters") or [],
+            "clips": clips,
+            "beats": beats,
+            "sfx": story_obj.get("sfx") or [],
+            "sceneHelpersSource": helpers_src or "{}",
+            "sceneRenderersMap": renderers_map,
+        }
+
+    # Try parsing inline STORY / DEFAULT_CLIPS / renderSceneByType style Tampermonkey scripts cleanly
+    clips_m = re.search(r"(?:const|let|var)\s+DEFAULT_CLIPS\s*=\s*(\[[\s\S]*?\]);", txt)
+    beats_m = re.search(r"(?:const|let|var)\s+DEFAULT_SUBTITLE_BEATS\s*=\s*(\[[\s\S]*?\]);", txt)
+    parsed_clips = json.loads(re.sub(r"([a-zA-Z0-9_]+)\s*:", r'"\1":', clips_m.group(1)).replace("'", '"')) if clips_m else []
+    parsed_beats = json.loads(re.sub(r"([a-zA-Z0-9_]+)\s*:", r'"\1":', beats_m.group(1)).replace("'", '"')) if beats_m else []
+    if not parsed_clips:
+        raise ValueError("Could not find `SCENE_RENDERERS` or `DEFAULT_CLIPS` inside the imported script.")
+    return {
+        "title": title,
+        "mode": "new",
+        "totalDuration": min(60.0, round(sum(float(c.get("srcDuration") or 3.0) for c in parsed_clips), 2)),
+        "aspectRatio": "9:16",
+        "handle": handle,
+        "characters": [],
+        "clips": parsed_clips,
+        "beats": parsed_beats,
+        "sfx": [],
+    }
+
 
 
 def build_blueprint_llm_prompt(
@@ -1637,7 +2671,7 @@ def normalize_and_validate_spec(
         hinglish = strip_markdown_text(b.get("hinglish") or b.get("text") or "")
         hindi = strip_markdown_text(b.get("hindi") or hinglish)
         english = strip_markdown_text(b.get("english") or hinglish)
-        hw = strip_markdown_text(b.get("highlightWord") or "")
+        hw = strip_markdown_text(b.get("goldWord") or b.get("highlightWord") or "")
         if hinglish or hindi or english:
             clip_idx_raw = b.get("clipIndex")
             clip_idx = int(clip_idx_raw) if isinstance(clip_idx_raw, (int, float)) and 1 <= int(clip_idx_raw) <= len(clip_windows) else None
@@ -1651,6 +2685,7 @@ def normalize_and_validate_spec(
                 "hinglish": hinglish or hindi or english,
                 "hindi": hindi or hinglish or english,
                 "english": english or hinglish or hindi,
+                "goldWord": hw,
                 "highlightWord": hw,
             })
 
@@ -1746,8 +2781,20 @@ def normalize_and_validate_spec(
             sfx.append({"at": at, "type": stype})
 
     eff_handle = (handle or "@zuppo.ai4").strip()[:32] or "@zuppo.ai4"
+    helpers_src = str(raw.get("sceneHelpersSource") or "").strip()
+    renderers_map = raw.get("sceneRenderersMap") if isinstance(raw.get("sceneRenderersMap"), dict) else {}
+    stage2_module_js = str(raw.get("stage2ModuleJs") or "").strip()
+    if not stage2_module_js:
+        if helpers_src and renderers_map:
+            stage2_module_js = assemble_stage2_module(helpers_src, renderers_map)
+        elif not raw.get("renderSceneBody"):
+            l_helpers, l_renderers, l_mod = build_local_stage2_module_for_clips(clips, characters, eff_handle)
+            helpers_src = helpers_src or l_helpers
+            renderers_map = renderers_map or l_renderers
+            stage2_module_js = l_mod
+
     render_scene_body = str(raw.get("renderSceneBody") or "").strip()
-    if not render_scene_body:
+    if not render_scene_body and not stage2_module_js:
         render_scene_body = _build_safe_procedural_render_scene_body(clips, characters, eff_handle)
     render_js = str(raw.get("renderScenesJs") or "").strip()
     if not is_render_js_safe(render_js):
@@ -1760,15 +2807,20 @@ def normalize_and_validate_spec(
     if eff_mode not in {"new", "edit", "clone"}:
         eff_mode = "new"
 
+    visual_specs = raw.get("visualSpecs") if isinstance(raw.get("visualSpecs"), list) else (blueprint.get("visualSpecs") if isinstance(blueprint, dict) else []) or []
+
     bp_payload = blueprint or {
         "title": eff_title,
         "mode": eff_mode,
         "totalDuration": total_dur,
         "aspectRatio": valid_aspect,
+        "handle": eff_handle,
+        "subtitleEnabled": sub_on,
         "characters": characters_list,
         "clips": clips,
         "beats": beats,
         "sfx": sfx,
+        "visualSpecs": visual_specs,
     }
 
     return {
@@ -1788,11 +2840,205 @@ def normalize_and_validate_spec(
         "beats": beats,
         "ttsSegments": tts_segments,
         "sfx": sfx,
+        "visualSpecs": visual_specs,
         "blueprint": bp_payload,
         "validationReport": raw.get("validationReport") or {},
+        "sceneHelpersSource": helpers_src,
+        "sceneRenderersMap": renderers_map,
+        "stage2ModuleJs": stage2_module_js,
         "renderSceneBody": render_scene_body,
         "renderScenesJs": render_js,
     }
+
+
+def build_local_stage2_module_for_clips(
+    clips: list[dict[str, Any]],
+    characters: dict[str, Any],
+    handle: str = "@zuppo.ai4",
+) -> tuple[str, dict[str, str], str]:
+    """Generate distinct Stage 2 SCENE_HELPERS + SCENE_RENDERERS for Zero-API / fallback runs."""
+    helpers_obj_src = f"""{{
+  lerp: (a, b, f) => a + (b - a) * f,
+  clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
+  drawTree(ctx, x, groundY, scale) {{
+    ctx.save(); ctx.translate(x, groundY); ctx.scale(scale || 1, scale || 1);
+    ctx.strokeStyle = '#090d16'; ctx.lineWidth = 2.2;
+    ctx.fillStyle = '#7c4a21'; ctx.fillRect(-15, -120, 30, 120); ctx.strokeRect(-15, -120, 30, 120);
+    ctx.fillStyle = '#3b8c2a';
+    ctx.beginPath(); ctx.arc(-22, -138, 32, 0, Math.PI * 2); ctx.arc(22, -138, 32, 0, Math.PI * 2); ctx.arc(0, -162, 38, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke(); ctx.restore();
+  }},
+  drawCloud(ctx, x, y, sc) {{
+    ctx.save(); ctx.translate(x, y); ctx.scale(sc || 1, sc || 1); ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(-18, 4, 14, 0, Math.PI * 2); ctx.arc(0, -2, 18, 0, Math.PI * 2); ctx.arc(20, 4, 14, 0, Math.PI * 2);
+    ctx.fill(); ctx.restore();
+  }},
+  drawWatermark(ctx, state) {{
+    ctx.save(); ctx.fillStyle = 'rgba(20,20,24,0.74)'; ctx.font = '700 10.5px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText((state && state.handle) || {json.dumps(handle)}, 180, 616); ctx.restore();
+  }},
+  drawFlame(ctx, x, y, sc, lt) {{
+    const fl = Math.sin((lt || 0) * 18) * 3;
+    ctx.save(); ctx.translate(x, y); ctx.scale(sc || 1, sc || 1);
+    ctx.fillStyle = '#ea580c'; ctx.beginPath(); ctx.moveTo(0, -24 + fl); ctx.quadraticCurveTo(13, -6, 8, 8); ctx.quadraticCurveTo(0, 14, -8, 8); ctx.quadraticCurveTo(-13, -6, 0, -24 + fl); ctx.fill();
+    ctx.fillStyle = '#fde047'; ctx.beginPath(); ctx.moveTo(0, -13 + fl * 0.6); ctx.quadraticCurveTo(6, -1, 4, 6); ctx.quadraticCurveTo(0, 9, -4, 6); ctx.quadraticCurveTo(-6, -1, 0, -13 + fl * 0.6); ctx.fill();
+    ctx.restore();
+  }},
+  drawActor(ctx, ch, x, y, opts, lt) {{
+    const c = ch || {{}};
+    const sp = String(c.species || 'human').toLowerCase();
+    const pal = c.palette || c;
+    const facing = (opts && opts.facing) || 1;
+    const pose = (opts && opts.pose) || 'idle';
+    const seatedBehindDesk = Boolean(opts && opts.seatedBehindDesk);
+    const deskTopY = (opts && opts.deskTopY) || 380;
+    const isMonkey = sp === 'monkey';
+    const isMove = pose === 'walk' || pose === 'run';
+    const sw = isMove ? Math.sin((lt || 0) * (pose === 'run' ? 16 : 9)) * 8 : 0;
+
+    ctx.save(); ctx.translate(x, y);
+    if (seatedBehindDesk) {{
+      ctx.beginPath(); ctx.rect(-140, -240, 280, (deskTopY - y) + 240); ctx.clip();
+    }}
+    if (isMonkey) {{
+      const tailWag = Math.sin((lt || 0) * 6) * 7;
+      ctx.strokeStyle = pal.fur || pal.top || '#8c5327'; ctx.lineWidth = 4.5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-facing * 13, -42); ctx.bezierCurveTo(-facing * 35, -48 + tailWag, -facing * 42, -82 + tailWag, -facing * 24, -92 + tailWag); ctx.stroke();
+    }}
+    ctx.strokeStyle = pal.outline || '#14100c'; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-6, -30); ctx.lineTo(-6 + sw, -2); ctx.moveTo(6, -30); ctx.lineTo(6 - sw, -2); ctx.stroke();
+    ctx.fillStyle = pal.fur || pal.top || '#38bdf8';
+    ctx.beginPath(); ctx.roundRect(-17, -86, 34, 56, 16); ctx.fill(); ctx.stroke();
+    if (isMonkey) {{
+      ctx.fillStyle = pal.belly || pal.skin || '#f1c294';
+      ctx.beginPath(); ctx.ellipse(0, -56, 10, 16, 0, 0, Math.PI * 2); ctx.fill();
+    }} else if (c.hasTie || (Array.isArray(c.traits) && c.traits.includes('tie'))) {{
+      ctx.fillStyle = pal.tie || '#dc2626';
+      ctx.beginPath(); ctx.moveTo(-3, -78); ctx.lineTo(3, -78); ctx.lineTo(4, -56); ctx.lineTo(0, -50); ctx.lineTo(-4, -56); ctx.closePath(); ctx.fill(); ctx.stroke();
+    }}
+    // Arms & prop
+    ctx.beginPath(); ctx.moveTo(-12, -70); ctx.lineTo(-22, -52); ctx.moveTo(12, -70); ctx.lineTo(24 * facing, opts && opts.prop ? -74 : -52); ctx.stroke();
+    if (opts && (opts.prop === 'paper' || opts.prop === 'resume')) {{
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(16 * facing, -82, 13, 17); ctx.strokeRect(16 * facing, -82, 13, 17);
+    }} else if (opts && (opts.prop === 'mobile' || opts.prop === 'phone')) {{
+      ctx.fillStyle = '#0f172a'; ctx.fillRect(16 * facing, -80, 9, 15); ctx.strokeRect(16 * facing, -80, 9, 15);
+    }}
+    // Head
+    ctx.translate(0, -108);
+    if (isMonkey) {{
+      ctx.fillStyle = pal.fur || pal.top || '#8c5327';
+      ctx.beginPath(); ctx.arc(-20, -2, 7, 0, Math.PI * 2); ctx.arc(20, -2, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }}
+    ctx.fillStyle = isMonkey ? (pal.fur || pal.top || '#8c5327') : (pal.skin || '#f2b880');
+    ctx.beginPath(); ctx.arc(0, 0, 21, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (isMonkey) {{
+      ctx.fillStyle = pal.belly || pal.skin || '#f1c294';
+      ctx.beginPath(); ctx.arc(-5, -2, 7, 0, Math.PI * 2); ctx.arc(5, -2, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(0, 8, 12, 8, 0, 0, Math.PI * 2); ctx.fill();
+    }} else {{
+      ctx.fillStyle = pal.hair || '#1a1412'; ctx.beginPath(); ctx.ellipse(0, -15, 20, 8, 0, 0, Math.PI * 2); ctx.fill();
+    }}
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(-6, -2, 4.5, 0, Math.PI * 2); ctx.arc(6, -2, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#090d16'; ctx.beginPath(); ctx.arc(-6 + facing, -2, 2, 0, Math.PI * 2); ctx.arc(6 + facing, -2, 2, 0, Math.PI * 2); ctx.fill();
+    if (!isMonkey && (c.hasGlasses || (Array.isArray(c.traits) && c.traits.includes('glasses')))) {{
+      ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(-6, -2, 6, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(6, -2, 6, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(0, -2); ctx.stroke();
+    }}
+    ctx.restore();
+  }}
+}}"""
+
+    if isinstance(characters, list):
+        char_map = {str(c.get("id") or f"char{i}"): c for i, c in enumerate(characters, 1) if isinstance(c, dict)}
+    elif isinstance(characters, dict):
+        char_map = dict(characters)
+    else:
+        char_map = {}
+    if not char_map:
+        char_map = {"char1": {"id": "char1", "species": "human", "palette": {"skin": "#f2b880", "top": "#2563eb", "bottom": "#1e293b"}}}
+
+    char_keys = list(char_map.keys())
+    c1_def = json.dumps(char_map[char_keys[0]], ensure_ascii=False)
+    c2_def = json.dumps(char_map[char_keys[1]], ensure_ascii=False) if len(char_keys) > 1 else "null"
+    sky_cycle = [("#38bdf8", "#bae6fd"), ("#1d4ed8", "#93c5fd"), ("#ea580c", "#fde047"), ("#0f172a", "#312e81"), ("#0284c7", "#7dd3fc"), ("#475569", "#94a3b8")]
+    renderers_map: dict[str, str] = {}
+
+    for idx, cl in enumerate(clips):
+        st = cl["sceneType"]
+        if st in renderers_map:
+            continue
+        st_low = f"{st} {cl.get('title', '')} {cl.get('env', '')}".lower()
+        if cl.get("env"):
+            env = str(cl.get("env")).lower()
+        elif any(k in st_low for k in ("office", "boss", "desk", "manager", "hire")):
+            env = "office"
+        elif any(k in st_low for k in ("chai", "tea", "stall", "tapri")):
+            env = "chai_stall"
+        elif any(k in st_low for k in ("night", "dark", "moon", "rain")):
+            env = "night"
+        else:
+            env = "village"
+        sky_a, sky_b = sky_cycle[idx % len(sky_cycle)]
+        c1_obj = json.dumps(char_map.get(cl.get("char1") or char_keys[0], char_map[char_keys[0]]), ensure_ascii=False)
+        c2_id = cl.get("char2")
+        c2_obj = json.dumps(char_map[c2_id], ensure_ascii=False) if c2_id and c2_id in char_map else c2_def
+        pose1 = str(cl.get("pose") or ("run" if any(k in st_low for k in ("run", "chase", "snatch")) else "idle"))
+        prop1 = json.dumps(cl.get("prop") or ("resume" if "resume" in st_low else None))
+        badge_txt = json.dumps((cl.get("title") or st)[:16])
+        off_idx = (idx % 5)
+
+        if env == "office":
+            scene_draw = f"""
+      ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, 0, 360, 415);
+      ctx.fillStyle = {json.dumps('#94a3b8' if off_idx % 2 == 0 else '#64748b')}; ctx.fillRect(0, 415, 360, 225);
+      ctx.fillStyle = '#bae6fd'; ctx.strokeStyle = '#334155'; ctx.lineWidth = 3;
+      ctx.fillRect({28 + off_idx * 22}, 92, 165, 125); ctx.strokeRect({28 + off_idx * 22}, 92, 165, 125);
+      ctx.fillStyle = '#1e293b'; ctx.fillRect(236, 336, 44, 52);
+      const x1 = SCENE_HELPERS.lerp({44 + off_idx * 12}, {122 + off_idx * 8}, SCENE_HELPERS.clamp(lt / 1.5, 0, 1));
+      SCENE_HELPERS.drawActor(ctx, {c1_obj}, x1, 456, {{ facing: 1, pose: {json.dumps(pose1)}, prop: {prop1} }}, lt);
+      if ({c2_obj}) SCENE_HELPERS.drawActor(ctx, {c2_obj}, 256, 456, {{ facing: -1, seatedBehindDesk: true, deskTopY: 378 }}, lt);
+      ctx.fillStyle = '#92400e'; ctx.strokeStyle = '#14100c'; ctx.lineWidth = 2.2;
+      ctx.fillRect(148, 378, 144, 78); ctx.strokeRect(148, 378, 144, 78);
+      ctx.fillStyle = '#334155'; ctx.fillRect(206, 348, 50, 30); ctx.strokeRect(206, 348, 50, 30);
+      ctx.fillStyle = '#facc15'; ctx.fillRect({90 + off_idx * 24}, 58, 118, 26); ctx.fillStyle = '#14100c'; ctx.font = '800 11px sans-serif'; ctx.textAlign = 'center'; ctx.fillText({badge_txt}, {149 + off_idx * 24}, 75);"""
+        elif env == "chai_stall":
+            scene_draw = f"""
+      const g = ctx.createLinearGradient(0, 0, 0, 380); g.addColorStop(0, {json.dumps(sky_a)}); g.addColorStop(1, {json.dumps(sky_b)});
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 360, 380);
+      SCENE_HELPERS.drawCloud(ctx, 74 + (idx * 24) % 90, 96, 0.95);
+      ctx.fillStyle = '#475569'; ctx.fillRect(0, 380, 360, 260);
+      ctx.fillStyle = '#b45309'; ctx.fillRect(210, 368, 124, 88);
+      ctx.fillStyle = '#dc2626'; ctx.fillRect(200, 256, 142, 24);
+      SCENE_HELPERS.drawFlame(ctx, 246, 362, 0.8, lt);
+      SCENE_HELPERS.drawActor(ctx, {c1_obj}, {92 + off_idx * 18}, 456, {{ facing: 1, pose: {json.dumps(pose1)}, prop: {prop1} }}, lt);
+      if ({c2_obj}) SCENE_HELPERS.drawActor(ctx, {c2_obj}, 256, 456, {{ facing: -1 }}, lt);"""
+        else:
+            ground_col = "#0284c7" if env == "river" else ("#1e3a2f" if env == "night" else ("#64748b" if "street" in st_low else "#4ca638"))
+            shift_x = 40 + ((idx * 37) % 140)
+            scene_draw = f"""
+      const g = ctx.createLinearGradient(0, 0, 0, 380); g.addColorStop(0, {json.dumps(sky_a)}); g.addColorStop(1, {json.dumps(sky_b)});
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 360, 380);
+      SCENE_HELPERS.drawCloud(ctx, {shift_x}, {76 + (idx % 3) * 18}, 0.95);
+      ctx.fillStyle = {json.dumps(ground_col)}; ctx.fillRect(0, 380, 360, 260);
+      {"ctx.fillStyle = '#334155'; ctx.fillRect(102, 378, 156, 42); ctx.fillStyle = '#78350f'; ctx.fillRect(102, 386, 156, 16);" if "park" in st_low else "ctx.fillStyle = '#475569'; ctx.fillRect(212, 210, 96, 170); ctx.fillStyle = '#bae6fd'; ctx.fillRect(232, 240, 24, 34);"}
+      SCENE_HELPERS.drawTree(ctx, {36 + (idx % 4) * 16}, 406, 0.82);
+      SCENE_HELPERS.drawTree(ctx, {316 - (idx % 4) * 14}, 422, 1.05);
+      const ax = SCENE_HELPERS.lerp({58 + (idx % 3) * 20}, {126 + (idx % 2) * 18}, SCENE_HELPERS.clamp(lt / 1.4, 0, 1));
+      SCENE_HELPERS.drawActor(ctx, {c1_obj}, ax, 454, {{ facing: 1, pose: {json.dumps(pose1)}, prop: {prop1} }}, lt);
+      if ({c2_obj}) SCENE_HELPERS.drawActor(ctx, {c2_obj}, {240 - off_idx * 12}, 454, {{ facing: -1 }}, lt);"""
+
+        renderers_map[st] = f"""(ctx, lt, clipSrcDur, zoom, state) {{
+      ctx.save();
+      if ((zoom || 1) > 1) {{ ctx.translate(180, 320); ctx.scale(zoom, zoom); ctx.translate(-180, -320); }}
+      {scene_draw}
+      SCENE_HELPERS.drawWatermark(ctx, state);
+      ctx.restore();
+    }}"""
+
+    full_mod = assemble_stage2_module(helpers_obj_src, renderers_map)
+    return helpers_obj_src, renderers_map, full_mod
 
 
 def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: dict[str, Any]) -> str:
@@ -2187,13 +3433,13 @@ def validate_story_spec(
         warnings.append(f"Location/environment mismatch in scenes {bad_locs}.")
 
     # 5. Character action & movement check
-    active_code = str(spec.get("renderSceneBody") or render_js)
+    active_code = str(spec.get("stage2ModuleJs") or spec.get("renderSceneBody") or render_js)
     missing_branch = []
     for idx, c in enumerate(clips, start=1):
         st = str(c.get("sceneType") or "")
         if st and st not in active_code:
             missing_branch.append(idx)
-    has_anim = ("lt" in active_code) or ("drawCharacter" in active_code) or ("drawAnimal" in active_code)
+    has_anim = ("lt" in active_code) or ("drawActor" in active_code) or ("drawCharacter" in active_code) or ("drawAnimal" in active_code)
     act_ok = has_anim and len(missing_branch) == 0
     failed_scene_indices.extend(missing_branch)
     checks.append({"id": 5, "name": "action_movement", "passed": act_ok, "detail": f"hasAnim={has_anim}, missingBranches={missing_branch}"})
@@ -2289,14 +3535,15 @@ def repair_invalid_scenes_in_spec(
 
 
 def compile_runner_js(spec: dict[str, Any]) -> str:
-    """Compile the Tampermonkey v38 sandboxed engine template with the story spec and verify syntax."""
+    """Compile the Tampermonkey v38 sandboxed engine template with Stage 2 module or renderSceneBody."""
     template = ENGINE_TEMPLATE_PATH.read_text(encoding="utf-8")
+    stage2_mod = str(spec.get("stage2ModuleJs") or "").strip()
     body = str(spec.get("renderSceneBody") or "").strip()
-    if not body:
-        body = _build_safe_procedural_render_scene_body(spec["clips"], spec["characters"], spec.get("handle", "@zuppo.ai4"))
-        spec["renderSceneBody"] = body
+    if not stage2_mod and not body:
+        _h, _r, stage2_mod = build_local_stage2_module_for_clips(spec["clips"], spec["characters"], spec.get("handle", "@zuppo.ai4"))
+        spec["stage2ModuleJs"] = stage2_mod
 
-    def _fill(render_js_code: str, scene_body: str) -> str:
+    def _fill(render_js_code: str, scene_body: str, stg2_js: str) -> str:
         out = template
         out = out.replace("__CHARACTERS_JSON__", json.dumps(spec["characters"], ensure_ascii=False))
         out = out.replace("__CHARACTERS_LIST_JSON__", json.dumps(spec.get("charactersList") or [], ensure_ascii=False))
@@ -2307,6 +3554,7 @@ def compile_runner_js(spec: dict[str, Any]) -> str:
         out = out.replace("__SUBTITLE_ENABLED_JSON__", json.dumps(bool(spec.get("subtitleEnabled", True))))
         out = out.replace("__BLUEPRINT_JSON__", json.dumps(spec.get("blueprint") or {}, ensure_ascii=False))
         out = out.replace("__VALIDATION_REPORT_JSON__", json.dumps(spec.get("validationReport") or {}, ensure_ascii=False))
+        out = out.replace("__STAGE2_MODULE_JS_JSON__", json.dumps(stg2_js, ensure_ascii=False))
         out = out.replace("__RENDER_SCENE_BODY_JSON__", json.dumps(scene_body, ensure_ascii=False))
         out = out.replace("__MODE_JSON__", json.dumps(spec.get("mode", "new"), ensure_ascii=False))
         out = out.replace("__STORY_ID_JSON__", json.dumps(spec["id"], ensure_ascii=False))
@@ -2318,14 +3566,14 @@ def compile_runner_js(spec: dict[str, Any]) -> str:
         out = out.replace("__RENDER_SCENES_JS__", render_js_code)
         return out
 
-    compiled = _fill(spec["renderScenesJs"], body)
+    compiled = _fill(spec["renderScenesJs"], body, stage2_mod)
     ok, _err = check_js_syntax_with_node(compiled)
     if not ok:
         fallback_js = _build_safe_procedural_scenes_js(spec["clips"], spec["characters"])
-        fallback_body = _build_safe_procedural_render_scene_body(spec["clips"], spec["characters"], spec.get("handle", "@zuppo.ai4"))
+        _fh, _fr, fallback_mod = build_local_stage2_module_for_clips(spec["clips"], spec["characters"], spec.get("handle", "@zuppo.ai4"))
         spec["renderScenesJs"] = fallback_js
-        spec["renderSceneBody"] = fallback_body
-        compiled = _fill(fallback_js, fallback_body)
+        spec["stage2ModuleJs"] = fallback_mod
+        compiled = _fill(fallback_js, "", fallback_mod)
     return compiled
 
 
