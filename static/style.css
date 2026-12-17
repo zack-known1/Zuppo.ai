@@ -1440,3 +1440,96 @@ iframe#previewFrame {
   border: none;
   display: block;
 }
+
+.mode-switch-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  background: rgba(9, 13, 24, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 10px;
+  padding: 3px;
+}
+
+.mode-pill-btn {
+  appearance: none;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #94a3b8;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 5px 4px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: all 0.15s ease;
+}
+
+.mode-pill-btn:hover {
+  color: #f8fafc;
+  background: rgba(30, 41, 59, 0.55);
+}
+
+.mode-pill-btn.active {
+  background: #1e293b;
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #38bdf8;
+}
+
+.conflict-warn-pill {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #fde68a;
+  background: rgba(217, 119, 6, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+
+.undo-redo-grp {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hist-btn {
+  appearance: none;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hist-btn:hover:not(:disabled) {
+  border-color: #38bdf8;
+  color: #38bdf8;
+}
+
+.hist-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.floating-toast.warn {
+  border-color: rgba(245, 158, 11, 0.6);
+  color: #fde68a;
+}
+
+.toast-fallback-btn {
+  margin-left: 8px;
+  background: #d97706;
+  color: #090d16;
+  border: none;
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}

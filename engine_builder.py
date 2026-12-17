@@ -329,12 +329,17 @@ FORBIDDEN_JS_PATTERNS = [
     r"\blocalStorage\b",
     r"\bsessionStorage\b",
     r"\bcookie\b",
+    r"\bindexedDB\b",
     r"\bimport\b",
     r"\brequire\b",
+    r"\bimportScripts\b",
     r"\blocation\b",
     r"\bnavigator\b",
     r"\bWebSocket\b",
     r"\bpostMessage\b",
+    r"\bglobalThis\b",
+    r"\bparent\b",
+    r"\btop\b",
     r"__proto__",
     r"constructor\s*\(",
 ]
@@ -342,6 +347,379 @@ FORBIDDEN_JS_PATTERNS = [
 
 MAX_VIDEO_DURATION_SEC = 60.0
 MASTER_FPS = 30
+
+
+def strip_markdown_text(text: Any) -> str:
+    """Strip Markdown headings, bold/italic markers, quotes, and inline ticks before subtitles/titles."""
+    raw = str(text or "")
+    # Remove heading markers (###, ##, #) and blockquote '>' at line starts
+    cleaned = re.sub(r"(?m)^\s{0,3}(?:#{1,6}|>+|\*{3,}|-{3,}|_{3,})\s*", "", raw)
+    # Remove markdown formatting tokens (***, **, __, *, _, `)
+    cleaned = re.sub(r"(\*{1,3}|_{1,3}|`{1,3}|~~)", "", cleaned)
+    # Collapse excess whitespace/newlines
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def detect_story_instruction_conflict(story_text: str, instructions: str) -> str:
+    """Return a concise warning if Story Paste Area and Instructions seem to tell two different plots."""
+    s_clean = strip_markdown_text(story_text).lower()
+    i_clean = strip_markdown_text(instructions).lower()
+    if len(s_clean) < 20 or len(i_clean) < 18:
+        return ""
+    if _looks_like_meta_instruction(i_clean) and not any(
+        w in i_clean for w in ("chor", "thief", "lion", "sher", "princess", "raja", "bhoot", "alien", "space")
+    ):
+        return ""
+
+    # Compare distinctive story nouns/entities if Instructions appears to introduce a different story title/plot
+    entity_groups = {
+        "monkey": {"monkey", "bandar", "बंदर"},
+        "boss_office": {"boss", "office", "resume", "manager", "बॉस", "ऑफिस", "रिज्यूमे", "मैनेजर"},
+        "woodcutter": {"woodcutter", "lakadhara", "kulhadi", "axe", "लकड़हारा", "कुल्हाड़ी"},
+        "chai": {"chai", "tapri", "tea", "चाय"},
+        "thief_mobile": {"thief", "chor", "mobile", "phone", "चोर", "मोबाइल", "फोन"},
+        "lion_forest": {"lion", "sher", "king", "jungle", "bear", "bhalu", "शेर", "भालू"},
+        "school": {"school", "exam", "teacher", "classroom", "स्कूल"},
+    }
+    s_tags = {tag for tag, kws in entity_groups.items() if any(k in s_clean for k in kws)}
+    i_tags = {tag for tag, kws in entity_groups.items() if any(k in i_clean for k in kws)}
+    # Warn only if Instructions explicitly asserts a disjoint story entity set (not style cues)
+    if i_tags and s_tags and len(i_tags - s_tags) >= 2 and not i_tags.issubset(s_tags):
+        return (
+            "Notice: Story Paste Area and Video Instructions appear to mention different plot elements "
+            f"({', '.join(sorted(s_tags))} vs {', '.join(sorted(i_tags))}). In New Video mode, Story governs plot and Instructions govern style/camera/duration."
+        )
+    return ""
+
+
+def build_hybrid_llm_prompt(
+    story_text: str,
+    instructions: str,
+    lang: str,
+    target_duration: float | None,
+    handle: str = "@zuppo.ai4",
+    aspect_ratio: str = "9:16",
+    mode: str = "new",
+    has_media: bool = False,
+    ref_duration_sec: float | None = None,
+    ref_transcript: str = "",
+    current_blueprint: dict[str, Any] | None = None,
+    current_render_scene_body: str = "",
+    selected_clip_id: str = "",
+    playhead_sec: float | None = None,
+) -> tuple[str, str]:
+    """Single-call hybrid system & user prompt returning Story Blueprint + renderSceneBody JS."""
+    user_handle = (handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
+    eff_mode = mode if mode in {"new", "edit", "clone"} else "new"
+    api_mode_tag = "PATCH" if eff_mode == "edit" else ("CLONE" if eff_mode == "clone" else "NEW")
+    lang_label = {
+        "hinglish": "Hinglish (Roman Hindi)",
+        "hindi": "Hindi (Devanagari)",
+        "english": "English",
+    }.get(lang, "Hinglish (Roman Hindi)")
+
+    clean_story = strip_markdown_text(story_text)
+    clean_instr = strip_markdown_text(instructions)
+    capped_dur = min(MAX_VIDEO_DURATION_SEC, max(5.0, float(target_duration))) if target_duration else None
+    if eff_mode == "clone" and ref_duration_sec and ref_duration_sec > 0:
+        capped_dur = min(MAX_VIDEO_DURATION_SEC, max(3.0, float(ref_duration_sec)))
+
+    system_prompt = f"""You are an expert 2D vector animation engine coder for vertical 9:16 short videos (virtual canvas: width 360, height 640; sky/walls y=0..380; ground/feet baseline y=410..490; subtitle safe zone y=495..565; handle watermark safe zone y=605..625).
+
+Modes:
+- NEW: Design a complete cinematic storyboard matching the Story text and requested duration. Ignore Markdown symbols (###, **, *, _). If Story and Instructions conflict on plot, follow Story for plot and Instructions for visual style/camera/duration.
+- CLONE: Analyze the reference video's audio transcript, exact timestamps, scene cuts, visual props, backgrounds, and zooms. Ensure sum(clips.srcDuration) equals the exact reference video duration and replace any old channel name/watermark with the user's handle ("{user_handle}").
+- PATCH (Edit Current Video): Receive currentBlueprint, currentRenderSceneBody, and a user edit request. Apply a surgical update—modify ONLY the requested scenes, characters, props, positions, speeds, or subtitles while preserving all unchanged scenes, character designs, and timing.
+
+Always output STRICT valid JSON ONLY (no markdown fences, no commentary) with keys: title, mode, totalDuration, aspectRatio, characters[], clips[], beats[], sfx[], renderSceneBody.
+
+Exact JSON Schema:
+{{
+  "title": "Short catchy title",
+  "mode": "{eff_mode}",
+  "totalDuration": 30.0,
+  "aspectRatio": "{aspect_ratio}",
+  "characters": [
+    {{
+      "id": "man",
+      "species": "human",
+      "name": "Mohan",
+      "palette": {{
+        "skin": "#e5a773",
+        "skinShade": "#cc8953",
+        "top": "#2563eb",
+        "bottom": "#1e293b",
+        "hair": "#1a1412",
+        "outline": "#14100c"
+      }},
+      "traits": ["glasses", "moustache"]
+    }}
+  ],
+  "clips": [
+    {{
+      "uid": "c_1",
+      "sceneType": "sc1_park_cry",
+      "title": "Park bench cry",
+      "srcStart": 0.0,
+      "srcDuration": 5.0,
+      "speed": 1.0,
+      "zoom": 1.0
+    }}
+  ],
+  "beats": [
+    {{
+      "uid": "b_1",
+      "start": 0.0,
+      "end": 2.5,
+      "hinglish": "Short natural line",
+      "hindi": "देवनागरी लाइन",
+      "english": "Short English line",
+      "highlightWord": "keyword"
+    }}
+  ],
+  "sfx": [
+    {{ "at": 1.2, "type": "pop" }}
+  ],
+  "renderSceneBody": "/* JS body of function(ctx, sceneType, lt, clipSrcDur, zoom, helpers) */"
+}}
+
+Rules for renderSceneBody:
+- Body of function(ctx, sceneType, lt, clipSrcDur, zoom, helpers).
+- Every clip.sceneType MUST have a matching branch.
+- Use rich layered backgrounds, custom story props, expressive characters, camera zoom/pan, and smooth animation driven by lt.
+- Strict Z-order: 1. Sky/sun/moon/clouds/stars -> 2. Distant hills/buildings/walls/windows -> 3. Midground furniture -> 4. Characters (bottom-center feet anchor at y=410..490; clip lower legs when seated behind desks/tables) -> 5. Foreground props/desks -> 6. VFX, tilted callout badges, and helpers.drawWatermark(ctx).
+- Strictly match species (humans as humans, monkeys as monkeys with tail/muzzle/ears, dogs as dogs, lions as lions, birds as birds).
+- Keep the exact same character palette/traits across all scenes.
+- Do NOT draw subtitle text inside renderSceneBody (our studio renders wrapped beats[] captions safely at y=495..565).
+- Only call ctx Canvas 2D methods and the provided helpers: lerp, clamp, smoothstep, drawCharacter, drawAnimal, drawBird, drawTree, drawCloud, drawBadge, drawHeart, drawFlame, drawLightning, drawWatermark. Do NOT use external URLs, images, DOM APIs, window, localStorage, fetch, or undefined functions.
+
+Helpers signature reference inside renderSceneBody:
+- helpers.lerp(a, b, f), helpers.clamp(v, lo, hi), helpers.smoothstep(edge0, edge1, x)
+- helpers.drawCharacter(ctx, charDef, {{ x, y, facing, scale, pose, emotion, sitting, seatedBehindDesk, deskTopY, holdProp, holdRose, holdBag }}, lt)
+  (poses: 'idle'|'walk'|'run'|'cheer'|'point'|'think'|'waveBye'|'chakuSaw'|'kulhadiChop'|'sleepWave'; emotions: 'happy'|'sad'|'crying'; holdProp: 'paper'|'resume'|'phone'|'mobile'|'cup'|'chai'|'lamp'|'coin'|'book'|'stick'|'axe'|'knife')
+- helpers.drawAnimal(ctx, charDef, {{ x, y, facing, scale, pose, emotion, holdProp }}, lt) (species: 'monkey'|'dog'|'lion'|'bear'|'cat')
+- helpers.drawBird(ctx, x, y, {{ scale, color, flapSpeed }}, lt)
+- helpers.drawTree(ctx, x, groundY, scale), helpers.drawCloud(ctx, x, y, scale)
+- helpers.drawBadge(ctx, text, x, y, bgColor, textColor, tiltRad)
+- helpers.drawHeart(ctx, x, y, size, color, brokenBool)
+- helpers.drawFlame(ctx, x, y, scale, lt), helpers.drawLightning(ctx, x, y, h, lt)
+- helpers.drawWatermark(ctx)"""
+
+    if eff_mode == "edit" and isinstance(current_blueprint, dict) and current_render_scene_body:
+        bp_json = json.dumps(current_blueprint, ensure_ascii=False)
+        user_msg = f"""ACTIVE MODE: {api_mode_tag} (Edit Current Video)
+CURRENT BLUEPRINT JSON:
+{bp_json}
+
+CURRENT renderSceneBody JS CODE:
+```javascript
+{current_render_scene_body}
+```
+
+CONTEXT:
+- Selected clip UID: {selected_clip_id or 'none'}
+- Current playhead: {f'{playhead_sec:.2f}s' if playhead_sec is not None else '0.00s'}
+- User handle: {user_handle}
+- Focus subtitle language: {lang_label}
+
+USER FOLLOW-UP FIX REQUEST:
+\"\"\"{clean_instr or clean_story}\"\"\"
+
+Instructions:
+- Apply a SURGICAL PATCH only to what the user requested (background/location, character props/position, speed/timing, beats/subtitles, VFX).
+- Preserve all unchanged scenes, character IDs/palettes/traits, clip timing, and remaining beats intact.
+- Return the complete updated JSON with all required keys (title, mode, totalDuration, aspectRatio, characters[], clips[], beats[], sfx[], renderSceneBody)."""
+        return system_prompt, user_msg
+
+    if eff_mode == "clone":
+        dur_rule = (
+            f"EXACT reference video duration is {capped_dur:.2f}s — ensure sum(clips.srcDuration) equals {capped_dur:.2f}s!"
+            if capped_dur
+            else "Match reference media duration strictly (<= 60.0s)."
+        )
+        tr_block = f'\nAUDIO / TIMESTAMPS TRANSCRIPT:\n"""{ref_transcript[:4000]}"""' if ref_transcript else ""
+        user_msg = f"""ACTIVE MODE: {api_mode_tag} (Clone Video)
+Target Aspect Ratio: {aspect_ratio}
+Focus Language: {lang_label}
+Watermark Handle: {user_handle} (replace any original video watermark/channel handle with "{user_handle}")
+{dur_rule}
+{tr_block}
+{f'\nPasted Story / Notes:\n"""{clean_story}"""' if clean_story else ''}
+{f'\nClone Instructions:\n"""{clean_instr}"""' if clean_instr else ''}
+
+Clone every visual scene location, props, camera zooms, character appearance/actions, and spoken timestamps faithfully. Return STRICT valid JSON only."""
+        return system_prompt, user_msg
+
+    # NEW MODE
+    dur_rule = (
+        f"Requested video duration is EXACTLY {capped_dur:.1f}s (STRICTLY <= 60.0s; sum of clips.srcDuration / speed must match ~{capped_dur:.1f}s, do NOT shrink to short 8s stubs)."
+        if capped_dur
+        else "Choose a fitting duration between 18s and 45s (STRICTLY <= 60.0s max)."
+    )
+    media_note = "\n- Reference media attached: incorporate its visual style, framing, colors, and characters." if has_media else ""
+    if clean_story:
+        user_msg = f"""ACTIVE MODE: NEW
+STORY TEXT (Plot & Narration Single Source of Truth — Markdown already stripped):
+\"\"\"{clean_story}\"\"\"
+{f'\nVIDEO INSTRUCTIONS (Visual Style, Characters Look, Props, Camera, Duration):\n"""{clean_instr}"""' if clean_instr else ''}
+
+Requirements:
+- Focus language: {lang_label}. Fill `hinglish`, `hindi`, and `english` on every beat cleanly plus `highlightWord`.
+- {dur_rule}
+- Watermark handle: {user_handle} via `helpers.drawWatermark(ctx)` at bottom (y=605..625).
+- Build rich story-accurate locations & custom props inside `renderSceneBody` for EVERY clip's `sceneType` (NEVER one generic box).
+- NEVER copy instruction meta-text into story dialogues or captions.{media_note}
+Return STRICT valid JSON only."""
+    else:
+        user_msg = f"""ACTIVE MODE: NEW (Original Story from User Instructions)
+USER INSTRUCTIONS:
+\"\"\"{clean_instr}\"\"\"
+
+Requirements:
+- Write an engaging multi-scene story faithfully realizing the setting, characters, comedy/mood, and actions requested above.
+- NEVER echo prompt phrasing like "mujhe story dedo" or "15 sec ki banao" into title or beats.
+- Focus language: {lang_label}. Fill `hinglish`, `hindi`, and `english` + `highlightWord` on every beat.
+- {dur_rule}
+- Watermark handle: {user_handle} via `helpers.drawWatermark(ctx)` at bottom (y=605..625).{media_note}
+Return STRICT valid JSON only."""
+    return system_prompt, user_msg
+
+
+def build_hybrid_repair_prompt(
+    broken_output: str,
+    error_reason: str,
+    handle: str = "@zuppo.ai4",
+) -> tuple[str, str]:
+    """1-step repair retry prompt sending exact error + broken output back to Gemini."""
+    sys_p = f"""You are repairing a broken JSON Story Blueprint for the Zuppo AI 2D Vector Video Engine.
+Return ONLY strictly valid, complete JSON (no markdown fences, no commentary) with all required keys:
+title, mode, totalDuration, aspectRatio, characters[], clips[], beats[], sfx[], renderSceneBody.
+Every clip.sceneType MUST have a working branch in renderSceneBody, calling only ctx Canvas 2D APIs and helpers (lerp, clamp, smoothstep, drawCharacter, drawAnimal, drawBird, drawTree, drawCloud, drawBadge, drawHeart, drawFlame, drawLightning, drawWatermark with handle "{handle}")."""
+    user_p = f"""The previous output failed validation/compilation with this EXACT error:
+ERROR: {error_reason}
+
+BROKEN OUTPUT SNIPPET:
+{str(broken_output or '')[:12000]}
+
+Fix the exact error cleanly (complete any truncated JSON, add missing fields/branches, remove forbidden globals/undefined helpers) and return valid complete JSON ONLY."""
+    return sys_p, user_p
+
+
+def dry_run_render_scene_body(
+    render_scene_body: str,
+    clips: list[dict[str, Any]],
+    characters: Any,
+    handle: str = "@zuppo.ai4",
+) -> tuple[bool, str]:
+    """Static + isolated Node VM dry-run smoke test at lt=0, lt=mid, and lt=clipSrcDur-0.1 for every sceneType."""
+    body = str(render_scene_body or "").strip()
+    if len(body) < 20:
+        return False, "renderSceneBody is empty or too short."
+    if not is_render_js_safe(body):
+        return False, "renderSceneBody failed static safety/balance check (forbidden global/API or unbalanced braces/quotes)."
+
+    unique_clips: list[dict[str, Any]] = []
+    seen_types: set[str] = set()
+    for c in clips:
+        st = str(c.get("sceneType") or "")
+        if st and st not in seen_types:
+            seen_types.add(st)
+            unique_clips.append(c)
+
+    if not unique_clips:
+        return False, "No clips present to test renderSceneBody."
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        return True, "node-not-found-skipped"
+
+    wrapped_harness = """
+'use strict';
+const vm = require('vm');
+const body = __BODY_JSON__;
+const clips = __CLIPS_JSON__;
+const chars = __CHARS_JSON__;
+const handle = __HANDLE_JSON__;
+
+// 1. Verify compilation cleanly as function body
+let fn;
+try {
+  const src = '(function(ctx, sceneType, lt, clipSrcDur, zoom, helpers) {\\n' + body + '\\n})';
+  fn = vm.runInNewContext(src, Object.freeze({ Math, Object, Array, Number, String, Boolean, JSON }), { timeout: 500 });
+} catch (err) {
+  console.error('SYNTAX_ERROR: ' + (err && err.message ? err.message : String(err)));
+  process.exit(2);
+}
+
+const noop = () => {};
+const gradMock = { addColorStop: noop };
+const ctxMock = {
+  save: noop, restore: noop, translate: noop, scale: noop, rotate: noop, transform: noop, setTransform: noop,
+  beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop, quadraticCurveTo: noop, bezierCurveTo: noop,
+  arc: noop, arcTo: noop, ellipse: noop, rect: noop, roundRect: noop, clip: noop,
+  fill: noop, stroke: noop, fillRect: noop, strokeRect: noop, clearRect: noop,
+  fillText: noop, strokeText: noop, drawImage: noop, setLineDash: noop,
+  measureText: (t) => ({ width: String(t || '').length * 8 }),
+  createLinearGradient: () => gradMock,
+  createRadialGradient: () => gradMock,
+  fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, font: '12px sans-serif',
+  textAlign: 'left', textBaseline: 'alphabetic', lineCap: 'butt', lineJoin: 'miter', globalAlpha: 1,
+  shadowColor: 'transparent', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0
+};
+const helpersMock = Object.freeze({
+  lerp: (a, b, f) => a + (b - a) * f,
+  clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
+  smoothstep: (e0, e1, x) => { const t = Math.max(0, Math.min(1, (x - e0) / ((e1 - e0) || 1))); return t * t * (3 - 2 * t); },
+  drawCharacter: noop,
+  drawAnimal: noop,
+  drawBird: noop,
+  drawTree: noop,
+  drawCloud: noop,
+  drawBadge: noop,
+  drawHeart: noop,
+  drawFlame: noop,
+  drawLightning: noop,
+  drawWatermark: noop,
+  characters: chars,
+  handle
+});
+
+for (const c of clips) {
+  const dur = Math.max(0.5, Number(c.srcDuration) || 4.0);
+  const times = [0, dur * 0.5, Math.max(0, dur - 0.1)];
+  for (const lt of times) {
+    try {
+      fn(ctxMock, c.sceneType, lt, dur, Number(c.zoom) || 1.0, helpersMock);
+    } catch (err) {
+      console.error('RUNTIME_ERROR [' + c.sceneType + ' @ lt=' + lt.toFixed(2) + ']: ' + (err && err.name ? err.name + ': ' : '') + (err && err.message ? err.message : String(err)));
+      process.exit(3);
+    }
+  }
+}
+"""
+    script = (
+        wrapped_harness
+        .replace("__BODY_JSON__", json.dumps(body, ensure_ascii=False))
+        .replace("__CLIPS_JSON__", json.dumps(unique_clips, ensure_ascii=False))
+        .replace("__CHARS_JSON__", json.dumps(characters, ensure_ascii=False))
+        .replace("__HANDLE_JSON__", json.dumps(handle, ensure_ascii=False))
+    )
+    try:
+        res = subprocess.run(
+            [node_bin, "--input-type=commonjs"],
+            input=script,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=10,
+        )
+        if res.returncode == 0:
+            return True, "ok"
+        err_out = (res.stderr or res.stdout or f"exit {res.returncode}").strip()
+        return False, err_out[:400]
+    except Exception as exc:
+        return False, str(exc)
 
 
 def _snap_to_frame(sec: float) -> float:
@@ -805,34 +1183,615 @@ Return ONLY valid JSON."""
 
 def _sanitize_character(cid: str, raw: dict[str, Any]) -> dict[str, Any]:
     species = str(raw.get("species") or "human").strip().lower()
-    if species not in {"human", "monkey", "bear", "dog", "cat"}:
+    if species not in {"human", "monkey", "bear", "dog", "cat", "lion", "bird"}:
         species = "human"
+    pal = raw.get("palette") if isinstance(raw.get("palette"), dict) else {}
+    traits_raw = raw.get("traits") if isinstance(raw.get("traits"), list) else []
+    traits_set = {str(t).strip().lower() for t in traits_raw if str(t).strip()}
+
+    skin = str(pal.get("skin") or raw.get("skin") or "#f2b880")
+    skin_shade = str(pal.get("skinShade") or raw.get("skinShade") or "#dc995d")
+    hair = str(pal.get("hair") or raw.get("hair") or "#1a1412")
+    top = str(pal.get("top") or raw.get("top") or "#38bdf8")
+    top_shade = str(pal.get("topShade") or raw.get("topShade") or "#0284c7")
+    bottom = str(pal.get("bottom") or raw.get("bottom") or raw.get("hem") or "#1e293b")
+    outline = str(pal.get("outline") or raw.get("outline") or "#14100c")
+
+    has_tie = bool(raw.get("hasTie", False)) or ("tie" in traits_set)
+    moustache = bool(raw.get("moustache", False)) or ("moustache" in traits_set) or ("mustache" in traits_set)
+    apron_wear = bool(raw.get("apronWear", False)) or ("apron" in traits_set)
+    has_bun = bool(raw.get("hasBun", False)) or ("bun" in traits_set)
+    has_glasses = bool(raw.get("hasGlasses", False)) or ("glasses" in traits_set) or ("specs" in traits_set)
+    has_crown = bool(raw.get("hasCrown", False)) or ("crown" in traits_set)
+    has_hat = bool(raw.get("hasHat", False)) or ("hat" in traits_set) or ("cap" in traits_set)
+    has_beard = bool(raw.get("hasBeard", False)) or ("beard" in traits_set)
+
+    norm_traits: list[str] = list(traits_set)
+    for flag, tname in (
+        (has_tie, "tie"), (moustache, "moustache"), (apron_wear, "apron"),
+        (has_bun, "bun"), (has_glasses, "glasses"), (has_crown, "crown"),
+        (has_hat, "hat"), (has_beard, "beard"),
+    ):
+        if flag and tname not in norm_traits:
+            norm_traits.append(tname)
+
     return {
         "id": cid,
-        "name": str(raw.get("name") or cid)[:40],
+        "name": strip_markdown_text(raw.get("name") or cid)[:40] or cid,
         "species": species,
         "appearance": str(raw.get("appearance") or "")[:120],
         "clothing": str(raw.get("clothing") or "")[:90],
-        "skin": str(raw.get("skin") or "#f2b880"),
-        "skinShade": str(raw.get("skinShade") or "#dc995d"),
-        "hair": str(raw.get("hair") or "#1a1412"),
-        "top": str(raw.get("top") or "#38bdf8"),
-        "topShade": str(raw.get("topShade") or "#0284c7"),
+        "palette": {
+            "skin": skin,
+            "skinShade": skin_shade,
+            "top": top,
+            "bottom": bottom,
+            "hair": hair,
+            "outline": outline,
+        },
+        "traits": norm_traits,
+        "skin": skin,
+        "skinShade": skin_shade,
+        "hair": hair,
+        "top": top,
+        "topShade": top_shade,
         "apron": str(raw.get("apron") or "#f8fafc"),
-        "hem": str(raw.get("hem") or "#1e293b"),
+        "hem": bottom,
         "sandal": str(raw.get("sandal") or "#78350f"),
-        "outline": str(raw.get("outline") or "#14100c"),
+        "outline": outline,
         "bodyW": max(13.0, min(26.0, float(raw.get("bodyW") or 18))),
         "headR": max(18.0, min(26.0, float(raw.get("headR") or 22))),
-        "hasTie": bool(raw.get("hasTie", False)),
-        "moustache": bool(raw.get("moustache", False)),
-        "apronWear": bool(raw.get("apronWear", False)),
-        "hasBun": bool(raw.get("hasBun", False)),
-        "hasGlasses": bool(raw.get("hasGlasses", False)),
-        "hasCrown": bool(raw.get("hasCrown", False)),
-        "hasHat": bool(raw.get("hasHat", False)),
-        "hasBeard": bool(raw.get("hasBeard", False)),
+        "hasTie": has_tie,
+        "moustache": moustache,
+        "apronWear": apron_wear,
+        "hasBun": has_bun,
+        "hasGlasses": has_glasses,
+        "hasCrown": has_crown,
+        "hasHat": has_hat,
+        "hasBeard": has_beard,
         "voiceHz": int(raw.get("voiceHz") or 180),
+    }
+
+
+def _build_safe_procedural_render_scene_body(
+    clips: list[dict[str, Any]],
+    characters: dict[str, Any],
+    handle: str = "@zuppo.ai4",
+) -> str:
+    """Emit pure sandbox-safe JS body for function(ctx, sceneType, lt, clipSrcDur, zoom, helpers) using only ctx + helpers.*."""
+    char_keys = list(characters.keys()) or ["char1"]
+    default_c1 = char_keys[0]
+    default_c2 = char_keys[1] if len(char_keys) > 1 else None
+    animal_species = {"monkey", "dog", "lion", "bear", "cat"}
+
+    env_palettes = {
+        "day": ("#38bdf8", "#bae6fd", "#4ca638", False, False, False, "park"),
+        "park": ("#38bdf8", "#bae6fd", "#4ca638", False, False, False, "park"),
+        "forest": ("#0284c7", "#7dd3fc", "#2f7d32", False, False, False, "forest"),
+        "river": ("#0ea5e9", "#bae6fd", "#3f9142", False, True, False, "river"),
+        "village": ("#38bdf8", "#e0f2fe", "#4ca638", True, False, False, "village"),
+        "sunset": ("#ea580c", "#fde047", "#3f6212", False, False, False, "sunset"),
+        "night": ("#0f172a", "#312e81", "#1e3a2f", False, False, True, "night"),
+        "city": ("#1d4ed8", "#93c5fd", "#475569", False, False, False, "city"),
+        "rain": ("#334155", "#64748b", "#2d5a36", False, True, False, "rain"),
+        "temple": ("#f97316", "#fed7aa", "#65a30d", False, False, False, "temple"),
+        "palace": ("#7c3aed", "#ddd6fe", "#4d7c0f", False, False, False, "palace"),
+        "home": ("#fef3c7", "#fde68a", "#b45309", False, False, False, "home"),
+        "office": ("#cbd5e1", "#e2e8f0", "#94a3b8", False, False, False, "office"),
+        "chai_stall": ("#38bdf8", "#bae6fd", "#475569", False, False, False, "chai_stall"),
+        "school": ("#fef9c3", "#fef08a", "#94a3b8", False, False, False, "school"),
+    }
+
+    branches: list[str] = []
+    seen: set[str] = set()
+    for idx, clip in enumerate(clips):
+        st = str(clip.get("sceneType") or f"sc_{idx + 1}")
+        if st in seen:
+            continue
+        seen.add(st)
+
+        env = str(clip.get("env") or "village").lower()
+        if env not in env_palettes:
+            env = "village"
+        sky_top, sky_bot, gnd, has_hut, has_water, is_night, arch_type = env_palettes[env]
+        c1 = clip.get("char1") if clip.get("char1") in characters else default_c1
+        c2 = clip.get("char2") if (clip.get("char2") in characters and clip.get("char2") != c1) else (default_c2 if default_c2 != c1 else None)
+        sp1 = characters.get(c1, {}).get("species", "human")
+        sp2 = characters.get(c2, {}).get("species", "human") if c2 else "human"
+
+        pose1 = str(clip.get("pose") or ("walk" if idx == 0 else "point"))
+        emo1 = str(clip.get("emotion") or "happy")
+        prop1 = clip.get("prop")
+        pose2 = str(clip.get("pose2") or ("cheer" if idx == len(clips) - 1 else "idle"))
+        emo2 = str(clip.get("emotion2") or "happy")
+        prop2 = clip.get("prop2")
+        move1 = str(clip.get("move") or ("enterLeft" if pose1 in {"walk", "run"} else "idle"))
+        move2 = str(clip.get("move2") or ("enterRight" if pose2 in {"walk", "run"} else "idle"))
+        sit1 = "true" if move1 == "sit" else "false"
+        sit2 = "true" if move2 == "sit" else "false"
+        is_indoor = arch_type in {"office", "home", "school"}
+        base_x1 = 118 if c2 else 180
+        base_x2 = 248
+        if arch_type == "office":
+            base_x1 = 122
+            base_x2 = 258
+        y1 = "456" if is_indoor else "452"
+        y2 = "456" if is_indoor else "452"
+        if move1 == "jump":
+            y1 = "448 - Math.abs(Math.sin(lt * 7)) * 18"
+
+        if move1 == "enterLeft":
+            x1_expr = f"helpers.lerp(36, {base_x1}, helpers.clamp(lt / Math.max(0.8, clipSrcDur * 0.45), 0, 1))"
+        elif move1 == "enterRight":
+            x1_expr = f"helpers.lerp(324, {base_x1}, helpers.clamp(lt / Math.max(0.8, clipSrcDur * 0.45), 0, 1))"
+        elif move1 == "walkAcross":
+            x1_expr = "helpers.lerp(56, 300, helpers.clamp(lt / Math.max(0.8, clipSrcDur), 0, 1))"
+        else:
+            x1_expr = f"{base_x1} + Math.sin(lt * 1.4) * 4"
+
+        if move2 == "enterRight":
+            x2_expr = f"helpers.lerp(324, {base_x2}, helpers.clamp(lt / Math.max(0.8, clipSrcDur * 0.45), 0, 1))"
+        elif move2 == "enterLeft":
+            x2_expr = f"helpers.lerp(36, {base_x2}, helpers.clamp(lt / Math.max(0.8, clipSrcDur * 0.45), 0, 1))"
+        else:
+            x2_expr = f"{base_x2} + Math.cos(lt * 1.3) * 3"
+
+        if arch_type == "office":
+            bg_js = """
+            // Layer 1-2: Office wall & city skyline frame
+            ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, 0, 360, 415);
+            ctx.fillStyle = '#94a3b8'; ctx.fillRect(0, 412, 360, 228);
+            ctx.fillStyle = '#cbd5e1'; ctx.fillRect(0, 404, 360, 10);
+            ctx.fillStyle = '#bae6fd'; ctx.strokeStyle = '#334155'; ctx.lineWidth = 4;
+            ctx.fillRect(36, 92, 175, 130); ctx.strokeRect(36, 92, 175, 130);
+            ctx.fillStyle = '#64748b'; ctx.fillRect(52, 162, 26, 58); ctx.fillRect(92, 142, 32, 78); ctx.fillRect(142, 156, 28, 64);
+            ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 2.5;
+            ctx.beginPath(); ctx.arc(286, 130, 22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(286, 130); ctx.lineTo(286, 115); ctx.moveTo(286, 130); ctx.lineTo(298, 133); ctx.stroke();
+            // Layer 3: Midground office chair back
+            ctx.fillStyle = '#1e293b'; ctx.beginPath(); ctx.roundRect(236, 336, 44, 52, 8); ctx.fill();"""
+            fg_js = """
+            // Layer 5: Foreground office desk, laptop & paper stack (drawn in front of seated legs)
+            ctx.fillStyle = '#92400e'; ctx.strokeStyle = '#14100c'; ctx.lineWidth = 2.2;
+            ctx.fillRect(148, 378, 142, 78); ctx.strokeRect(148, 378, 142, 78);
+            ctx.fillStyle = '#334155'; ctx.fillRect(202, 348, 52, 30); ctx.strokeRect(202, 348, 52, 30);
+            ctx.fillStyle = '#ffffff'; ctx.fillRect(156, 368, 28, 10); ctx.strokeRect(156, 368, 28, 10);"""
+            c2_seat = "seatedBehindDesk: true, deskTopY: 378"
+        elif arch_type == "chai_stall":
+            bg_js = f"""
+            const sky = ctx.createLinearGradient(0, 0, 0, 380);
+            sky.addColorStop(0, {json.dumps(sky_top)}); sky.addColorStop(1, {json.dumps(sky_bot)});
+            ctx.fillStyle = sky; ctx.fillRect(0, 0, 360, 380);
+            helpers.drawCloud(ctx, 68 + (lt * 8) % 50, 90, 0.95);
+            helpers.drawCloud(ctx, 258 - (lt * 5) % 30, 118, 0.82);
+            ctx.fillStyle = '#334155'; ctx.fillRect(12, 232, 54, 150); ctx.fillRect(288, 248, 60, 134);
+            ctx.fillStyle = '#475569'; ctx.fillRect(0, 380, 360, 260);
+            ctx.fillStyle = '#ffffff'; for (let rx = 20; rx < 340; rx += 64) ctx.fillRect(rx, 505, 32, 6);"""
+            fg_js = """
+            // Layer 5: Tea stall awning, counter & steaming kettle
+            ctx.fillStyle = '#b45309'; ctx.strokeStyle = '#14100c'; ctx.lineWidth = 2.2;
+            ctx.fillRect(208, 368, 126, 86); ctx.strokeRect(208, 368, 126, 86);
+            ctx.fillStyle = '#dc2626'; ctx.fillRect(198, 254, 144, 24); ctx.strokeRect(198, 254, 144, 24);
+            ctx.fillStyle = '#94a3b8'; ctx.beginPath(); ctx.arc(246, 356, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(246, 340); ctx.quadraticCurveTo(240 + Math.sin(lt * 5) * 6, 325, 248, 312); ctx.stroke();"""
+            c2_seat = "seatedBehindDesk: false"
+        elif arch_type == "home":
+            bg_js = """
+            ctx.fillStyle = '#fef3c7'; ctx.fillRect(0, 0, 360, 415);
+            ctx.fillStyle = '#b45309'; ctx.fillRect(0, 412, 360, 228);
+            ctx.fillStyle = '#bae6fd'; ctx.strokeStyle = '#78350f'; ctx.lineWidth = 4;
+            ctx.fillRect(130, 108, 100, 105); ctx.strokeRect(130, 108, 100, 105);
+            ctx.fillStyle = '#92400e'; ctx.fillRect(25, 295, 68, 118); ctx.strokeRect(25, 295, 68, 118);"""
+            fg_js = ""
+            c2_seat = "seatedBehindDesk: false"
+        elif arch_type == "school":
+            bg_js = """
+            ctx.fillStyle = '#fef9c3'; ctx.fillRect(0, 0, 360, 415);
+            ctx.fillStyle = '#94a3b8'; ctx.fillRect(0, 412, 360, 228);
+            ctx.fillStyle = '#14532d'; ctx.strokeStyle = '#78350f'; ctx.lineWidth = 5;
+            ctx.fillRect(45, 96, 270, 130); ctx.strokeRect(45, 96, 270, 130);
+            ctx.fillStyle = '#f8fafc'; ctx.font = '700 14px sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText('A B C  •  1 + 1 = 2', 180, 165);"""
+            fg_js = ""
+            c2_seat = "seatedBehindDesk: false"
+        else:
+            hut_js = (
+                "ctx.fillStyle='#fef3c7';ctx.fillRect(22,308,74,66);"
+                "ctx.fillStyle='#b45309';ctx.beginPath();ctx.moveTo(14,308);ctx.lineTo(59,268);ctx.lineTo(104,308);ctx.closePath();ctx.fill();"
+                "ctx.fillStyle='#78350f';ctx.fillRect(49,338,20,36);"
+            ) if has_hut else ""
+            water_js = (
+                "ctx.fillStyle='#0284c7';ctx.fillRect(0,468,360,172);"
+                "ctx.strokeStyle='rgba(255,255,255,0.45)';ctx.lineWidth=2;"
+                "for(let i=0;i<5;i++){const rx=(30+i*75+(lt*22))%340;ctx.beginPath();ctx.moveTo(rx,486+i*18);ctx.lineTo(rx+28,486+i*18);ctx.stroke();}"
+            ) if has_water else ""
+            rain_vfx = (
+                "ctx.strokeStyle='rgba(186,230,253,0.6)';ctx.lineWidth=1.5;"
+                "for(let r=0;r<16;r++){const rx=(r*29)%360;const ry=((r*47+lt*220)%420);ctx.beginPath();ctx.moveTo(rx,ry);ctx.lineTo(rx-4,ry+14);ctx.stroke();}"
+            ) if env == "rain" else ""
+            bench_js = (
+                "ctx.fillStyle='#92400e';ctx.strokeStyle='#14100c';ctx.lineWidth=2;"
+                "ctx.fillRect(110,418,140,14);ctx.strokeRect(110,418,140,14);"
+                "ctx.fillRect(120,432,8,22);ctx.fillRect(232,432,8,22);"
+            ) if arch_type == "park" else ""
+            sky_body = (
+                "ctx.fillStyle='#fde68a';ctx.beginPath();ctx.arc(285,112,28,0,Math.PI*2);ctx.fill();"
+                "ctx.fillStyle='#0f172a';ctx.beginPath();ctx.arc(296,104,24,0,Math.PI*2);ctx.fill();"
+                if is_night else
+                "const sunG=ctx.createRadialGradient(285,120,8,285,120,56);sunG.addColorStop(0,'#fef08a');sunG.addColorStop(1,'rgba(254,240,138,0)');"
+                "ctx.fillStyle=sunG;ctx.beginPath();ctx.arc(285,120,56,0,Math.PI*2);ctx.fill();"
+                "helpers.drawCloud(ctx,68+(lt*8)%50,90,0.95);helpers.drawCloud(ctx,258-(lt*5)%30,118,0.82);"
+                "helpers.drawBird(ctx,110+(lt*18)%180,145,{scale:0.9,color:'#1e293b',flapSpeed:9},lt);"
+            )
+            bg_js = f"""
+            const sky = ctx.createLinearGradient(0, 0, 0, 380);
+            sky.addColorStop(0, {json.dumps(sky_top)}); sky.addColorStop(1, {json.dumps(sky_bot)});
+            ctx.fillStyle = sky; ctx.fillRect(0, 0, 360, 380);
+            {sky_body}
+            {hut_js}
+            ctx.fillStyle = {json.dumps(gnd)};
+            ctx.beginPath(); ctx.moveTo(0, 380); ctx.quadraticCurveTo(95, 348, 195, 370);
+            ctx.quadraticCurveTo(285, 388, 360, 358); ctx.lineTo(360, 640); ctx.lineTo(0, 640); ctx.closePath(); ctx.fill();
+            helpers.drawTree(ctx, 48, 398, 0.78);
+            helpers.drawTree(ctx, 294, 434, 1.12);
+            {bench_js}
+            {water_js}"""
+            fg_js = rain_vfx
+            c2_seat = "seatedBehindDesk: false"
+
+        fn1 = "helpers.drawAnimal" if sp1 in animal_species else "helpers.drawCharacter"
+        c1_draw = f"{fn1}(ctx, helpers.characters[{json.dumps(c1)}], {{ x: {x1_expr}, y: {y1}, facing: 1, scale: 1.04, pose: {json.dumps(pose1)}, emotion: {json.dumps(emo1)}, sitting: {sit1}, holdProp: {json.dumps(prop1)} }}, lt);"
+        c2_draw = ""
+        if c2:
+            fn2 = "helpers.drawAnimal" if sp2 in animal_species else "helpers.drawCharacter"
+            c2_draw = f"{fn2}(ctx, helpers.characters[{json.dumps(c2)}], {{ x: {x2_expr}, y: {y2}, facing: -1, scale: 1.02, pose: {json.dumps(pose2)}, emotion: {json.dumps(emo2)}, sitting: {sit2}, {c2_seat}, holdProp: {json.dumps(prop2)} }}, lt);"
+
+        badge_js = (
+            f"helpers.drawBadge(ctx, {json.dumps(strip_markdown_text(clip.get('title') or st)[:18])}, 180, 66, '#facc15', '#14100c', -0.04);"
+            if idx == 0 else ""
+        )
+        kw = "if" if not branches else "else if"
+        branches.append(
+            f"""{kw} (sceneType === {json.dumps(st)}) {{
+            {bg_js}
+            {c1_draw}
+            {c2_draw}
+            {fg_js}
+            {badge_js}
+            helpers.drawWatermark(ctx);
+        }}"""
+        )
+
+    branches.append(
+        """else {
+            ctx.fillStyle = '#38bdf8'; ctx.fillRect(0, 0, 360, 380);
+            ctx.fillStyle = '#4ca638'; ctx.fillRect(0, 380, 360, 260);
+            helpers.drawTree(ctx, 64, 410, 0.9);
+            const allChars = Object.values(helpers.characters || {});
+            if (allChars[0]) helpers.drawCharacter(ctx, allChars[0], { x: 180, y: 452, facing: 1, pose: 'idle', emotion: 'happy' }, lt);
+            helpers.drawWatermark(ctx);
+        }"""
+    )
+    return "\n".join(branches)
+
+
+def normalize_and_validate_spec(
+    raw: dict[str, Any],
+    lang: str = "hinglish",
+    handle: str = "@zuppo.ai4",
+    run_id: str = "run_1",
+    aspect_ratio: str = "9:16",
+    target_duration: float | None = None,
+    blueprint: dict[str, Any] | None = None,
+    subtitle_enabled: bool = True,
+    instructions: str = "",
+    mode: str = "new",
+) -> dict[str, Any]:
+    """Normalize hybrid StorySpec/Blueprint (characters list or dict + renderSceneBody) into <=60s spec."""
+    if isinstance(raw, list):
+        raw = raw[0] if raw and isinstance(raw[0], dict) else {}
+    if not isinstance(raw, dict):
+        raw = {}
+
+    # Accept canonical list[] characters schema OR legacy dict{} schema
+    bp_chars = blueprint.get("characters") if isinstance(blueprint, dict) else None
+    raw_chars_src = raw.get("characters") if raw.get("characters") is not None else bp_chars
+    characters: dict[str, Any] = {}
+    if isinstance(raw_chars_src, list):
+        for idx, cobj in enumerate(raw_chars_src, start=1):
+            if not isinstance(cobj, dict):
+                continue
+            clean_cid = re.sub(r"[^a-zA-Z0-9_]", "", str(cobj.get("id") or f"char{idx}")) or f"char{idx}"
+            characters[clean_cid] = _sanitize_character(clean_cid, cobj)
+    elif isinstance(raw_chars_src, dict):
+        for cid, cobj in raw_chars_src.items():
+            clean_cid = re.sub(r"[^a-zA-Z0-9_]", "", str(cid)) or f"char_{len(characters) + 1}"
+            if isinstance(cobj, dict):
+                characters[clean_cid] = _sanitize_character(clean_cid, cobj)
+    if not characters:
+        characters = {k: _sanitize_character(k, v) for k, v in BASE_STORY_SPEC["characters"].items()}
+
+    characters_list = [
+        {
+            "id": c["id"],
+            "species": c["species"],
+            "name": c["name"],
+            "palette": c["palette"],
+            "traits": c["traits"],
+        }
+        for c in characters.values()
+    ]
+
+    raw_tpls = raw.get("sceneTemplates") if isinstance(raw.get("sceneTemplates"), dict) else {}
+    palette = ["#0284c7", "#d97706", "#ea580c", "#db2777", "#4f46e5", "#15803d"]
+    scene_templates: dict[str, Any] = {}
+    for idx, (k, v) in enumerate(raw_tpls.items()):
+        clean_k = re.sub(r"[^a-zA-Z0-9_]", "", str(k)) or f"sc_{idx + 1}"
+        if isinstance(v, dict):
+            scene_templates[clean_k] = {
+                "label": strip_markdown_text(v.get("label") or clean_k)[:28] or clean_k,
+                "color": str(v.get("color") or palette[idx % len(palette)]),
+                "defaultDur": _to_float(v.get("defaultDur"), 4.0, 0.8, 30.0),
+            }
+
+    char_keys = list(characters.keys())
+    raw_clips = raw.get("clips") if isinstance(raw.get("clips"), list) else []
+    bp_scenes = blueprint.get("scenes") if isinstance(blueprint, dict) and isinstance(blueprint.get("scenes"), list) else []
+    bp_locs = blueprint.get("locations") if isinstance(blueprint, dict) and isinstance(blueprint.get("locations"), dict) else {}
+    allowed_trans = {"crossfade", "slideLeft", "zoomIn", "cut"}
+    allowed_cam_moves = {"static", "zoomIn", "panLeft", "panRight"}
+    clips: list[dict[str, Any]] = []
+    for idx, c in enumerate(raw_clips, start=1):
+        if not isinstance(c, dict):
+            continue
+        bp_sc = bp_scenes[idx - 1] if idx - 1 < len(bp_scenes) else None
+        sc_type = re.sub(r"[^a-zA-Z0-9_]", "", str(c.get("sceneType") or (bp_sc.get("sceneType") if bp_sc else f"sc_{idx}"))) or f"sc_{idx}"
+        dur = round(_to_float(c.get("srcDuration"), bp_sc.get("duration", 4.0) if bp_sc else 4.0, 0.6, 30.0), 2)
+        sc_title = strip_markdown_text(c.get("title") or (bp_sc.get("title") if bp_sc else f"Scene {idx}"))[:36] or f"Scene {idx}"
+        if sc_type not in scene_templates:
+            scene_templates[sc_type] = {
+                "label": sc_title[:28],
+                "color": palette[(idx - 1) % len(palette)],
+                "defaultDur": dur,
+            }
+        c1_id = str(c.get("char1") or (bp_sc["presentCharacters"][0] if bp_sc and bp_sc.get("presentCharacters") else (char_keys[0] if char_keys else "char1"))).strip()
+        if c1_id not in characters and char_keys:
+            c1_id = char_keys[0]
+        c2_raw = c.get("char2")
+        if c2_raw in (None, "", "none") and bp_sc and len(bp_sc.get("presentCharacters") or []) > 1:
+            c2_raw = bp_sc["presentCharacters"][1]
+        c2_id = str(c2_raw).strip() if c2_raw not in (None, "", "none") else None
+        if c2_id and (c2_id not in characters or c2_id == c1_id):
+            c2_id = char_keys[1] if len(char_keys) > 1 and char_keys[1] != c1_id else None
+
+        loc_id = str(c.get("locationId") or (bp_sc.get("locationId") if bp_sc else "")).strip()
+        env_v = str(c.get("env") or (bp_locs[loc_id]["env"] if loc_id in bp_locs else (bp_sc.get("env") if bp_sc else ""))).lower()
+        trans = str(c.get("transition") or (bp_sc.get("transition") if bp_sc else ("cut" if idx == 1 else "crossfade")))
+        if trans not in allowed_trans:
+            trans = "crossfade"
+        cam_mv = str(c.get("cameraMove") or (bp_sc.get("cameraMove") if bp_sc else "static"))
+        if cam_mv not in allowed_cam_moves:
+            cam_mv = "static"
+
+        clips.append({
+            "uid": str(c.get("uid") or f"c_{idx}"),
+            "sceneType": sc_type,
+            "title": sc_title,
+            "locationId": loc_id,
+            "srcStart": round(_to_float(c.get("srcStart"), 0.0, 0.0, 60.0), 2),
+            "srcDuration": _snap_to_frame(dur),
+            "speed": 1.0 if abs(_to_float(c.get("speed"), 1.0, 0.5, 2.0) - 1.0) < 0.05 else _to_float(c.get("speed"), 1.0, 0.5, 2.0),
+            "zoom": _to_float(c.get("zoom"), 1.08 if cam_mv == "zoomIn" else 1.0, 1.0, 1.45),
+            "cameraMove": cam_mv,
+            "transition": trans,
+            "env": env_v,
+            "char1": c1_id,
+            "char2": c2_id,
+            "pose": str(c.get("pose") or (bp_sc.get("pose") if bp_sc else "")),
+            "emotion": str(c.get("emotion") or (bp_sc.get("emotion") if bp_sc else "")),
+            "prop": c.get("prop") if c.get("prop") is not None else (bp_sc.get("prop") if bp_sc else None),
+            "pose2": str(c.get("pose2") or (bp_sc.get("pose2") if bp_sc else "")),
+            "emotion2": str(c.get("emotion2") or (bp_sc.get("emotion2") if bp_sc else "")),
+            "prop2": c.get("prop2") if c.get("prop2") is not None else (bp_sc.get("prop2") if bp_sc else None),
+            "move": str(c.get("move") or (bp_sc.get("move") if bp_sc else "")),
+            "move2": str(c.get("move2") or (bp_sc.get("move2") if bp_sc else "")),
+            "skyColor": c.get("skyColor"),
+            "groundColor": c.get("groundColor"),
+        })
+
+    if not clips:
+        raise ValueError("No valid clips in generated Story Blueprint.")
+
+    raw_total_dur = sum(c["srcDuration"] / max(0.25, c["speed"]) for c in clips)
+    req_dur = target_duration if target_duration is not None else (raw.get("totalDuration") if isinstance(raw.get("totalDuration"), (int, float)) else None)
+    desired_cap = min(MAX_VIDEO_DURATION_SEC, max(5.0, float(req_dur))) if req_dur else MAX_VIDEO_DURATION_SEC
+    dur_scale = 1.0
+    if raw_total_dur > MAX_VIDEO_DURATION_SEC or (target_duration is not None and raw_total_dur > 0 and abs(raw_total_dur - desired_cap) > 0.6):
+        dur_scale = desired_cap / max(0.5, raw_total_dur)
+        for c in clips:
+            c["srcDuration"] = _snap_to_frame(max(0.8, c["srcDuration"] * dur_scale))
+
+    clip_windows: list[tuple[float, float, dict[str, Any]]] = []
+    cursor = 0.0
+    for c in clips:
+        play_d = _snap_to_frame(max(1.0 / MASTER_FPS, c["srcDuration"] / max(0.25, c["speed"])))
+        if cursor + play_d > MAX_VIDEO_DURATION_SEC and len(clip_windows) > 0:
+            rem = _snap_to_frame(max(0.6, MAX_VIDEO_DURATION_SEC - cursor))
+            c["srcDuration"] = _snap_to_frame(rem * max(0.25, c["speed"]))
+            play_d = rem
+        c["srcDuration"] = _snap_to_frame(play_d * max(0.25, c["speed"]))
+        st_w = _snap_to_frame(cursor)
+        en_w = _snap_to_frame(cursor + play_d)
+        clip_windows.append((st_w, en_w, c))
+        cursor = en_w
+    total_dur = min(MAX_VIDEO_DURATION_SEC, _snap_to_frame(cursor))
+
+    raw_beats = raw.get("beats") if isinstance(raw.get("beats"), list) else []
+    beats: list[dict[str, Any]] = []
+    for idx, b in enumerate(raw_beats, start=1):
+        if not isinstance(b, dict):
+            continue
+        st = _snap_to_frame(_to_float(b.get("start"), 0.0, 0.0, 300.0) * dur_scale)
+        en = _snap_to_frame(max(st + 0.35, _to_float(b.get("end"), st + 2.0, st + 0.35, 320.0) * dur_scale))
+        hinglish = strip_markdown_text(b.get("hinglish") or b.get("text") or "")
+        hindi = strip_markdown_text(b.get("hindi") or hinglish)
+        english = strip_markdown_text(b.get("english") or hinglish)
+        hw = strip_markdown_text(b.get("highlightWord") or "")
+        if hinglish or hindi or english:
+            clip_idx_raw = b.get("clipIndex")
+            clip_idx = int(clip_idx_raw) if isinstance(clip_idx_raw, (int, float)) and 1 <= int(clip_idx_raw) <= len(clip_windows) else None
+            speaker = str(b.get("speaker") or "").strip()
+            beats.append({
+                "uid": str(b.get("uid") or f"b_{idx}"),
+                "clipIndex": clip_idx,
+                "speaker": speaker if speaker in characters else "",
+                "start": st,
+                "end": en,
+                "hinglish": hinglish or hindi or english,
+                "hindi": hindi or hinglish or english,
+                "english": english or hinglish or hindi,
+                "highlightWord": hw,
+            })
+
+    if not beats:
+        beats = [
+            {
+                "uid": f"b_{i + 1}",
+                "clipIndex": i + 1,
+                "speaker": cw[2].get("char1", ""),
+                "start": cw[0],
+                "end": cw[1],
+                "hinglish": cw[2]["title"],
+                "hindi": cw[2]["title"],
+                "english": cw[2]["title"],
+                "highlightWord": "",
+            }
+            for i, cw in enumerate(clip_windows)
+        ]
+
+    # When beats preserve exact timestamps matching clip durations, map cleanly without shrinking!
+    if any(not b.get("clipIndex") for b in beats):
+        for b in beats:
+            if not b.get("clipIndex"):
+                mid = (b["start"] + b["end"]) * 0.5
+                best_i = 1
+                for wi, (ws, we, _c) in enumerate(clip_windows, start=1):
+                    if ws <= mid <= we:
+                        best_i = wi
+                        break
+                b["clipIndex"] = best_i
+            b["start"] = max(0.0, min(total_dur - 0.3, _snap_to_frame(b["start"])))
+            b["end"] = max(_snap_to_frame(b["start"] + 0.3), min(total_dur, _snap_to_frame(b["end"])))
+    else:
+        by_clip: dict[int, list[dict[str, Any]]] = {}
+        for b in beats:
+            ci = min(len(clip_windows), max(1, int(b["clipIndex"])))
+            b["clipIndex"] = ci
+            by_clip.setdefault(ci, []).append(b)
+        for ci, group in by_clip.items():
+            ws, we, c_obj = clip_windows[ci - 1]
+            span = max(0.4, we - ws)
+            step = span / len(group)
+            for j, b in enumerate(group):
+                b["start"] = _snap_to_frame(ws + j * step)
+                b["end"] = _snap_to_frame(min(we, ws + (j + 1) * step))
+                if b["end"] <= b["start"]:
+                    b["end"] = _snap_to_frame(min(we, b["start"] + 0.3))
+                if not b.get("speaker"):
+                    b["speaker"] = c_obj.get("char1", "")
+
+    beats.sort(key=lambda item: (item["start"], item["end"]))
+    for idx_b, b in enumerate(beats, start=1):
+        b["uid"] = f"b_{idx_b}"
+
+    eff_lang = lang if lang in {"hinglish", "hindi", "english"} else "hinglish"
+    raw_tts = raw.get("ttsSegments") if isinstance(raw.get("ttsSegments"), list) else []
+    tts_segments: list[dict[str, Any]] = []
+    if len(raw_tts) == len(clip_windows):
+        for ci, (ws, we, c_obj) in enumerate(clip_windows):
+            rt = raw_tts[ci] if isinstance(raw_tts[ci], dict) else {}
+            txt = strip_markdown_text(rt.get("text") or "")
+            if not txt:
+                txt = " ".join(b.get(eff_lang) or b.get("hinglish") or "" for b in beats if b.get("clipIndex") == ci + 1).strip()
+            tts_segments.append({
+                "start": ws,
+                "end": we,
+                "speaker": str(rt.get("speaker") or c_obj.get("char1") or ""),
+                "text": txt,
+            })
+    else:
+        for ci, (ws, we, c_obj) in enumerate(clip_windows, start=1):
+            sc_beats = [b for b in beats if b.get("clipIndex") == ci]
+            txt = " ".join(b.get(eff_lang) or b.get("hinglish") or "" for b in sc_beats).strip()
+            if not txt and ci - 1 < len(bp_scenes):
+                txt = strip_markdown_text(bp_scenes[ci - 1].get("narration") or "")
+            if txt:
+                tts_segments.append({
+                    "start": ws,
+                    "end": we,
+                    "speaker": sc_beats[0].get("speaker") if sc_beats else c_obj.get("char1", ""),
+                    "text": txt,
+                })
+
+    raw_sfx = raw.get("sfx") if isinstance(raw.get("sfx"), list) else []
+    allowed_sfx = {"knifeScrape", "ting", "axeChop", "heartBreak", "nightChime", "sparkle", "splash", "cheer", "whoosh", "pop"}
+    sfx = []
+    for s in raw_sfx:
+        if isinstance(s, dict):
+            stype = str(s.get("type") or "ting")
+            if stype not in allowed_sfx:
+                stype = "ting"
+            at = max(0.0, min(total_dur, _snap_to_frame(_to_float(s.get("at"), 0.0, 0.0, 300.0) * dur_scale)))
+            sfx.append({"at": at, "type": stype})
+
+    eff_handle = (handle or "@zuppo.ai4").strip()[:32] or "@zuppo.ai4"
+    render_scene_body = str(raw.get("renderSceneBody") or "").strip()
+    if not render_scene_body:
+        render_scene_body = _build_safe_procedural_render_scene_body(clips, characters, eff_handle)
+    render_js = str(raw.get("renderScenesJs") or "").strip()
+    if not is_render_js_safe(render_js):
+        render_js = _build_safe_procedural_scenes_js(clips, characters)
+
+    valid_aspect = raw.get("aspectRatio") if raw.get("aspectRatio") in {"9:16", "16:9", "1:1", "4:5"} else (aspect_ratio if aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else "9:16")
+    sub_on = False if _wants_no_subtitles(instructions) else bool(raw.get("subtitleEnabled", blueprint.get("subtitleEnabled", subtitle_enabled) if isinstance(blueprint, dict) else subtitle_enabled))
+    eff_title = strip_markdown_text(raw.get("title") or (blueprint.get("title") if isinstance(blueprint, dict) else "") or "AI Story Video")[:80] or "AI Story Video"
+    eff_mode = str(raw.get("mode") or mode or "new")
+    if eff_mode not in {"new", "edit", "clone"}:
+        eff_mode = "new"
+
+    bp_payload = blueprint or {
+        "title": eff_title,
+        "mode": eff_mode,
+        "totalDuration": total_dur,
+        "aspectRatio": valid_aspect,
+        "characters": characters_list,
+        "clips": clips,
+        "beats": beats,
+        "sfx": sfx,
+    }
+
+    return {
+        "id": run_id,
+        "title": eff_title,
+        "mode": eff_mode,
+        "totalDuration": total_dur,
+        "handle": eff_handle,
+        "lang": eff_lang,
+        "aspectRatio": valid_aspect,
+        "duration": total_dur,
+        "subtitleEnabled": sub_on,
+        "characters": characters,
+        "charactersList": characters_list,
+        "sceneTemplates": scene_templates,
+        "clips": clips,
+        "beats": beats,
+        "ttsSegments": tts_segments,
+        "sfx": sfx,
+        "blueprint": bp_payload,
+        "validationReport": raw.get("validationReport") or {},
+        "renderSceneBody": render_scene_body,
+        "renderScenesJs": render_js,
     }
 
 
@@ -1069,8 +2028,26 @@ def _has_balanced_syntax(js_code: str) -> bool:
     stack: list[str] = []
     pairs = {")": "(", "]": "[", "}": "{"}
     in_str: Optional[str] = None
+    in_line_comment = False
+    in_block_comment = False
     esc = False
-    for ch in js_code:
+    n = len(js_code)
+    i = 0
+    while i < n:
+        ch = js_code[i]
+        nxt = js_code[i + 1] if i + 1 < n else ""
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
         if in_str:
             if esc:
                 esc = False
@@ -1078,6 +2055,15 @@ def _has_balanced_syntax(js_code: str) -> bool:
                 esc = True
             elif ch == in_str:
                 in_str = None
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
             continue
         if ch in {"'", '"', "`"}:
             in_str = ch
@@ -1087,6 +2073,7 @@ def _has_balanced_syntax(js_code: str) -> bool:
             if not stack or stack[-1] != pairs[ch]:
                 return False
             stack.pop()
+        i += 1
     return not stack and in_str is None
 
 
@@ -1126,292 +2113,6 @@ def _to_float(val: Any, default: float, lo: float, hi: float) -> float:
         m = re.search(r"-?\d+(?:\.\d+)?", str(val or ""))
         num = float(m.group(0)) if m else default
     return max(lo, min(hi, num))
-
-
-def normalize_and_validate_spec(
-    raw: dict[str, Any],
-    lang: str = "hinglish",
-    handle: str = "@zuppo.ai4",
-    run_id: str = "run_1",
-    aspect_ratio: str = "9:16",
-    target_duration: float | None = None,
-    blueprint: dict[str, Any] | None = None,
-    subtitle_enabled: bool = True,
-    instructions: str = "",
-) -> dict[str, Any]:
-    """Normalize LLM output into a clean, guaranteed-playable <=60s Tampermonkey v38 spec."""
-    if isinstance(raw, list):
-        raw = raw[0] if raw and isinstance(raw[0], dict) else {}
-    if not isinstance(raw, dict):
-        raw = {}
-
-    # Always prefer locked characters from StoryBlueprint if provided
-    bp_chars = blueprint.get("characters") if isinstance(blueprint, dict) and isinstance(blueprint.get("characters"), dict) else {}
-    raw_chars = bp_chars or (raw.get("characters") if isinstance(raw.get("characters"), dict) else {})
-    characters: dict[str, Any] = {}
-    for cid, cobj in raw_chars.items():
-        clean_cid = re.sub(r"[^a-zA-Z0-9_]", "", str(cid)) or f"char_{len(characters) + 1}"
-        if isinstance(cobj, dict):
-            characters[clean_cid] = _sanitize_character(clean_cid, cobj)
-    if not characters:
-        characters = json.loads(json.dumps(BASE_STORY_SPEC["characters"]))
-
-    raw_tpls = raw.get("sceneTemplates") if isinstance(raw.get("sceneTemplates"), dict) else {}
-    palette = ["#0284c7", "#d97706", "#ea580c", "#db2777", "#4f46e5", "#15803d"]
-    scene_templates: dict[str, Any] = {}
-    for idx, (k, v) in enumerate(raw_tpls.items()):
-        clean_k = re.sub(r"[^a-zA-Z0-9_]", "", str(k)) or f"sc_{idx + 1}"
-        if isinstance(v, dict):
-            scene_templates[clean_k] = {
-                "label": str(v.get("label") or clean_k)[:28],
-                "color": str(v.get("color") or palette[idx % len(palette)]),
-                "defaultDur": _to_float(v.get("defaultDur"), 4.0, 1.0, 20.0),
-            }
-
-    char_keys = list(characters.keys())
-    raw_clips = raw.get("clips") if isinstance(raw.get("clips"), list) else []
-    bp_scenes = blueprint.get("scenes") if isinstance(blueprint, dict) and isinstance(blueprint.get("scenes"), list) else []
-    bp_locs = blueprint.get("locations") if isinstance(blueprint, dict) and isinstance(blueprint.get("locations"), dict) else {}
-    allowed_trans = {"crossfade", "slideLeft", "zoomIn", "cut"}
-    allowed_cam_moves = {"static", "zoomIn", "panLeft", "panRight"}
-    clips: list[dict[str, Any]] = []
-    for idx, c in enumerate(raw_clips, start=1):
-        if not isinstance(c, dict):
-            continue
-        bp_sc = bp_scenes[idx - 1] if idx - 1 < len(bp_scenes) else None
-        sc_type = re.sub(r"[^a-zA-Z0-9_]", "", str(c.get("sceneType") or (bp_sc.get("sceneType") if bp_sc else f"sc_{idx}"))) or f"sc_{idx}"
-        dur = round(_to_float(c.get("srcDuration"), bp_sc.get("duration", 4.0) if bp_sc else 4.0, 0.8, 25.0), 2)
-        if sc_type not in scene_templates:
-            scene_templates[sc_type] = {
-                "label": str(c.get("title") or (bp_sc.get("title") if bp_sc else f"Scene {idx}"))[:28],
-                "color": palette[(idx - 1) % len(palette)],
-                "defaultDur": dur,
-            }
-        c1_id = str(c.get("char1") or (bp_sc["presentCharacters"][0] if bp_sc and bp_sc.get("presentCharacters") else (char_keys[0] if char_keys else "char1"))).strip()
-        if c1_id not in characters and char_keys:
-            c1_id = char_keys[0]
-        c2_raw = c.get("char2")
-        if c2_raw in (None, "", "none") and bp_sc and len(bp_sc.get("presentCharacters") or []) > 1:
-            c2_raw = bp_sc["presentCharacters"][1]
-        c2_id = str(c2_raw).strip() if c2_raw not in (None, "", "none") else None
-        if c2_id and (c2_id not in characters or c2_id == c1_id):
-            c2_id = char_keys[1] if len(char_keys) > 1 and char_keys[1] != c1_id else None
-
-        loc_id = str(c.get("locationId") or (bp_sc.get("locationId") if bp_sc else "")).strip()
-        env_v = str(c.get("env") or (bp_locs[loc_id]["env"] if loc_id in bp_locs else (bp_sc.get("env") if bp_sc else ""))).lower()
-        trans = str(c.get("transition") or (bp_sc.get("transition") if bp_sc else ("cut" if idx == 1 else "crossfade")))
-        if trans not in allowed_trans:
-            trans = "crossfade"
-        cam_mv = str(c.get("cameraMove") or (bp_sc.get("cameraMove") if bp_sc else "static"))
-        if cam_mv not in allowed_cam_moves:
-            cam_mv = "static"
-
-        clips.append({
-            "uid": f"c_{idx}",
-            "sceneType": sc_type,
-            "title": str(c.get("title") or scene_templates[sc_type]["label"])[:36],
-            "locationId": loc_id,
-            "srcStart": round(_to_float(c.get("srcStart"), 0.0, 0.0, 60.0), 2),
-            "srcDuration": _snap_to_frame(dur),
-            "speed": 1.0 if abs(_to_float(c.get("speed"), 1.0, 0.5, 2.0) - 1.0) < 0.05 else _to_float(c.get("speed"), 1.0, 0.5, 2.0),
-            "zoom": _to_float(c.get("zoom"), 1.08 if cam_mv == "zoomIn" else 1.0, 1.0, 1.45),
-            "cameraMove": cam_mv,
-            "transition": trans,
-            "env": env_v,
-            "char1": c1_id,
-            "char2": c2_id,
-            "pose": str(c.get("pose") or (bp_sc.get("pose") if bp_sc else "")),
-            "emotion": str(c.get("emotion") or (bp_sc.get("emotion") if bp_sc else "")),
-            "prop": c.get("prop") if c.get("prop") is not None else (bp_sc.get("prop") if bp_sc else None),
-            "pose2": str(c.get("pose2") or (bp_sc.get("pose2") if bp_sc else "")),
-            "emotion2": str(c.get("emotion2") or (bp_sc.get("emotion2") if bp_sc else "")),
-            "prop2": c.get("prop2") if c.get("prop2") is not None else (bp_sc.get("prop2") if bp_sc else None),
-            "move": str(c.get("move") or (bp_sc.get("move") if bp_sc else "")),
-            "move2": str(c.get("move2") or (bp_sc.get("move2") if bp_sc else "")),
-            "skyColor": c.get("skyColor"),
-            "groundColor": c.get("groundColor"),
-        })
-
-    if not clips:
-        clips = json.loads(json.dumps(BASE_STORY_SPEC["clips"]))
-        scene_templates = json.loads(json.dumps(BASE_STORY_SPEC["sceneTemplates"]))
-
-    raw_total_dur = sum(c["srcDuration"] / max(0.25, c["speed"]) for c in clips)
-    desired_cap = min(MAX_VIDEO_DURATION_SEC, max(5.0, float(target_duration))) if target_duration else MAX_VIDEO_DURATION_SEC
-    dur_scale = 1.0
-    if raw_total_dur > MAX_VIDEO_DURATION_SEC or (target_duration and raw_total_dur > 0 and abs(raw_total_dur - desired_cap) > 0.5):
-        dur_scale = desired_cap / max(0.5, raw_total_dur)
-        for c in clips:
-            c["srcDuration"] = _snap_to_frame(max(0.8, c["srcDuration"] * dur_scale))
-
-    # Recompute exact 30fps-snapped clip windows and cap strictly at <= 60.0s
-    clip_windows: list[tuple[float, float, dict[str, Any]]] = []
-    cursor = 0.0
-    for c in clips:
-        play_d = _snap_to_frame(max(1.0 / MASTER_FPS, c["srcDuration"] / max(0.25, c["speed"])))
-        if cursor + play_d > MAX_VIDEO_DURATION_SEC and len(clip_windows) > 0:
-            rem = _snap_to_frame(max(0.6, MAX_VIDEO_DURATION_SEC - cursor))
-            c["srcDuration"] = _snap_to_frame(rem * max(0.25, c["speed"]))
-            play_d = rem
-        c["srcDuration"] = _snap_to_frame(play_d * max(0.25, c["speed"]))
-        st_w = _snap_to_frame(cursor)
-        en_w = _snap_to_frame(cursor + play_d)
-        clip_windows.append((st_w, en_w, c))
-        cursor = en_w
-    total_dur = min(MAX_VIDEO_DURATION_SEC, _snap_to_frame(cursor))
-
-    raw_beats = raw.get("beats") if isinstance(raw.get("beats"), list) else []
-    beats: list[dict[str, Any]] = []
-    for idx, b in enumerate(raw_beats, start=1):
-        if not isinstance(b, dict):
-            continue
-        st = _snap_to_frame(_to_float(b.get("start"), 0.0, 0.0, 300.0) * dur_scale)
-        en = _snap_to_frame(max(st + 0.4, _to_float(b.get("end"), st + 2.0, st + 0.4, 320.0) * dur_scale))
-        hinglish = str(b.get("hinglish") or b.get("text") or "").strip()
-        hindi = str(b.get("hindi") or hinglish).strip()
-        english = str(b.get("english") or hinglish).strip()
-        if hinglish or hindi or english:
-            clip_idx_raw = b.get("clipIndex")
-            clip_idx = int(clip_idx_raw) if isinstance(clip_idx_raw, (int, float)) and 1 <= int(clip_idx_raw) <= len(clip_windows) else None
-            speaker = str(b.get("speaker") or "").strip()
-            beats.append({
-                "uid": f"b_{idx}",
-                "clipIndex": clip_idx,
-                "speaker": speaker if speaker in characters else "",
-                "start": st,
-                "end": en,
-                "hinglish": hinglish or hindi or english,
-                "hindi": hindi or hinglish or english,
-                "english": english or hinglish or hindi,
-            })
-
-    if not beats:
-        beats = [
-            {
-                "uid": f"b_{i + 1}",
-                "clipIndex": i + 1,
-                "speaker": cw[2].get("char1", ""),
-                "start": cw[0],
-                "end": cw[1],
-                "hinglish": cw[2]["title"],
-                "hindi": cw[2]["title"],
-                "english": cw[2]["title"],
-            }
-            for i, cw in enumerate(clip_windows)
-        ]
-
-    # Assign missing clipIndex by midpoint overlap so dialogue never splits awkwardly across scenes
-    for b in beats:
-        if not b.get("clipIndex"):
-            mid = (b["start"] + b["end"]) * 0.5
-            best_i = 1
-            for wi, (ws, we, _c) in enumerate(clip_windows, start=1):
-                if ws <= mid <= we:
-                    best_i = wi
-                    break
-            b["clipIndex"] = best_i
-
-    by_clip: dict[int, list[dict[str, Any]]] = {}
-    for b in beats:
-        ci = min(len(clip_windows), max(1, int(b["clipIndex"])))
-        b["clipIndex"] = ci
-        by_clip.setdefault(ci, []).append(b)
-    for ci, group in by_clip.items():
-        ws, we, c_obj = clip_windows[ci - 1]
-        span = max(0.4, we - ws)
-        step = span / len(group)
-        for j, b in enumerate(group):
-            b["start"] = _snap_to_frame(ws + j * step)
-            b["end"] = _snap_to_frame(min(we, ws + (j + 1) * step))
-            if b["end"] <= b["start"]:
-                b["end"] = _snap_to_frame(min(we, b["start"] + 0.3))
-            if not b.get("speaker"):
-                b["speaker"] = c_obj.get("char1", "")
-
-    # Ensure every clip has at least 1 synced beat/narration if none mapped to it
-    for ci, (ws, we, c_obj) in enumerate(clip_windows, start=1):
-        if ci not in by_clip and ci - 1 < len(bp_scenes):
-            subs = bp_scenes[ci - 1].get("subtitles") or {}
-            beats.append({
-                "uid": f"b_{len(beats) + 1}",
-                "clipIndex": ci,
-                "speaker": c_obj.get("char1", ""),
-                "start": ws,
-                "end": we,
-                "hinglish": subs.get("hinglish") or c_obj["title"],
-                "hindi": subs.get("hindi") or c_obj["title"],
-                "english": subs.get("english") or c_obj["title"],
-            })
-    beats.sort(key=lambda item: (item["start"], item["end"]))
-    for idx_b, b in enumerate(beats, start=1):
-        b["uid"] = f"b_{idx_b}"
-
-    # Build scene-level ttsSegments so speech synthesis plays smooth full sentences synced to scenes
-    eff_lang = lang if lang in {"hinglish", "hindi", "english"} else "hinglish"
-    raw_tts = raw.get("ttsSegments") if isinstance(raw.get("ttsSegments"), list) else []
-    tts_segments: list[dict[str, Any]] = []
-    if len(raw_tts) == len(clip_windows):
-        for ci, (ws, we, c_obj) in enumerate(clip_windows):
-            rt = raw_tts[ci] if isinstance(raw_tts[ci], dict) else {}
-            txt = str(rt.get("text") or "").strip()
-            if not txt:
-                txt = " ".join(b.get(eff_lang) or b.get("hinglish") or "" for b in beats if b.get("clipIndex") == ci + 1).strip()
-            tts_segments.append({
-                "start": ws,
-                "end": we,
-                "speaker": str(rt.get("speaker") or c_obj.get("char1") or ""),
-                "text": txt,
-            })
-    else:
-        for ci, (ws, we, c_obj) in enumerate(clip_windows, start=1):
-            sc_beats = [b for b in beats if b.get("clipIndex") == ci]
-            txt = " ".join(b.get(eff_lang) or b.get("hinglish") or "" for b in sc_beats).strip()
-            if not txt and ci - 1 < len(bp_scenes):
-                txt = str(bp_scenes[ci - 1].get("narration") or "").strip()
-            if txt:
-                tts_segments.append({
-                    "start": ws,
-                    "end": we,
-                    "speaker": sc_beats[0].get("speaker") if sc_beats else c_obj.get("char1", ""),
-                    "text": txt,
-                })
-
-    raw_sfx = raw.get("sfx") if isinstance(raw.get("sfx"), list) else []
-    allowed_sfx = {"knifeScrape", "ting", "axeChop", "heartBreak", "nightChime", "sparkle", "splash", "cheer", "whoosh"}
-    sfx = []
-    for s in raw_sfx:
-        if isinstance(s, dict):
-            stype = str(s.get("type") or "ting")
-            if stype not in allowed_sfx:
-                stype = "ting"
-            at = max(0.0, min(total_dur, _snap_to_frame(_to_float(s.get("at"), 0.0, 0.0, 300.0) * dur_scale)))
-            sfx.append({"at": at, "type": stype})
-
-    render_js = str(raw.get("renderScenesJs") or "").strip()
-    if not is_render_js_safe(render_js):
-        render_js = _build_safe_procedural_scenes_js(clips, characters)
-
-    valid_aspect = aspect_ratio if aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else "9:16"
-    sub_on = False if _wants_no_subtitles(instructions) else bool(raw.get("subtitleEnabled", blueprint.get("subtitleEnabled", subtitle_enabled) if isinstance(blueprint, dict) else subtitle_enabled))
-
-    return {
-        "id": run_id,
-        "title": str(raw.get("title") or (blueprint.get("title") if isinstance(blueprint, dict) else "") or "AI Story Video")[:80],
-        "handle": (handle or "@zuppo.ai4").strip()[:32],
-        "lang": eff_lang,
-        "aspectRatio": valid_aspect,
-        "duration": total_dur,
-        "subtitleEnabled": sub_on,
-        "characters": characters,
-        "sceneTemplates": scene_templates,
-        "clips": clips,
-        "beats": beats,
-        "ttsSegments": tts_segments,
-        "sfx": sfx,
-        "blueprint": blueprint or {},
-        "validationReport": raw.get("validationReport") or {},
-        "renderScenesJs": render_js,
-    }
 
 
 def validate_story_spec(
@@ -1486,12 +2187,13 @@ def validate_story_spec(
         warnings.append(f"Location/environment mismatch in scenes {bad_locs}.")
 
     # 5. Character action & movement check
+    active_code = str(spec.get("renderSceneBody") or render_js)
     missing_branch = []
     for idx, c in enumerate(clips, start=1):
         st = str(c.get("sceneType") or "")
-        if st and st not in render_js:
+        if st and st not in active_code:
             missing_branch.append(idx)
-    has_anim = ("lt" in render_js) or ("drawCharacterActor" in render_js)
+    has_anim = ("lt" in active_code) or ("drawCharacter" in active_code) or ("drawAnimal" in active_code)
     act_ok = has_anim and len(missing_branch) == 0
     failed_scene_indices.extend(missing_branch)
     checks.append({"id": 5, "name": "action_movement", "passed": act_ok, "detail": f"hasAnim={has_anim}, missingBranches={missing_branch}"})
@@ -1516,11 +2218,11 @@ def validate_story_spec(
 
     # 8. Scene transitions, sequential continuity, and JS safety/syntax
     bad_trans = [i + 1 for i, c in enumerate(clips) if c.get("transition") not in {"crossfade", "slideLeft", "zoomIn", "cut"}]
-    js_safe = is_render_js_safe(render_js)
+    js_safe = is_render_js_safe(active_code)
     cont_ok = js_safe and len(bad_trans) == 0
     checks.append({"id": 8, "name": "continuity_and_js", "passed": cont_ok, "detail": f"jsSafe={js_safe}, badTransitions={bad_trans}"})
     if not cont_ok:
-        warnings.append("Unsafe/invalid renderScenesJs or unsupported scene transition.")
+        warnings.append("Unsafe/invalid renderSceneBody or unsupported scene transition.")
 
     return {
         "passed": all(ch["passed"] for ch in checks),
@@ -1541,8 +2243,10 @@ def repair_invalid_scenes_in_spec(
     bp_chars = (blueprint or {}).get("characters") or {}
     bp_locs = (blueprint or {}).get("locations") or {}
 
-    if bp_chars:
+    if isinstance(bp_chars, dict) and bp_chars:
         spec["characters"] = {cid: _sanitize_character(cid, cobj) for cid, cobj in bp_chars.items()}
+    elif isinstance(bp_chars, list) and bp_chars:
+        spec["characters"] = {str(c.get("id") or f"char{i}"): _sanitize_character(str(c.get("id") or f"char{i}"), c) for i, c in enumerate(bp_chars, start=1) if isinstance(c, dict)}
 
     clips = spec.get("clips") or []
     for idx, c in enumerate(clips):
@@ -1563,7 +2267,7 @@ def repair_invalid_scenes_in_spec(
             c["transition"] = c.get("transition") if c.get("transition") in {"crossfade", "slideLeft", "zoomIn", "cut"} else sc.get("transition", "crossfade")
             c["cameraMove"] = c.get("cameraMove") if c.get("cameraMove") in {"static", "zoomIn", "panLeft", "panRight"} else sc.get("cameraMove", "static")
 
-    # Re-normalize timing, ttsSegments, and fallback procedural renderScenesJs if any branch was missing
+    # Re-normalize timing, ttsSegments, and fallback procedural renderSceneBody if any branch was missing
     repaired = normalize_and_validate_spec(
         spec,
         lang=spec.get("lang", "hinglish"),
@@ -1573,22 +2277,29 @@ def repair_invalid_scenes_in_spec(
         blueprint=blueprint,
         subtitle_enabled=bool(spec.get("subtitleEnabled", True)),
         instructions=instructions,
+        mode=spec.get("mode", "new"),
     )
     report = validate_story_spec(repaired, blueprint=blueprint, instructions=instructions)
     if not report["passed"]:
         repaired["renderScenesJs"] = _build_safe_procedural_scenes_js(repaired["clips"], repaired["characters"])
+        repaired["renderSceneBody"] = _build_safe_procedural_render_scene_body(repaired["clips"], repaired["characters"], repaired.get("handle", "@zuppo.ai4"))
         report = validate_story_spec(repaired, blueprint=blueprint, instructions=instructions)
     repaired["validationReport"] = report
     return repaired
 
 
 def compile_runner_js(spec: dict[str, Any]) -> str:
-    """Compile the Tampermonkey v38 engine template with the story spec and verify syntax."""
+    """Compile the Tampermonkey v38 sandboxed engine template with the story spec and verify syntax."""
     template = ENGINE_TEMPLATE_PATH.read_text(encoding="utf-8")
+    body = str(spec.get("renderSceneBody") or "").strip()
+    if not body:
+        body = _build_safe_procedural_render_scene_body(spec["clips"], spec["characters"], spec.get("handle", "@zuppo.ai4"))
+        spec["renderSceneBody"] = body
 
-    def _fill(render_js_code: str) -> str:
+    def _fill(render_js_code: str, scene_body: str) -> str:
         out = template
         out = out.replace("__CHARACTERS_JSON__", json.dumps(spec["characters"], ensure_ascii=False))
+        out = out.replace("__CHARACTERS_LIST_JSON__", json.dumps(spec.get("charactersList") or [], ensure_ascii=False))
         out = out.replace("__SCENE_TEMPLATES_JSON__", json.dumps(spec["sceneTemplates"], ensure_ascii=False))
         out = out.replace("__DEFAULT_CLIPS_JSON__", json.dumps(spec["clips"], ensure_ascii=False))
         out = out.replace("__DEFAULT_BEATS_JSON__", json.dumps(spec["beats"], ensure_ascii=False))
@@ -1596,6 +2307,8 @@ def compile_runner_js(spec: dict[str, Any]) -> str:
         out = out.replace("__SUBTITLE_ENABLED_JSON__", json.dumps(bool(spec.get("subtitleEnabled", True))))
         out = out.replace("__BLUEPRINT_JSON__", json.dumps(spec.get("blueprint") or {}, ensure_ascii=False))
         out = out.replace("__VALIDATION_REPORT_JSON__", json.dumps(spec.get("validationReport") or {}, ensure_ascii=False))
+        out = out.replace("__RENDER_SCENE_BODY_JSON__", json.dumps(scene_body, ensure_ascii=False))
+        out = out.replace("__MODE_JSON__", json.dumps(spec.get("mode", "new"), ensure_ascii=False))
         out = out.replace("__STORY_ID_JSON__", json.dumps(spec["id"], ensure_ascii=False))
         out = out.replace("__STORY_TITLE_JSON__", json.dumps(spec["title"], ensure_ascii=False))
         out = out.replace("__STORY_HANDLE_JSON__", json.dumps(spec["handle"], ensure_ascii=False))
@@ -1605,12 +2318,14 @@ def compile_runner_js(spec: dict[str, Any]) -> str:
         out = out.replace("__RENDER_SCENES_JS__", render_js_code)
         return out
 
-    compiled = _fill(spec["renderScenesJs"])
+    compiled = _fill(spec["renderScenesJs"], body)
     ok, _err = check_js_syntax_with_node(compiled)
     if not ok:
         fallback_js = _build_safe_procedural_scenes_js(spec["clips"], spec["characters"])
+        fallback_body = _build_safe_procedural_render_scene_body(spec["clips"], spec["characters"], spec.get("handle", "@zuppo.ai4"))
         spec["renderScenesJs"] = fallback_js
-        compiled = _fill(fallback_js)
+        spec["renderSceneBody"] = fallback_body
+        compiled = _fill(fallback_js, fallback_body)
     return compiled
 
 
@@ -1807,8 +2522,8 @@ def generate_local_story_spec(
     aspect_ratio: str = "9:16",
 ) -> dict[str, Any]:
     """100% unlimited zero-API story compiler turning story + instructions into a <=60s StorySpec."""
-    raw_story = re.sub(r"\s+", " ", str(prompt_txt or "").strip())
-    instr_clean = re.sub(r"\s+", " ", str(instructions or "").strip())
+    raw_story = strip_markdown_text(prompt_txt)
+    instr_clean = strip_markdown_text(instructions)
     instr_low = f"{instr_clean.lower()} {raw_story.lower() if _looks_like_meta_instruction(raw_story) else ''}"
 
     # Extract duration hint from instructions if top Duration field was left Auto

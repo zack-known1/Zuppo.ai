@@ -42,14 +42,19 @@ from pydantic import BaseModel, Field
 from engine_builder import (
     BASE_STORY_SPEC,
     build_blueprint_llm_prompt,
+    build_hybrid_llm_prompt,
+    build_hybrid_repair_prompt,
     build_llm_story_prompt,
     build_scene_repair_llm_prompt,
     build_scenes_from_blueprint_prompt,
     compile_runner_js,
+    detect_story_instruction_conflict,
+    dry_run_render_scene_body,
     generate_local_story_spec,
     normalize_and_validate_spec,
     normalize_blueprint,
     repair_invalid_scenes_in_spec,
+    strip_markdown_text,
     validate_story_spec,
 )
 
@@ -715,14 +720,14 @@ def verify_dir_owner(rdir: Path, meta_filename: str, user: dict[str, Any]) -> di
 # Unified Model Catalog
 # ---------------------------------------------------------------------------
 GEMINI_MODEL_UPGRADES: dict[str, str] = {
-    "gemini-2.5-flash": "gemini-3.5-flash",
-    "gemini-2.5-flash-lite": "gemini-3.5-flash-lite",
-    "gemini-2.5-pro": "gemini-3.5-pro",
-    "gemini-2.0-flash": "gemini-3.5-flash-lite",
-    "gemini-2.0-flash-lite": "gemini-3.5-flash-lite",
-    "gemini-1.5-flash": "gemini-3.5-flash-lite",
-    "gemini-1.5-flash-8b": "gemini-3.5-flash-lite",
-    "gemini-1.5-pro": "gemini-3.5-pro",
+    "gemini-3.5-flash": "gemini-2.5-flash",
+    "gemini-3.5-flash-lite": "gemini-2.5-flash-lite",
+    "gemini-3.5-pro": "gemini-2.5-pro",
+    "gemini-3.8-flash": "gemini-2.5-flash",
+    "gemini-3.0-flash": "gemini-2.5-flash",
+    "gemini-1.5-flash": "gemini-2.5-flash-lite",
+    "gemini-1.5-flash-8b": "gemini-2.5-flash-lite",
+    "gemini-1.5-pro": "gemini-2.5-pro",
 }
 
 
@@ -731,16 +736,16 @@ def normalize_gemini_model_name(model_name: str) -> str:
     if clean.startswith("models/"):
         clean = clean[len("models/") :]
     if not clean:
-        return "gemini-3.5-flash-lite"
+        return "gemini-2.5-flash"
     low = clean.lower()
     if low in GEMINI_MODEL_UPGRADES:
         return GEMINI_MODEL_UPGRADES[low]
-    if low.startswith(("gemini-2.5-", "gemini-2.0-", "gemini-1.5-", "gemini-1.0-")):
+    if low.startswith(("gemini-3.5-", "gemini-3.8-", "gemini-3.0-", "gemini-1.5-", "gemini-1.0-")):
         if "pro" in low:
-            return "gemini-3.5-pro"
+            return "gemini-2.5-pro"
         if "lite" in low:
-            return "gemini-3.5-flash-lite"
-        return "gemini-3.5-flash"
+            return "gemini-2.5-flash-lite"
+        return "gemini-2.5-flash"
     return clean
 
 
@@ -751,7 +756,7 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "badge": "Gemini",
         "env_var": "GEMINI_API_KEY",
         "default_base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "models": ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro", "gemini-3.8-flash"],
+        "models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"],
         "key_placeholder": "AIzaSy... (optional — uses server pool if blank)",
         "supports_custom_base_url": False,
     },
@@ -780,7 +785,7 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
             "meta-llama/llama-3.3-70b-instruct:free",
             "deepseek/deepseek-r1:free",
             "qwen/qwen-2.5-72b-instruct:free",
-            "google/gemini-3.5-flash",
+            "google/gemini-2.5-flash",
             "anthropic/claude-sonnet-4",
             "openai/gpt-4o",
         ],
@@ -1055,6 +1060,22 @@ class GenerateVideoReq(BaseModel):
     handle: str = "@zuppo.ai4"
     use_base_template: bool = False
     reference_ids: list[str] = Field(default_factory=list)
+    mode: str = "new"
+    current_blueprint: Optional[dict[str, Any]] = None
+    current_render_scene_body: Optional[str] = None
+    selected_clip_id: str = ""
+    playhead_sec: Optional[float] = None
+    allow_fallback: bool = False
+
+
+class RestoreSnapshotReq(BaseModel):
+    blueprint: dict[str, Any]
+    render_scene_body: str = ""
+    lang: str = "hinglish"
+    aspect_ratio: str = "9:16"
+    handle: str = "@zuppo.ai4"
+    subtitle_enabled: bool = True
+    mode: str = "edit"
 
 
 class ExtractUrlReq(BaseModel):
@@ -2492,29 +2513,74 @@ async def api_disconnect_model(req: DisconnectModelReq, user: dict = Depends(req
 # ---------------------------------------------------------------------------
 # LLM Invocation Layer (Supports Google OAuth Bearer Token for Gemini!)
 # ---------------------------------------------------------------------------
+class LLMParseError(Exception):
+    """Raised when LLM output cannot be parsed into a JSON object, retaining raw text."""
+
+    def __init__(self, reason: str, raw_text: str = ""):
+        self.reason = reason
+        self.raw_text = raw_text
+        super().__init__(reason)
+
+
+def _extract_balanced_json_object(text: str) -> str:
+    start = text.find("{")
+    if start == -1:
+        return text
+    depth = 0
+    in_str = False
+    esc = False
+    for idx in range(start, len(text)):
+        ch = text[idx]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : idx + 1]
+    end = text.rfind("}")
+    return text[start : end + 1] if end > start else text[start:]
+
+
 def parse_json_from_llm(raw_text: str) -> dict[str, Any]:
-    cleaned = raw_text.strip()
-    if cleaned.startswith("```"):
-        cleaned = re.sub(r"^```[a-zA-Z]*\r?\n?", "", cleaned)
-        cleaned = re.sub(r"\r?\n?```$", "", cleaned)
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start != -1 and end != -1:
-        cleaned = cleaned[start : end + 1]
-    cleaned_no_trailing = re.sub(r",\s*([}\]])", r"\1", cleaned)
-    for candidate in (cleaned, cleaned_no_trailing):
+    raw_clean = str(raw_text or "").strip()
+    if not raw_clean:
+        raise LLMParseError("Empty response from AI model (no JSON returned).", raw_clean)
+
+    # Strip leading/trailing triple-backtick code fences (e.g., ```json ... ```)
+    cleaned = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", raw_clean)
+    cleaned = re.sub(r"\s*```\s*$", "", cleaned).strip()
+    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", raw_clean, flags=re.IGNORECASE)
+
+    candidates = []
+    for base in ([fence_match.group(1).strip()] if fence_match else []) + [cleaned]:
+        extracted = _extract_balanced_json_object(base)
+        candidates.append(extracted)
+        candidates.append(re.sub(r",\s*([}\]])", r"\1", extracted))
+
+    last_err: Optional[json.JSONDecodeError] = None
+    for candidate in candidates:
         try:
             parsed = json.loads(candidate, strict=False)
             if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
                 return parsed[0]
             if isinstance(parsed, dict):
                 return parsed
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
+            last_err = exc
             continue
-    raise HTTPException(
-        status_code=502,
-        detail="The AI model did not return a valid JSON script. Click → again or choose another Gemini model.",
-    )
+
+    diag = f"line {last_err.lineno} col {last_err.colno}: {last_err.msg}" if last_err else "no JSON object found"
+    raise LLMParseError(f"Malformed or truncated JSON ({diag})", raw_clean)
 
 
 async def refresh_google_access_token(
@@ -2591,16 +2657,22 @@ async def _list_available_gemini_models(
             and "embedding" not in (m.get("name") or "").lower()
             and "tts" not in (m.get("name") or "").lower()
         ]
-        # Prefer modern 3.5+ / 3.8+ models and avoid deprecated 1.5/2.0/2.5 unless nothing newer exists
-        modern = [u for u in usable_raw if not u.startswith(("gemini-1.", "gemini-2."))]
-        usable = modern or usable_raw
+        usable = [
+            m.get("name", "").replace("models/", "")
+            for m in models
+            if "generateContent" in (m.get("supportedGenerationMethods") or [])
+            and "gemini" in (m.get("name") or "").lower()
+            and "embedding" not in (m.get("name") or "").lower()
+            and "tts" not in (m.get("name") or "").lower()
+            and "image" not in (m.get("name") or "").lower()
+        ]
         preferred = [
-            "gemini-3.5-flash-lite",
-            "gemini-3.5-flash",
-            "gemini-3.8-flash",
-            "gemini-3.5-pro",
-            "gemini-3.0-flash",
+            "gemini-2.5-flash",
+            "gemini-2.5-pro",
+            "gemini-2.5-flash-lite",
             "gemini-3-flash-preview",
+            "gemini-3-pro-preview",
+            "gemini-2.0-flash",
         ]
         ordered = [p for p in preferred if p in usable]
         for u in usable:
@@ -2615,13 +2687,15 @@ async def _list_available_gemini_models(
 
 
 def _adapt_gemini_payload_for_retry(payload: dict[str, Any], err_text: str) -> dict[str, Any]:
-    """Strip optional fields only if an older/preview Gemini model rejects them with 400."""
+    """Strip optional fields only if a Gemini model rejects them with 400."""
     low = (err_text or "").lower()
     clone = json.loads(json.dumps(payload))
-    if "responsemimetype" in low or "json" in low or "mime" in low:
-        gen_cfg = clone.get("generationConfig")
-        if isinstance(gen_cfg, dict):
+    gen_cfg = clone.get("generationConfig")
+    if isinstance(gen_cfg, dict):
+        if "responsemimetype" in low or "json" in low or "mime" in low:
             gen_cfg.pop("responseMimeType", None)
+        if "maxoutputtokens" in low or "token" in low:
+            gen_cfg["maxOutputTokens"] = 8192
     if "systeminstruction" in low or "developer instruction" in low:
         sys_inst = clone.pop("systemInstruction", None)
         if isinstance(sys_inst, dict):
@@ -2659,10 +2733,10 @@ async def _call_gemini_raw(
     normalized_requested = normalize_gemini_model_name(use_model)
     static_fallbacks = [
         normalized_requested,
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-3.5-pro",
-        "gemini-3.8-flash",
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
     ]
     base_candidates: list[str] = []
     for m in static_fallbacks:
@@ -2671,6 +2745,7 @@ async def _call_gemini_raw(
 
     async with httpx.AsyncClient(timeout=120.0) as client:
         last_resp: Optional[httpx.Response] = None
+        last_cand: str = normalized_requested
 
         for api_key in keys_to_try:
             candidates = list(base_candidates)
@@ -2679,6 +2754,7 @@ async def _call_gemini_raw(
             saw_rate_limit = False
             while idx < len(candidates):
                 candidate = candidates[idx]
+                last_cand = candidate
                 idx += 1
                 ep = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate}:generateContent"
                 resp = await client.post(ep, params={"key": api_key}, json=payload)
@@ -2687,7 +2763,7 @@ async def _call_gemini_raw(
                     return resp.json(), candidate
 
                 err_low = (resp.text or "").lower()
-                if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "systeminstruction", "developer instruction")):
+                if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "maxoutputtokens", "systeminstruction", "developer instruction")):
                     adapted = _adapt_gemini_payload_for_retry(payload, resp.text)
                     resp2 = await client.post(ep, params={"key": api_key}, json=adapted)
                     last_resp = resp2
@@ -2745,7 +2821,7 @@ async def _call_gemini_raw(
 
         err_txt = last_resp.text[:350] if last_resp is not None else "No active Gemini key"
         err_code = last_resp.status_code if last_resp is not None else 502
-        raise HTTPException(status_code=err_code, detail=f"Gemini error: {err_txt}")
+        raise HTTPException(status_code=err_code, detail=f"Gemini API ({last_cand}) HTTP {err_code}: {err_txt}")
 
 
 def _guess_mime_from_ext(ext: str) -> str:
@@ -3159,15 +3235,18 @@ def _build_media_parts_for_refs(
     return parts
 
 
-def _extract_gemini_text(data: dict[str, Any]) -> str:
+def _extract_gemini_text(data: dict[str, Any]) -> tuple[str, str]:
     cands = data.get("candidates") or []
     if not cands:
-        raise HTTPException(status_code=502, detail="Gemini returned an empty response. Please retry your prompt or media.")
+        prompt_fb = data.get("promptFeedback") or {}
+        block_reason = prompt_fb.get("blockReason") or "EMPTY_CANDIDATES"
+        raise HTTPException(status_code=502, detail=f"Gemini returned no candidates ({block_reason}).")
+    finish_reason = str(cands[0].get("finishReason") or "STOP")
     parts = (cands[0].get("content") or {}).get("parts") or []
     txt = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
     if not txt.strip():
-        raise HTTPException(status_code=502, detail="No text returned by Gemini. Please click → to retry.")
-    return txt
+        raise HTTPException(status_code=502, detail=f"Gemini returned empty text (finishReason={finish_reason}).")
+    return txt, finish_reason
 
 
 async def _call_single_provider_with_key(
@@ -3189,7 +3268,7 @@ async def _call_single_provider_with_key(
             return {
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": [{"role": "user", "parts": gp}],
-                "generationConfig": {"temperature": 0.35, "maxOutputTokens": 4500, "responseMimeType": "application/json"},
+                "generationConfig": {"temperature": 0.35, "maxOutputTokens": 16384, "responseMimeType": "application/json"},
             }
 
         try:
@@ -3201,7 +3280,12 @@ async def _call_single_provider_with_key(
                 data, used_m = await _call_gemini_raw(use_model, _gem_payload(kf_parts), user, override_keys=[api_key])
             else:
                 raise
-        return parse_json_from_llm(_extract_gemini_text(data)), used_m
+        txt, finish_reason = _extract_gemini_text(data)
+        try:
+            return parse_json_from_llm(txt), used_m
+        except LLMParseError as exc:
+            extra = " [truncated by MAX_TOKENS]" if finish_reason == "MAX_TOKENS" else ""
+            raise LLMParseError(f"{used_m}: {exc.reason}{extra}", exc.raw_text) from exc
 
     async with httpx.AsyncClient(timeout=120.0) as client:
         if provider == "claude":
@@ -3225,7 +3309,7 @@ async def _call_single_provider_with_key(
                 },
                 json={
                     "model": use_model,
-                    "max_tokens": 4500,
+                    "max_tokens": 8192,
                     "temperature": 0.35,
                     "system": system_prompt,
                     "messages": [{"role": "user", "content": claude_content}],
@@ -3262,7 +3346,7 @@ async def _call_single_provider_with_key(
         payload = {
             "model": use_model,
             "temperature": 0.35,
-            "max_tokens": 4500,
+            "max_tokens": 8192,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": oai_user_content},
@@ -3291,19 +3375,19 @@ async def call_connected_model(
     media_parts: Optional[list[dict[str, Any]]] = None,
     reference_ids: Optional[list[str]] = None,
 ) -> tuple[dict[str, Any], str, str]:
-    """Run user's own API key FIRST, then rotate Admin's key pool, then cascade free providers."""
+    """Run user's own API key FIRST, then rotate Admin's key pool; surface exact errors (no silent Zero-API fallback)."""
     media_list = media_parts or []
-    cascade_order = [provider] + [
-        p for p in ("gemini", "groq", "arena", "deepseek", "openai", "grok", "claude")
-        if p != provider
-    ]
+    cascade_order = [provider]
 
     last_err: Optional[Exception] = None
+    tried_any_key = False
     for pid in cascade_order:
         if pid == "zuppo_local":
             continue
         conn = get_provider_connection(pid, user)
         use_model = (model.strip() if pid == provider and model else conn["model"]).strip()
+        if pid == "gemini":
+            use_model = normalize_gemini_model_name(use_model)
         base_url = conn["base_url"].rstrip("/")
 
         keys_to_try: list[str] = []
@@ -3315,7 +3399,21 @@ async def call_connected_model(
             if pk not in keys_to_try:
                 keys_to_try.append(pk)
 
+        if not keys_to_try and not (pid == "gemini" and conn.get("google_oauth_token")):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{MODEL_CATALOG[pid]['name']} has no configured API key. Add your key in ⚙ API Keys / Models, ask admin to configure the server pool, or switch to Zuppo Smart Engine (Zero-API).",
+            )
+
+        if not keys_to_try and pid == "gemini" and conn.get("google_oauth_token"):
+            tried_any_key = True
+            raw, used_m = await _call_single_provider_with_key(
+                pid, "", use_model, base_url, system_prompt, user_msg, user, media_list, reference_ids
+            )
+            return raw, pid, used_m
+
         for api_key in keys_to_try:
+            tried_any_key = True
             try:
                 raw, used_m = await _call_single_provider_with_key(
                     pid,
@@ -3329,16 +3427,23 @@ async def call_connected_model(
                     reference_ids,
                 )
                 return raw, pid, used_m
-            except HTTPException as exc:
+            except (HTTPException, LLMParseError) as exc:
                 last_err = exc
                 continue
             except Exception as exc:
                 last_err = exc
                 continue
 
-    if last_err is not None and media_list:
-        raise last_err if isinstance(last_err, HTTPException) else HTTPException(status_code=502, detail=str(last_err))
-    return {}, "zuppo_local", "zuppo-story-unlimited"
+    if isinstance(last_err, LLMParseError):
+        raise last_err
+    if isinstance(last_err, HTTPException):
+        raise last_err
+    if last_err is not None:
+        raise HTTPException(status_code=502, detail=str(last_err))
+    raise HTTPException(
+        status_code=502 if tried_any_key else 400,
+        detail=f"{MODEL_CATALOG.get(provider, {}).get('name', provider)} request failed with no usable credentials.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -3384,6 +3489,25 @@ async def api_upload_reference_media(file: UploadFile = File(...), user: dict = 
     }
 
 
+def _inspect_reference_video_for_clone(reference_ids: list[str], user: dict[str, Any]) -> tuple[Optional[float], Optional[Path]]:
+    ff_bin = _find_ffmpeg_cmd()
+    fp_bin = _find_ffprobe_cmd(ff_bin)
+    for ref_id in reference_ids[:4]:
+        rdir = safe_run_dir(ref_id)
+        if not (rdir / "ref_meta.json").exists():
+            continue
+        meta = verify_dir_owner(rdir, "ref_meta.json", user)
+        if meta.get("kind") != "video":
+            continue
+        fpath = rdir / meta["filename"]
+        if not fpath.exists():
+            continue
+        info = _inspect_media_streams(fpath, ff_bin, fp_bin)
+        dur = float(info.get("duration") or 0.0)
+        return (round(min(60.0, dur), 2) if dur > 0 else None), (fpath if info.get("has_audio") or dur > 0 else None)
+    return None, None
+
+
 @app.post("/api/studio/generate")
 async def api_studio_generate(
     req: GenerateVideoReq,
@@ -3396,12 +3520,15 @@ async def api_studio_generate(
     handle = (req.handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
     lang = req.lang if req.lang in {"hinglish", "hindi", "english"} else "hinglish"
     aspect_ratio = req.aspect_ratio if req.aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else "9:16"
+    mode = req.mode if req.mode in {"new", "edit", "clone"} else "new"
 
     clamped_target_dur: Optional[float] = (
         max(5.0, min(60.0, float(req.target_duration)))
         if req.target_duration is not None
         else None
     )
+    conflict_warning = ""
+    ref_audio_path: Optional[Path] = None
 
     if req.use_base_template:
         spec = json.loads(json.dumps(BASE_STORY_SPEC))
@@ -3409,16 +3536,25 @@ async def api_studio_generate(
         spec["handle"] = handle
         spec["lang"] = lang
         spec["aspectRatio"] = aspect_ratio
+        spec["mode"] = "new"
         spec["duration"] = min(60.0, round(sum(c["srcDuration"] / max(0.25, c.get("speed", 1.0)) for c in spec["clips"]), 2))
+        spec = normalize_and_validate_spec(spec, lang=lang, handle=handle, run_id=run_id, aspect_ratio=aspect_ratio, mode="new")
         provider_used = "base-template"
         model_used = "tampermonkey-v38"
     else:
-        story_txt = req.story.strip()
+        story_txt = strip_markdown_text(req.story)
         instr_txt = req.prompt.strip()
-        if len(story_txt) < 4 and len(instr_txt) < 4 and not req.reference_ids:
+        if mode == "edit" and not req.current_blueprint:
+            raise HTTPException(status_code=400, detail="Generate or load a video first before using Edit Current Video mode.")
+        if mode != "edit" and len(story_txt) < 4 and len(instr_txt) < 4 and not req.reference_ids:
             raise HTTPException(status_code=400, detail="Please paste your story or explain video instructions / upload reference media.")
+        if mode == "edit" and len(instr_txt) < 3 and len(story_txt) < 3:
+            raise HTTPException(status_code=400, detail="Type your follow-up fix instruction in the prompt box (e.g., 'Scene 2 ka background village kar do').")
         if req.provider not in MODEL_CATALOG:
             raise HTTPException(status_code=400, detail="Select a supported model.")
+
+        if mode == "new":
+            conflict_warning = detect_story_instruction_conflict(story_txt, instr_txt)
 
         if req.provider == "zuppo_local" and not req.reference_ids:
             spec = generate_local_story_spec(
@@ -3430,6 +3566,7 @@ async def api_studio_generate(
                 run_id=run_id,
                 aspect_ratio=aspect_ratio,
             )
+            spec["mode"] = mode
             provider_used = "zuppo_local"
             model_used = "zuppo-story-unlimited"
         else:
@@ -3438,41 +3575,121 @@ async def api_studio_generate(
                 if req.reference_ids
                 else []
             )
-            effective_story = story_txt
-            effective_instr = instr_txt or ("Clone the attached reference video/image scene style, characters, colors, actions and pacing." if not story_txt and media_parts else "")
+            ref_duration_sec: Optional[float] = None
+            if req.reference_ids:
+                ref_duration_sec, ref_audio_path = await asyncio.to_thread(_inspect_reference_video_for_clone, req.reference_ids, user)
+            if mode == "clone" and ref_duration_sec and not clamped_target_dur:
+                clamped_target_dur = ref_duration_sec
 
-            # Stage 1: Story Blueprint + Permanent Character & Location Lock
-            bp_sys, bp_user = build_blueprint_llm_prompt(
+            effective_story = story_txt
+            effective_instr = instr_txt or ("Clone the attached reference video/image scene style, characters, colors, actions, audio timing and replace any watermark with handle." if not story_txt and media_parts else "")
+
+            sys_prompt, user_msg = build_hybrid_llm_prompt(
                 effective_story,
                 effective_instr,
-                lang,
-                clamped_target_dur,
+                lang=lang,
+                target_duration=clamped_target_dur,
+                handle=handle,
+                aspect_ratio=aspect_ratio,
+                mode=mode,
                 has_media=bool(media_parts),
+                ref_duration_sec=ref_duration_sec,
+                current_blueprint=req.current_blueprint,
+                current_render_scene_body=req.current_render_scene_body or "",
+                selected_clip_id=req.selected_clip_id,
+                playhead_sec=req.playhead_sec,
             )
-            bp_raw, provider_used, model_used = await call_connected_model(
-                req.provider,
-                req.model or "",
-                bp_sys,
-                bp_user,
-                user,
-                media_parts=media_parts,
-                reference_ids=req.reference_ids,
-            )
-            blueprint = None
-            if provider_used != "zuppo_local" and bp_raw:
-                try:
-                    blueprint = normalize_blueprint(
-                        bp_raw,
-                        story_text=effective_story,
-                        instructions=effective_instr,
-                        lang=lang,
-                        target_duration=clamped_target_dur,
-                    )
-                except Exception:
-                    blueprint = None
 
-            if blueprint is None:
-                # Fallback if Stage 1 could not complete on cloud model
+            spec = None
+            provider_used = req.provider
+            model_used = req.model or ""
+            broken_raw_for_repair = ""
+            exact_error = ""
+
+            try:
+                ai_raw, provider_used, model_used = await call_connected_model(
+                    req.provider,
+                    req.model or "",
+                    sys_prompt,
+                    user_msg,
+                    user,
+                    media_parts=media_parts,
+                    reference_ids=req.reference_ids,
+                )
+                try:
+                    missing_keys = [k for k in ("title", "characters", "clips", "beats", "renderSceneBody") if k not in ai_raw]
+                    if missing_keys:
+                        raise ValueError(f"Missing required schema keys: {', '.join(missing_keys)}")
+                    spec = normalize_and_validate_spec(
+                        ai_raw,
+                        lang=lang,
+                        handle=handle,
+                        run_id=run_id,
+                        aspect_ratio=aspect_ratio,
+                        target_duration=clamped_target_dur,
+                        instructions=effective_instr,
+                        mode=mode,
+                    )
+                    dry_ok, dry_err = dry_run_render_scene_body(spec["renderSceneBody"], spec["clips"], spec["characters"], handle)
+                    if not dry_ok:
+                        raise ValueError(f"renderSceneBody dry-run failed: {dry_err}")
+                except Exception as val_exc:
+                    exact_error = str(val_exc)
+                    broken_raw_for_repair = json.dumps(ai_raw, ensure_ascii=False)
+            except LLMParseError as parse_exc:
+                exact_error = parse_exc.reason
+                broken_raw_for_repair = parse_exc.raw_text
+            except HTTPException as http_exc:
+                if req.allow_fallback:
+                    exact_error = str(http_exc.detail)
+                    spec = None
+                else:
+                    raise
+
+            # 1-step automatic repair retry if JSON parse, required fields, or renderSceneBody dry-run failed
+            if spec is None and exact_error and broken_raw_for_repair:
+                rep_sys, rep_user = build_hybrid_repair_prompt(broken_raw_for_repair, exact_error, handle=handle)
+                try:
+                    rep_raw, rep_prov, rep_model = await call_connected_model(
+                        req.provider,
+                        req.model or "",
+                        rep_sys,
+                        rep_user,
+                        user,
+                    )
+                    missing_keys = [k for k in ("title", "characters", "clips", "beats", "renderSceneBody") if k not in rep_raw]
+                    if missing_keys:
+                        raise ValueError(f"Repair output still missing keys: {', '.join(missing_keys)}")
+                    spec = normalize_and_validate_spec(
+                        rep_raw,
+                        lang=lang,
+                        handle=handle,
+                        run_id=run_id,
+                        aspect_ratio=aspect_ratio,
+                        target_duration=clamped_target_dur,
+                        instructions=effective_instr,
+                        mode=mode,
+                    )
+                    dry_ok, dry_err = dry_run_render_scene_body(spec["renderSceneBody"], spec["clips"], spec["characters"], handle)
+                    if not dry_ok:
+                        raise ValueError(f"Repair renderSceneBody dry-run still failed: {dry_err}")
+                    provider_used = rep_prov
+                    model_used = rep_model
+                except Exception as rep_exc:
+                    final_reason = str(getattr(rep_exc, "detail", None) or getattr(rep_exc, "reason", None) or rep_exc)
+                    if not req.allow_fallback:
+                        raise HTTPException(
+                            status_code=502,
+                            detail=f"{MODEL_CATALOG[req.provider]['name']} failed initial validation ({exact_error}) and auto-repair failed ({final_reason}).",
+                        ) from rep_exc
+                    spec = None
+
+            if spec is None:
+                if not req.allow_fallback:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=exact_error or f"{MODEL_CATALOG[req.provider]['name']} could not generate a valid Story Blueprint.",
+                    )
                 spec = generate_local_story_spec(
                     effective_story,
                     instructions=effective_instr,
@@ -3482,154 +3699,39 @@ async def api_studio_generate(
                     run_id=run_id,
                     aspect_ratio=aspect_ratio,
                 )
-                if req.provider != "zuppo_local":
-                    vr = dict(spec.get("validationReport") or {})
-                    warns = list(vr.get("warnings") or [])
-                    warns.append("Cloud model did not return a valid Story Blueprint; fell back to Zero-API engine.")
-                    vr["warnings"] = warns
-                    vr["note"] = " ".join(warns)
-                    spec["validationReport"] = vr
+                vr = dict(spec.get("validationReport") or {})
+                warns = list(vr.get("warnings") or [])
+                if exact_error:
+                    warns.append(f"Used Zero-API Engine after cloud error: {exact_error}")
+                vr["warnings"] = warns
+                vr["note"] = " ".join(warns)
+                spec["validationReport"] = vr
                 provider_used = "zuppo_local"
                 model_used = "zuppo-story-unlimited"
-            else:
-                # Stage 2: Scene Generation from Locked Blueprint
-                sc_sys, sc_user = build_scenes_from_blueprint_prompt(
-                    blueprint,
-                    lang=lang,
-                    handle=handle,
-                    has_media=bool(media_parts),
-                )
-                ai_raw, sc_prov, sc_model = await call_connected_model(
-                    req.provider,
-                    req.model or "",
-                    sc_sys,
-                    sc_user,
-                    user,
-                    media_parts=media_parts,
-                    reference_ids=req.reference_ids,
-                )
-                if sc_prov != "zuppo_local" and ai_raw:
-                    provider_used = sc_prov
-                    model_used = sc_model
-                    spec = normalize_and_validate_spec(
-                        ai_raw,
-                        lang=lang,
-                        handle=handle,
-                        run_id=run_id,
-                        aspect_ratio=aspect_ratio,
-                        target_duration=blueprint.get("totalDuration") or clamped_target_dur,
-                        blueprint=blueprint,
-                        subtitle_enabled=bool(blueprint.get("subtitleEnabled", True)),
-                        instructions=effective_instr,
-                    )
-                    report = validate_story_spec(spec, blueprint=blueprint, story_text=effective_story, instructions=effective_instr)
-                    if not report["passed"]:
-                        failed_checks = [ch for ch in report["checks"] if not ch["passed"]]
-                        rep_sys, rep_user = build_scene_repair_llm_prompt(blueprint, spec, failed_checks)
-                        rep_raw, rep_prov, _rep_m = await call_connected_model(
-                            req.provider,
-                            req.model or "",
-                            rep_sys,
-                            rep_user,
-                            user,
-                        )
-                        if rep_prov != "zuppo_local" and rep_raw:
-                            spec = normalize_and_validate_spec(
-                                rep_raw,
-                                lang=lang,
-                                handle=handle,
-                                run_id=run_id,
-                                aspect_ratio=aspect_ratio,
-                                target_duration=blueprint.get("totalDuration") or clamped_target_dur,
-                                blueprint=blueprint,
-                                subtitle_enabled=bool(blueprint.get("subtitleEnabled", True)),
-                                instructions=effective_instr,
-                            )
-                    spec = repair_invalid_scenes_in_spec(spec, blueprint=blueprint, instructions=effective_instr)
-                else:
-                    # Compile locked LLM StoryBlueprint deterministically into procedural scenes
-                    bp_clips = [
-                        {
-                            "uid": f"c_{sc['sceneIndex']}",
-                            "sceneType": sc["sceneType"],
-                            "title": sc["title"],
-                            "locationId": sc["locationId"],
-                            "srcStart": 0.0,
-                            "srcDuration": sc["duration"],
-                            "speed": 1.0,
-                            "zoom": 1.08 if sc["cameraMove"] == "zoomIn" else 1.0,
-                            "cameraMove": sc["cameraMove"],
-                            "transition": sc["transition"],
-                            "env": sc["env"],
-                            "char1": sc["presentCharacters"][0] if sc["presentCharacters"] else "char1",
-                            "char2": sc["presentCharacters"][1] if len(sc["presentCharacters"]) > 1 else None,
-                            "pose": sc["pose"],
-                            "emotion": sc["emotion"],
-                            "prop": sc["prop"],
-                            "pose2": sc["pose2"],
-                            "emotion2": sc["emotion2"],
-                            "prop2": sc["prop2"],
-                            "move": sc["move"],
-                            "move2": sc["move2"],
-                        }
-                        for sc in blueprint["scenes"]
-                    ]
-                    bp_beats = []
-                    bp_tts = []
-                    bp_sfx = []
-                    t_cur = 0.0
-                    for sc in blueprint["scenes"]:
-                        st = t_cur
-                        en = round(t_cur + sc["duration"], 3)
-                        subs = sc["subtitles"]
-                        bp_beats.append({
-                            "uid": f"b_{sc['sceneIndex']}",
-                            "clipIndex": sc["sceneIndex"],
-                            "speaker": sc["speaker"],
-                            "start": st,
-                            "end": en,
-                            "hinglish": subs["hinglish"],
-                            "hindi": subs["hindi"],
-                            "english": subs["english"],
-                        })
-                        bp_tts.append({
-                            "start": st,
-                            "end": en,
-                            "speaker": sc["speaker"],
-                            "text": sc["narration"] or subs.get(lang) or subs["hinglish"],
-                        })
-                        bp_sfx.append({"at": round(st + 0.35, 3), "type": sc.get("sfx") or "ting"})
-                        t_cur = en
-                    spec = normalize_and_validate_spec(
-                        {
-                            "title": blueprint["title"],
-                            "characters": blueprint["characters"],
-                            "clips": bp_clips,
-                            "beats": bp_beats,
-                            "ttsSegments": bp_tts,
-                            "sfx": bp_sfx,
-                            "subtitleEnabled": blueprint["subtitleEnabled"],
-                        },
-                        lang=lang,
-                        handle=handle,
-                        run_id=run_id,
-                        aspect_ratio=aspect_ratio,
-                        target_duration=blueprint.get("totalDuration") or clamped_target_dur,
-                        blueprint=blueprint,
-                        subtitle_enabled=bool(blueprint.get("subtitleEnabled", True)),
-                        instructions=effective_instr,
-                    )
-                    spec = repair_invalid_scenes_in_spec(spec, blueprint=blueprint, instructions=effective_instr)
+
+    if not spec.get("validationReport"):
+        spec["validationReport"] = validate_story_spec(spec, story_text=req.story, instructions=req.prompt)
 
     compiled_js = compile_runner_js(spec)
 
     rdir = PROJECTS_DIR / run_id
     rdir.mkdir(parents=True, exist_ok=True)
     (rdir / "runner.js").write_text(compiled_js, encoding="utf-8")
+    (rdir / "blueprint.json").write_text(json.dumps(spec.get("blueprint") or {}, ensure_ascii=False, indent=2), encoding="utf-8")
+    (rdir / "render_scene_body.js").write_text(spec.get("renderSceneBody") or "", encoding="utf-8")
+
+    auto_audio_name = None
+    if mode == "clone" and ref_audio_path and ref_audio_path.exists():
+        auto_audio_name = f"ref_audio{ref_audio_path.suffix.lower()}"
+        try:
+            shutil.copy2(ref_audio_path, rdir / auto_audio_name)
+        except Exception:
+            auto_audio_name = None
 
     meta = {
         "run_id": run_id,
         "title": spec["title"],
+        "mode": mode,
         "handle": spec["handle"],
         "lang": spec["lang"],
         "aspect_ratio": spec.get("aspectRatio", aspect_ratio),
@@ -3641,7 +3743,7 @@ async def api_studio_generate(
         "prompt": (req.story.strip() or req.prompt.strip())[:1000] if not req.use_base_template else "Default Chaku vs Kulhadi Story",
         "owner": user["email"],
         "created_at": datetime.now().isoformat(timespec="seconds"),
-        "audio_file": None,
+        "audio_file": auto_audio_name,
         "validation_report": spec.get("validationReport") or {},
     }
     (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -3651,6 +3753,7 @@ async def api_studio_generate(
     return {
         "run_id": run_id,
         "title": meta["title"],
+        "mode": mode,
         "duration": meta["duration"],
         "aspect_ratio": meta["aspect_ratio"],
         "clips_count": meta["clips_count"],
@@ -3659,6 +3762,67 @@ async def api_studio_generate(
         "model": model_used,
         "quota": quota,
         "validation_report": meta["validation_report"],
+        "conflict_warning": conflict_warning,
+        "blueprint": spec.get("blueprint") or {},
+        "render_scene_body": spec.get("renderSceneBody") or "",
+        "preview_url": f"/preview/{run_id}",
+    }
+
+
+@app.post("/api/studio/runs/restore")
+async def api_restore_snapshot(
+    req: RestoreSnapshotReq,
+    user: dict = Depends(require_verified_access),
+):
+    """Restore an Undo/Redo blueprint snapshot into a fresh preview run cleanly without charging LLM quota."""
+    run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    raw_bp = dict(req.blueprint or {})
+    if req.render_scene_body:
+        raw_bp["renderSceneBody"] = req.render_scene_body
+    spec = normalize_and_validate_spec(
+        raw_bp,
+        lang=req.lang,
+        handle=req.handle,
+        run_id=run_id,
+        aspect_ratio=req.aspect_ratio,
+        subtitle_enabled=req.subtitle_enabled,
+        mode=req.mode,
+    )
+    compiled_js = compile_runner_js(spec)
+    rdir = PROJECTS_DIR / run_id
+    rdir.mkdir(parents=True, exist_ok=True)
+    (rdir / "runner.js").write_text(compiled_js, encoding="utf-8")
+    meta = {
+        "run_id": run_id,
+        "title": spec["title"],
+        "mode": req.mode,
+        "handle": spec["handle"],
+        "lang": spec["lang"],
+        "aspect_ratio": spec.get("aspectRatio", req.aspect_ratio),
+        "duration": spec["duration"],
+        "clips_count": len(spec["clips"]),
+        "beats_count": len(spec["beats"]),
+        "provider": "history-snapshot",
+        "model": "undo-redo",
+        "prompt": spec["title"],
+        "owner": user["email"],
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "audio_file": None,
+        "validation_report": validate_story_spec(spec),
+    }
+    (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "run_id": run_id,
+        "title": meta["title"],
+        "mode": req.mode,
+        "duration": meta["duration"],
+        "aspect_ratio": meta["aspect_ratio"],
+        "clips_count": meta["clips_count"],
+        "beats_count": meta["beats_count"],
+        "provider": meta["provider"],
+        "model": meta["model"],
+        "blueprint": spec.get("blueprint") or {},
+        "render_scene_body": spec.get("renderSceneBody") or "",
         "preview_url": f"/preview/{run_id}",
     }
 
@@ -3717,6 +3881,22 @@ async def api_list_runs(_user: dict = Depends(require_verified_access), response
             except Exception:
                 continue
     return {"runs": runs[:20]}
+
+
+@app.get("/api/studio/runs/{run_id}/blueprint")
+async def api_get_run_blueprint(run_id: str, _user: dict = Depends(require_verified_access)):
+    rdir = safe_run_dir(run_id)
+    meta = verify_dir_owner(rdir, "meta.json", _user)
+    bp = {}
+    if (rdir / "blueprint.json").exists():
+        try:
+            bp = json.loads((rdir / "blueprint.json").read_text(encoding="utf-8"))
+        except Exception:
+            bp = {}
+    body = ""
+    if (rdir / "render_scene_body.js").exists():
+        body = (rdir / "render_scene_body.js").read_text(encoding="utf-8")
+    return {"run_id": run_id, "meta": meta, "blueprint": bp, "render_scene_body": body}
 
 
 # ---------------------------------------------------------------------------
@@ -4065,7 +4245,7 @@ async def api_extract_from_url(
             "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
         }
         ai_resp, _ = await _call_gemini_raw(MODEL_CATALOG["gemini"]["models"][0], payload, user)
-        raw_txt = _extract_gemini_text(ai_resp)
+        raw_txt, _ = _extract_gemini_text(ai_resp)
         parsed = parse_json_from_llm(raw_txt)
         beats = parsed.get("beats") or []
         transcript_text = (parsed.get("full_story") or "\n".join(str(b.get("text", "")).strip() for b in beats)).strip()

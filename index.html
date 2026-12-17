@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261217_1" />
+  <link rel="stylesheet" href="static/style.css?v=20261218_1" />
 </head>
 <body>
   <!-- =====================================================================
@@ -163,6 +163,10 @@
       </div>
 
       <div class="right-actions-wrap" id="studioActionsWrap">
+        <div class="undo-redo-grp">
+          <button class="hist-btn" id="undoEditBtn" type="button" title="Undo last edit / generation" disabled>↶ Undo</button>
+          <button class="hist-btn" id="redoEditBtn" type="button" title="Redo edit" disabled>↷ Redo</button>
+        </div>
         <div class="quota-pill hidden" id="userQuotaPill" title="Daily generations remaining and account validity"></div>
         <button class="actions-trigger-btn" id="studioActionsBtn" type="button" title="URL, Edit &amp; Download Options">
           <span>⚡ Tools &amp; Download</span>
@@ -236,6 +240,13 @@
         </div>
 
         <div class="composer-shell" id="composerDropZone">
+          <!-- MODE SWITCH: NEW VIDEO | EDIT CURRENT VIDEO | CLONE VIDEO -->
+          <div class="mode-switch-bar" id="composerModeSwitch" role="tablist" aria-label="Generation Mode">
+            <button type="button" class="mode-pill-btn active" data-mode="new">✨ New Video</button>
+            <button type="button" class="mode-pill-btn" data-mode="edit" id="modeEditBtn" title="Generate a video first to apply follow-up patch edits">🛠 Edit Current</button>
+            <button type="button" class="mode-pill-btn" data-mode="clone">🎯 Clone Video</button>
+          </div>
+
           <!-- ATTACHED REFERENCE VIDEOS / IMAGES / SCREENSHOTS -->
           <div class="ref-media-strip hidden" id="refMediaStrip"></div>
 
@@ -276,8 +287,8 @@
 
           <div class="composer-field-block composer-instr-block">
             <div class="composer-field-hdr">
-              <span>🎬 Video Instructions &amp; Clone Prompt</span>
-              <span class="composer-field-sub">Character / Style / Clone</span>
+              <span id="instrFieldLabel">🎬 Video Instructions &amp; Clone Prompt</span>
+              <span class="composer-field-sub" id="instrFieldSub">Character / Style / Clone</span>
             </div>
             <textarea
               id="storyPromptInput"
@@ -285,6 +296,7 @@
               placeholder="Explain karein video kaisi banani hai, character kaisa lena hai, clone kaise karna hai (ya Ctrl+V image/video)..."
             ></textarea>
           </div>
+          <div class="conflict-warn-pill hidden" id="storyConflictWarn"></div>
 
           <!-- GEMINI/CHATGPT-STYLE BOTTOM BAR: + | ✦ MODEL | AUDIO | BLUE → -->
           <div class="composer-bottom-bar">
@@ -340,6 +352,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261217_1"></script>
+  <script src="static/app.js?v=20261218_1"></script>
 </body>
 </html>

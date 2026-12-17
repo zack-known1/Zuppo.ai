@@ -15,7 +15,14 @@
     redirectUri: '',
     providers: [],
     selectedProvider: 'gemini',
-    selectedModel: 'gemini-3.5-flash-lite',
+    selectedModel: 'gemini-2.5-flash',
+    mode: 'new',
+    currentBlueprint: null,
+    currentRenderSceneBody: '',
+    selectedClipUid: '',
+    playheadSec: 0,
+    historyStack: [],
+    historyIndex: -1,
     attachedAudioFile: null,
     attachedMediaRefs: [],
     activeRunId: null,
@@ -46,7 +53,7 @@
     return data;
   }
 
-  function setStatusLog(el, text, mode = '', autoHideMs = 0) {
+  function setStatusLog(el, text, mode = '', autoHideMs = 0, fallbackFn = null) {
     if (!el) return;
     const isToast = el.id === 'promptStatusLog';
     if (isToast && toastTimerId) {
@@ -77,7 +84,7 @@
     if (lastIdx < str.length) {
       el.appendChild(document.createTextNode(str.slice(lastIdx)));
     }
-    el.classList.remove('ok', 'error', 'hidden');
+    el.classList.remove('ok', 'error', 'warn', 'hidden');
     if (mode) el.classList.add(mode);
 
     const needsReauth = isToast && mode === 'error' && /oauth|expire|permission|unauthenticated|reconnect/i.test(str);
@@ -93,10 +100,22 @@
       };
       el.appendChild(btn);
     }
+    if (isToast && typeof fallbackFn === 'function') {
+      const fbBtn = document.createElement('button');
+      fbBtn.type = 'button';
+      fbBtn.className = 'toast-fallback-btn';
+      fbBtn.textContent = '⚡ Use Zero-API Engine';
+      fbBtn.onclick = ev => {
+        ev.stopPropagation();
+        el.classList.add('hidden');
+        fallbackFn();
+      };
+      el.appendChild(fbBtn);
+    }
 
-    const effectiveAutoMs = needsReauth
-      ? 15000
-      : (autoHideMs > 0 ? autoHideMs : (isToast && (mode === 'ok' || mode === 'error') ? (mode === 'error' ? 6500 : 4200) : 0));
+    const effectiveAutoMs = (needsReauth || typeof fallbackFn === 'function')
+      ? 16000
+      : (autoHideMs > 0 ? autoHideMs : (isToast && (mode === 'ok' || mode === 'error' || mode === 'warn') ? (mode === 'ok' ? 4500 : 9500) : 0));
     if (isToast && effectiveAutoMs > 0) {
       toastTimerId = setTimeout(() => {
         el.classList.add('hidden');
@@ -147,11 +166,180 @@
 
   if ($('promptStatusLog')) {
     $('promptStatusLog').onclick = e => {
-      if (e.target.tagName !== 'A' && !e.target.classList.contains('toast-reconnect-btn')) {
+      if (e.target.tagName !== 'A' && !e.target.classList.contains('toast-reconnect-btn') && !e.target.classList.contains('toast-fallback-btn')) {
         $('promptStatusLog').classList.add('hidden');
       }
     };
   }
+
+  function updateHistoryButtonsUI() {
+    if ($('undoEditBtn')) $('undoEditBtn').disabled = state.historyIndex <= 0;
+    if ($('redoEditBtn')) $('redoEditBtn').disabled = state.historyIndex < 0 || state.historyIndex >= state.historyStack.length - 1;
+    if ($('modeEditBtn')) {
+      $('modeEditBtn').title = state.currentBlueprint
+        ? 'Modify ONLY requested scenes/props/subtitles of current video'
+        : 'Generate a video first to unlock Edit Current mode';
+    }
+  }
+
+  function persistProjectHistory() {
+    try {
+      const trimmed = state.historyStack.slice(-12);
+      const offset = state.historyStack.length - trimmed.length;
+      localStorage.setItem('zuppo_project_history_v1', JSON.stringify({
+        stack: trimmed,
+        index: Math.max(-1, state.historyIndex - offset)
+      }));
+    } catch {}
+  }
+
+  function restoreProjectHistory() {
+    try {
+      const raw = localStorage.getItem('zuppo_project_history_v1');
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed.stack) && parsed.stack.length) {
+        state.historyStack = parsed.stack;
+        state.historyIndex = Math.max(0, Math.min(parsed.stack.length - 1, Number(parsed.index ?? parsed.stack.length - 1)));
+        const snap = state.historyStack[state.historyIndex];
+        if (snap && snap.blueprint) {
+          state.currentBlueprint = snap.blueprint;
+          state.currentRenderSceneBody = snap.renderSceneBody || '';
+        }
+      }
+    } catch {}
+    updateHistoryButtonsUI();
+  }
+
+  function pushHistorySnapshot(res) {
+    if (!res || !res.blueprint || !Object.keys(res.blueprint).length) return;
+    const snap = {
+      blueprint: res.blueprint,
+      renderSceneBody: res.render_scene_body || '',
+      lang: $('storyLangSelect')?.value || 'hinglish',
+      aspectRatio: res.aspect_ratio || $('storyAspectSelect')?.value || '9:16',
+      handle: $('storyHandleInput')?.value.trim() || '@zuppo.ai4',
+      mode: res.mode || state.mode,
+      runId: res.run_id || null
+    };
+    state.currentBlueprint = snap.blueprint;
+    state.currentRenderSceneBody = snap.renderSceneBody;
+    state.historyStack = state.historyStack.slice(0, state.historyIndex + 1);
+    state.historyStack.push(snap);
+    if (state.historyStack.length > 15) state.historyStack.shift();
+    state.historyIndex = state.historyStack.length - 1;
+    persistProjectHistory();
+    updateHistoryButtonsUI();
+  }
+
+  async function applyHistoryStep(delta) {
+    const targetIdx = state.historyIndex + delta;
+    if (targetIdx < 0 || targetIdx >= state.historyStack.length) return;
+    const snap = state.historyStack[targetIdx];
+    if (!snap || !snap.blueprint) return;
+    if ($('undoEditBtn')) $('undoEditBtn').disabled = true;
+    if ($('redoEditBtn')) $('redoEditBtn').disabled = true;
+    setStatusLog($('promptStatusLog'), `${delta < 0 ? 'Undoing' : 'Redoing'} edit...`);
+    try {
+      const res = await apiJson('/api/studio/runs/restore', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          blueprint: snap.blueprint,
+          render_scene_body: snap.renderSceneBody || '',
+          lang: snap.lang || 'hinglish',
+          aspect_ratio: snap.aspectRatio || '9:16',
+          handle: snap.handle || '@zuppo.ai4',
+          mode: snap.mode || 'edit'
+        })
+      });
+      state.historyIndex = targetIdx;
+      state.currentBlueprint = res.blueprint || snap.blueprint;
+      state.currentRenderSceneBody = res.render_scene_body || snap.renderSceneBody || '';
+      persistProjectHistory();
+      loadPreviewRun(res);
+      setStatusLog($('promptStatusLog'), `✓ Restored "${res.title}" (${res.duration}s)`, 'ok');
+    } catch (err) {
+      setStatusLog($('promptStatusLog'), `Undo/Redo error: ${err.message}`, 'error');
+    } finally {
+      updateHistoryButtonsUI();
+    }
+  }
+
+  if ($('undoEditBtn')) $('undoEditBtn').onclick = () => applyHistoryStep(-1);
+  if ($('redoEditBtn')) $('redoEditBtn').onclick = () => applyHistoryStep(1);
+
+  function setComposerMode(mode) {
+    const eff = ['new', 'edit', 'clone'].includes(mode) ? mode : 'new';
+    state.mode = eff;
+    document.querySelectorAll('#composerModeSwitch .mode-pill-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.mode === eff);
+    });
+    if ($('instrFieldLabel') && $('instrFieldSub') && $('storyPromptInput')) {
+      if (eff === 'edit') {
+        $('instrFieldLabel').textContent = '🛠 Follow-Up Patch Instruction';
+        $('instrFieldSub').textContent = 'Surgical Fix Only';
+        $('storyPromptInput').placeholder = 'E.g., "Scene 2 ka background Indian village kar do" or "Bandar ke haath mein mobile phone de do"...';
+      } else if (eff === 'clone') {
+        $('instrFieldLabel').textContent = '🎯 Reference Video Clone Rules';
+        $('instrFieldSub').textContent = 'Match Audio & Scenes';
+        $('storyPromptInput').placeholder = 'Attach reference video (+) & explain what watermark/character/language changes to make while matching timing...';
+      } else {
+        $('instrFieldLabel').textContent = '🎬 Video Instructions & Clone Prompt';
+        $('instrFieldSub').textContent = 'Character / Style / Clone';
+        $('storyPromptInput').placeholder = 'Explain karein video kaisi banani hai, character kaisa lena hai, style/camera/duration (ya Ctrl+V image/video)...';
+      }
+    }
+    checkConflictBadge();
+  }
+
+  if ($('composerModeSwitch')) {
+    $('composerModeSwitch').addEventListener('click', e => {
+      const btn = e.target.closest('.mode-pill-btn');
+      if (!btn) return;
+      if (btn.dataset.mode === 'edit' && !state.currentBlueprint) {
+        setStatusLog($('promptStatusLog'), 'Generate or select a video from History first before switching to Edit Current mode.', 'warn');
+        return;
+      }
+      setComposerMode(btn.dataset.mode);
+    });
+  }
+
+  function checkConflictBadge() {
+    const badge = $('storyConflictWarn');
+    if (!badge) return;
+    if (state.mode !== 'new') {
+      badge.classList.add('hidden');
+      return;
+    }
+    const s = ($('storyTextInput')?.value || '').toLowerCase();
+    const p = ($('storyPromptInput')?.value || '').toLowerCase();
+    if (s.length < 20 || p.length < 18) {
+      badge.classList.add('hidden');
+      return;
+    }
+    const groups = {
+      monkey: ['monkey', 'bandar', 'बंदर'],
+      office: ['boss', 'office', 'resume', 'बॉस', 'ऑफिस', 'रिज्यूमे'],
+      woodcutter: ['woodcutter', 'lakadhara', 'kulhadi', 'axe', 'लकड़हारा'],
+      thief: ['chor', 'thief', 'mobile', 'phone', 'चोर', 'मोबाइल'],
+      chai: ['chai', 'tapri', 'tea', 'चाय'],
+      forest: ['lion', 'sher', 'bear', 'bhalu', 'शेर', 'भालू']
+    };
+    const sTags = Object.keys(groups).filter(k => groups[k].some(w => s.includes(w)));
+    const pTags = Object.keys(groups).filter(k => groups[k].some(w => p.includes(w)));
+    const extra = pTags.filter(t => !sTags.includes(t));
+    if (sTags.length && extra.length >= 2) {
+      badge.textContent = `⚠ Possible Story vs Instructions mismatch: Story will govern the plot and Instructions will govern visuals/style/duration.`;
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
+  }
+  ['storyTextInput', 'storyPromptInput'].forEach(id => {
+    if ($(id)) $(id).addEventListener('input', checkConflictBadge);
+  });
+  restoreProjectHistory();
 
   // =========================================================================
   // 1. REAL GOOGLE OAUTH AUTH FLOW (NO FAKE LOGIN)
@@ -476,7 +664,7 @@
   }
 
   function syncSelectedModelState() {
-    const val = $('unifiedModelSelect').value || 'gemini::gemini-3.5-flash-lite';
+    const val = $('unifiedModelSelect').value || 'gemini::gemini-2.5-flash';
     const [prov, mod] = val.split('::');
     state.selectedProvider = prov || 'gemini';
     state.selectedModel = mod || '';
@@ -488,7 +676,7 @@
   function getActiveModelPayload() {
     const prov = state.selectedProvider;
     const mod = state.selectedModel === '__custom__'
-      ? ($('arenaCustomModelInput').value.trim() || 'google/gemini-3.5-flash')
+      ? ($('arenaCustomModelInput').value.trim() || 'google/gemini-2.5-flash')
       : state.selectedModel;
     return { provider: prov, model: mod };
   }
@@ -752,11 +940,19 @@
     $('samplePromptSelect').value = '';
   };
 
-  $('historySelect').onchange = () => {
+  $('historySelect').onchange = async () => {
     const rid = $('historySelect').value;
     if (!rid) return;
     const found = state.runs.find(r => r.run_id === rid);
     if (found) loadPreviewRun(found);
+    try {
+      const bp = await apiJson(`/api/studio/runs/${rid}/blueprint`);
+      if (bp && bp.blueprint && Object.keys(bp.blueprint).length) {
+        state.currentBlueprint = bp.blueprint;
+        state.currentRenderSceneBody = bp.render_scene_body || '';
+        updateHistoryButtonsUI();
+      }
+    } catch {}
   };
 
   $('attachAudioBtn').onclick = () => $('attachAudioInput').click();
@@ -783,10 +979,19 @@
     return null;
   }
 
-  async function runGeneration() {
+  async function runGeneration(allowFallback = false) {
     const story = ($('storyTextInput')?.value || '').trim();
     const prompt = ($('storyPromptInput')?.value || '').trim();
-    if (story.length < 4 && prompt.length < 4 && !state.attachedMediaRefs.length) {
+    if (state.mode === 'edit' && !state.currentBlueprint) {
+      setStatusLog($('promptStatusLog'), 'Generate or load a video first before using Edit Current mode.', 'error');
+      return;
+    }
+    if (state.mode === 'edit' && prompt.length < 3 && story.length < 3) {
+      setStatusLog($('promptStatusLog'), 'Type your follow-up edit instruction (e.g., "Scene 2 ka background village kar do").', 'error');
+      $('storyPromptInput')?.focus();
+      return;
+    }
+    if (state.mode !== 'edit' && story.length < 4 && prompt.length < 4 && !state.attachedMediaRefs.length) {
       setStatusLog($('promptStatusLog'), 'Please paste your story or explain video instructions / attach reference media first.', 'error');
       ($('storyTextInput') || $('storyPromptInput')).focus();
       return;
@@ -821,13 +1026,22 @@
       target_duration: parsedDur,
       handle: $('storyHandleInput').value.trim() || '@zuppo.ai4',
       use_base_template: false,
-      reference_ids: state.attachedMediaRefs.map(x => x.ref_id)
+      reference_ids: state.attachedMediaRefs.map(x => x.ref_id),
+      mode: state.mode,
+      current_blueprint: state.mode === 'edit' ? state.currentBlueprint : null,
+      current_render_scene_body: state.mode === 'edit' ? state.currentRenderSceneBody : null,
+      selected_clip_id: state.selectedClipUid || '',
+      playhead_sec: state.playheadSec || 0,
+      allow_fallback: Boolean(allowFallback)
     };
 
     $('generateVideoBtn').disabled = true;
+    const modeLabel = state.mode === 'edit' ? 'Applying surgical patch' : (state.mode === 'clone' ? 'Cloning reference video' : 'Generating Story Blueprint & scenes');
     setStatusLog(
       $('promptStatusLog'),
-      `Generating video script via ${activeProv.badge} (${model})...`
+      allowFallback
+        ? 'Generating via Zero-API Smart Engine...'
+        : `${modeLabel} via ${activeProv.badge} (${model})...`
     );
 
     try {
@@ -845,25 +1059,34 @@
       }
 
       if (res.quota) renderQuotaPill(res.quota);
+      pushHistorySnapshot(res);
       const usedTag = res.provider === 'zuppo_local' ? 'Smart Engine (Zero-API)' : `${res.provider}/${res.model}`;
-      const vrWarns = Array.isArray(res.validation_report?.warnings) ? res.validation_report.warnings : [];
+      const vrWarns = Array.isArray(res.validation_report?.warnings) ? res.validation_report.warnings.slice() : [];
+      if (res.conflict_warning) vrWarns.unshift(res.conflict_warning);
       if (vrWarns.length) {
         setStatusLog(
           $('promptStatusLog'),
-          `⚠ Ready with warnings (${res.duration}s • ${res.clips_count} scenes via ${usedTag}): ${vrWarns.join(' ')}`,
+          `⚠ Ready (${res.duration}s • ${res.clips_count} scenes via ${usedTag}): ${vrWarns.join(' ')}`,
           'warn'
         );
       } else {
         setStatusLog(
           $('promptStatusLog'),
-          `✓ Ready (${res.duration}s • ${res.clips_count} scenes via ${usedTag}). Preview on the right or export MP4 from Tools & Download.`,
+          `✓ Ready (${res.duration}s • ${res.clips_count} scenes via ${usedTag}). Use Edit Current for follow-up fixes!`,
           'ok'
         );
       }
       loadPreviewRun(res);
       await loadRunsHistory();
     } catch (err) {
-      setStatusLog($('promptStatusLog'), `Error: ${err.message}`, 'error');
+      const canOfferFallback = provider !== 'zuppo_local' && !allowFallback;
+      setStatusLog(
+        $('promptStatusLog'),
+        `Cloud Error: ${err.message}`,
+        'error',
+        0,
+        canOfferFallback ? () => runGeneration(true) : null
+      );
     } finally {
       $('generateVideoBtn').disabled = false;
     }
@@ -977,7 +1200,12 @@
   window.addEventListener('message', e => {
     const msg = e.data;
     if (!msg || msg.source !== 'zuppo-studio-preview') return;
-    if (msg.type === 'EDITOR_STATE') {
+    if (msg.type === 'READY' || msg.type === 'STUDIO_STATE') {
+      if (msg.selectedClipUid) state.selectedClipUid = msg.selectedClipUid;
+      if (typeof msg.elapsed === 'number') state.playheadSec = msg.elapsed;
+    } else if (msg.type === 'SANDBOX_ERROR') {
+      setStatusLog($('promptStatusLog'), `⚠ Sandbox Scene Render Warning: ${msg.message || 'Scene runtime error caught cleanly'}.`, 'warn');
+    } else if (msg.type === 'EDITOR_STATE') {
       const off = msg.open ? Math.max(0, Number(msg.width) || 0) : 0;
       if ($('studioActionsWrap')) {
         $('studioActionsWrap').style.setProperty('--editor-offset', `${off}px`);
