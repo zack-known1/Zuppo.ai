@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261216_7" />
+  <link rel="stylesheet" href="static/style.css?v=20261217_1" />
 </head>
 <body>
   <!-- =====================================================================
@@ -230,8 +230,8 @@
 
         <div class="sidebar-middle-space">
           <div class="sidebar-welcome-card">
-            <div class="welcome-badge">AI Story Studio</div>
-            <p class="welcome-text">Write your story or attach a reference image or video to generate a video. The prompt box expands smoothly as you type.</p>
+            <div class="welcome-badge">AI Story Studio • Max 1 Min</div>
+            <p class="welcome-text">Upar <strong>Story Paste Area</strong> me apni story paste karein, aur niche <strong>Instructions</strong> me batayein character, look, clone style, aur scenes kaise banane hain.</p>
           </div>
         </div>
 
@@ -252,22 +252,39 @@
               <option value="hindi">Hindi</option>
               <option value="english">English</option>
             </select>
-            <input type="text" id="storyDurationInput" list="durationPresets" class="opt-dur" placeholder="Auto" title="Enter target duration, e.g. 30 sec, 1 min, 45" />
+            <input type="text" id="storyDurationInput" list="durationPresets" class="opt-dur" placeholder="Auto (≤1m)" title="Max video length: 1 min (60 sec). Example: 30 sec, 45 sec, 1 min" />
             <datalist id="durationPresets">
               <option value="15 sec"></option>
               <option value="30 sec"></option>
               <option value="45 sec"></option>
               <option value="1 min"></option>
-              <option value="90 sec"></option>
             </datalist>
             <input type="text" id="storyHandleInput" class="opt-handle" value="@zuppo.ai4" title="Watermark Handle" />
           </div>
 
-          <textarea
-            id="storyPromptInput"
-            rows="2"
-            placeholder="Write your story prompt, or paste a video/image (Ctrl+V)..."
-          ></textarea>
+          <div class="composer-field-block">
+            <div class="composer-field-hdr">
+              <span>📖 Story Paste Area</span>
+              <span class="composer-field-sub">Max 1 min</span>
+            </div>
+            <textarea
+              id="storyTextInput"
+              rows="3"
+              placeholder="Yahan apni story paste karein (Hindi, Hinglish, ya English)..."
+            ></textarea>
+          </div>
+
+          <div class="composer-field-block composer-instr-block">
+            <div class="composer-field-hdr">
+              <span>🎬 Video Instructions &amp; Clone Prompt</span>
+              <span class="composer-field-sub">Character / Style / Clone</span>
+            </div>
+            <textarea
+              id="storyPromptInput"
+              rows="2"
+              placeholder="Explain karein video kaisi banani hai, character kaisa lena hai, clone kaise karna hai (ya Ctrl+V image/video)..."
+            ></textarea>
+          </div>
 
           <!-- GEMINI/CHATGPT-STYLE BOTTOM BAR: + | ✦ MODEL | AUDIO | BLUE → -->
           <div class="composer-bottom-bar">
@@ -323,6 +340,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261216_7"></script>
+  <script src="static/app.js?v=20261217_1"></script>
 </body>
 </html>

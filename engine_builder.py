@@ -340,65 +340,75 @@ FORBIDDEN_JS_PATTERNS = [
 ]
 
 
+MAX_VIDEO_DURATION_SEC = 60.0
+
+
 def build_llm_story_prompt(
     user_prompt: str,
     lang: str,
     target_duration: float | None,
     handle: str,
     has_media: bool = False,
+    instructions: str = "",
 ) -> tuple[str, str]:
     """Return a compact, low-token (system_prompt, user_message) for structured StorySpec JSON."""
+    capped_dur = min(MAX_VIDEO_DURATION_SEC, max(5.0, float(target_duration))) if target_duration else None
     dur_hint = (
-        f"Total duration ~{target_duration:.1f}s."
-        if target_duration
-        else "Total duration 15-26s."
+        f"Total duration ~{capped_dur:.1f}s (STRICTLY <= 60.0s)."
+        if capped_dur
+        else "Total duration 15-45s (STRICTLY <= 60.0s max)."
     )
     lang_label = {"hinglish": "Hinglish (Roman Hindi)", "hindi": "Hindi (Devanagari)", "english": "English"}.get(lang, "Hinglish")
 
     render_field_spec = ""
     if has_media:
         render_field_spec = (
-            ',\n  "renderScenesJs": "optional Canvas 2D JS if needed for clone fidelity (use ctx, lt, clipSrcDur, CHARACTERS, drawCartoonTree, drawFluffyCloud, drawChakuKnife, drawKulhadiAxe, drawCharacterActor, drawZuppoWatermark only; never use window/document/fetch/eval)"'
+            ',\n  "renderScenesJs": "optional Canvas 2D JS ONLY if visual cloning cannot be expressed via env/pose/prop/colors (use ctx, lt, clipSrcDur, CHARACTERS, drawCartoonTree, drawFluffyCloud, drawChakuKnife, drawKulhadiAxe, drawCharacterActor, drawZuppoWatermark only; never use window/document/fetch/eval)"'
         )
 
-    system_prompt = f"""You are a compact Video Story Compiler. Output ONLY valid JSON (no markdown, no code fences).
-Notice: The video is animated in code from your structured JSON, so DO NOT waste tokens writing JavaScript unless reference media cloning requires it.
+    system_prompt = f"""You are a compact Tampermonkey-v38 Video Story Compiler. Output ONLY valid JSON (no markdown, no code fences).
+Use the compact JSON schema below so tokens stay minimal; our engine compiles it directly into Tampermonkey Canvas 2D animation + synced voice/SFX + subtitles.
 
 Allowed enum values:
-- env: "day" | "forest" | "river" | "village" | "sunset" | "night" | "city" | "rain"
+- env: "day" | "forest" | "river" | "village" | "sunset" | "night" | "city" | "rain" | "temple" | "palace" | "home"
 - pose / pose2: "idle" | "walk" | "chakuSaw" | "kulhadiChop" | "bothWeapons" | "waveBye" | "cheer" | "point" | "think" | "sleepWave"
 - emotion / emotion2: "happy" | "sad" | "crying"
-- prop / prop2: null | "lamp" | "coin" | "book" | "stick" | "knife" | "axe"
+- prop / prop2: null | "lamp" | "coin" | "book" | "stick" | "knife" | "axe" | "rose" | "bag"
 - sfx.type: "knifeScrape" | "ting" | "axeChop" | "heartBreak" | "nightChime" | "sparkle" | "splash" | "cheer" | "whoosh"
 
 Exact compact JSON schema:
 {{
   "title": "Short title",
   "characters": {{
-    "char1": {{"id":"char1","name":"Name","skin":"#f2b880","skinShade":"#dc995d","hair":"#1a1412","top":"#38bdf8","topShade":"#0284c7","hem":"#1e293b","bodyW":18,"headR":22,"moustache":false,"hasBun":false,"hasGlasses":false,"hasCrown":false,"hasBeard":false,"voiceHz":180}}
+    "char1": {{"id":"char1","name":"Name","skin":"#f2b880","skinShade":"#dc995d","hair":"#1a1412","top":"#38bdf8","topShade":"#0284c7","hem":"#1e293b","bodyW":18,"headR":22,"moustache":false,"apronWear":false,"hasBun":false,"hasGlasses":false,"hasCrown":false,"hasHat":false,"hasBeard":false,"voiceHz":180}}
   }},
   "clips": [
-    {{"uid":"c_1","sceneType":"sc_1","title":"SCENE 1","srcDuration":4.0,"env":"village","pose":"walk","emotion":"happy","prop":null,"pose2":"waveBye","emotion2":"happy","prop2":null}}
+    {{"uid":"c_1","sceneType":"sc_1","title":"SCENE 1","srcDuration":4.0,"speed":1.0,"zoom":1.0,"env":"village","char1":"char1","char2":"char2","pose":"walk","emotion":"happy","prop":null,"pose2":"waveBye","emotion2":"happy","prop2":null}}
   ],
   "beats": [
-    {{"uid":"b_1","start":0.0,"end":2.0,"hinglish":"...","hindi":"...","english":"..."}}
+    {{"uid":"b_1","clipIndex":1,"start":0.0,"end":4.0,"speaker":"char1","hinglish":"...","hindi":"...","english":"..."}}
   ],
   "sfx": [{{"at":0.5,"type":"ting"}}]{render_field_spec}
 }}"""
 
+    instr_clean = (instructions or "").strip()
+    instr_block = f'\n\nUser Video Instructions (characters, look, cloning, style, changes):\n"""{instr_clean}"""' if instr_clean else ""
+
     media_hint = ""
     if has_media:
         media_hint = (
-            "\n- REFERENCE MEDIA ATTACHED: Match its visual style, palette, setting, characters, poses, pacing, and subtitles faithfully."
+            "\n- REFERENCE MEDIA ATTACHED: Clone its visual style, color palette, characters, outfits, poses, pacing, and subtitles faithfully."
         )
 
     user_msg = f"""Story:
-\"\"\"{user_prompt.strip()}\"\"\"
+\"\"\"{user_prompt.strip()}\"\"\"{instr_block}
 
 Rules:
+- Strictly follow User Video Instructions for character names, appearance/colors/accessories, props, mood, cloning, and scene actions.
 - Focus language: {lang_label} (fill hinglish, hindi, and english on every beat cleanly).
 - Watermark handle: {handle or '@zuppo.ai4'} | {dur_hint}
-- Create 4 to 6 sequential clips covering the full story; sum of clip srcDuration must match the final beat end time.{media_hint}
+- Create 4 to 8 sequential clips covering the full story; total video duration MUST NEVER exceed 60.0s.
+- Sync every beat's start/end and clipIndex directly to its matching scene clip so audio narration & subtitles match each scene accurately.{media_hint}
 Return ONLY valid JSON."""
 
     return system_prompt, user_msg
@@ -433,17 +443,20 @@ def _sanitize_character(cid: str, raw: dict[str, Any]) -> dict[str, Any]:
 def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: dict[str, Any]) -> str:
     """Deterministic rich Canvas 2D renderer compiled from compact clip descriptors (saves ~80% AI tokens)."""
     char_keys = list(characters.keys()) or ["char1"]
-    c1 = char_keys[0]
-    c2 = char_keys[1] if len(char_keys) > 1 else None
+    default_c1 = char_keys[0]
+    default_c2 = char_keys[1] if len(char_keys) > 1 else None
     env_palettes = {
-        "day": ("#38bdf8", "#bae6fd", "#4ca638", False, False, False),
-        "forest": ("#0284c7", "#7dd3fc", "#2f7d32", False, False, False),
-        "river": ("#0ea5e9", "#bae6fd", "#3f9142", False, True, False),
-        "village": ("#38bdf8", "#e0f2fe", "#4ca638", True, False, False),
-        "sunset": ("#ea580c", "#fde047", "#3f6212", False, False, False),
-        "night": ("#0f172a", "#312e81", "#1e3a2f", False, False, True),
-        "city": ("#1d4ed8", "#93c5fd", "#475569", False, False, False),
-        "rain": ("#334155", "#64748b", "#2d5a36", False, True, False),
+        "day": ("#38bdf8", "#bae6fd", "#4ca638", False, False, False, "none"),
+        "forest": ("#0284c7", "#7dd3fc", "#2f7d32", False, False, False, "none"),
+        "river": ("#0ea5e9", "#bae6fd", "#3f9142", False, True, False, "none"),
+        "village": ("#38bdf8", "#e0f2fe", "#4ca638", True, False, False, "none"),
+        "sunset": ("#ea580c", "#fde047", "#3f6212", False, False, False, "none"),
+        "night": ("#0f172a", "#312e81", "#1e3a2f", False, False, True, "none"),
+        "city": ("#1d4ed8", "#93c5fd", "#475569", False, False, False, "city"),
+        "rain": ("#334155", "#64748b", "#2d5a36", False, True, False, "none"),
+        "temple": ("#f97316", "#fed7aa", "#65a30d", False, False, False, "temple"),
+        "palace": ("#7c3aed", "#ddd6fe", "#4d7c0f", False, False, False, "palace"),
+        "home": ("#60a5fa", "#dbeafe", "#64748b", True, False, False, "home"),
     }
     fallback_envs = ["village", "forest", "river", "sunset", "night"]
     default_poses = ["walk", "kulhadiChop", "think", "point", "cheer"]
@@ -457,7 +470,21 @@ def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: di
         env = str(clip.get("env") or fallback_envs[idx % len(fallback_envs)]).lower()
         if env not in env_palettes:
             env = fallback_envs[idx % len(fallback_envs)]
-        sky_top, sky_bot, gnd, has_hut, has_water, is_night = env_palettes[env]
+        sky_top, sky_bot, gnd, has_hut, has_water, is_night, arch_type = env_palettes[env]
+        if isinstance(clip.get("skyColor"), str) and re.match(r"^#[0-9a-fA-F]{6}$", clip["skyColor"]):
+            sky_top = clip["skyColor"]
+        if isinstance(clip.get("groundColor"), str) and re.match(r"^#[0-9a-fA-F]{6}$", clip["groundColor"]):
+            gnd = clip["groundColor"]
+
+        c1 = clip.get("char1") if clip.get("char1") in characters else default_c1
+        raw_c2 = clip.get("char2")
+        if raw_c2 in ("", "none", None) and "char2" in clip and clip.get("char2") is None:
+            c2 = None
+        elif raw_c2 in characters and raw_c2 != c1:
+            c2 = raw_c2
+        else:
+            c2 = default_c2 if default_c2 != c1 else None
+
         pose1 = str(clip.get("pose") or default_poses[idx % len(default_poses)])
         emo1 = str(clip.get("emotion") or "happy")
         prop1 = clip.get("prop")
@@ -471,14 +498,38 @@ def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: di
             prop_js = "drawKulhadiAxe(ctx, 192, 312 + Math.sin(lt * 5) * 6, -0.4 + Math.sin(lt * 6) * 0.35, 1.05);"
         hold_prop1 = prop1 if prop1 in {"lamp", "coin", "book", "stick"} else None
         hold_prop2 = prop2 if prop2 in {"lamp", "coin", "book", "stick"} else None
+        hold_rose1 = "true" if prop1 == "rose" else "false"
+        hold_bag1 = "true" if prop1 == "bag" else "false"
+        hold_rose2 = "true" if prop2 == "rose" else "false"
+        hold_bag2 = "true" if prop2 == "bag" else "false"
+        is_sleep1 = "true" if pose1 == "sleepWave" else "false"
+        is_sleep2 = "true" if pose2 == "sleepWave" else "false"
 
-        hut_js = ""
+        arch_js = ""
         if has_hut:
-            hut_js = (
+            arch_js = (
                 "ctx.fillStyle='#fef3c7';ctx.fillRect(24,272,72,62);"
                 "ctx.fillStyle='#b45309';ctx.beginPath();ctx.moveTo(16,272);ctx.lineTo(60,236);ctx.lineTo(104,272);ctx.closePath();ctx.fill();"
                 "ctx.fillStyle='#78350f';ctx.fillRect(50,302,18,32);"
             )
+        elif arch_type == "temple":
+            arch_js = (
+                "ctx.fillStyle='#fde68a';ctx.strokeStyle='#090d16';ctx.lineWidth=2;ctx.fillRect(24,270,76,66);ctx.strokeRect(24,270,76,66);"
+                "ctx.fillStyle='#ea580c';ctx.beginPath();ctx.moveTo(20,270);ctx.lineTo(62,216);ctx.lineTo(104,270);ctx.closePath();ctx.fill();ctx.stroke();"
+                "ctx.fillStyle='#facc15';ctx.fillRect(60,202,4,16);"
+            )
+        elif arch_type == "palace":
+            arch_js = (
+                "ctx.fillStyle='#fef08a';ctx.strokeStyle='#090d16';ctx.lineWidth=2;ctx.fillRect(16,256,96,80);ctx.strokeRect(16,256,96,80);"
+                "ctx.fillStyle='#f59e0b';ctx.beginPath();ctx.arc(64,256,28,Math.PI,0);ctx.fill();ctx.stroke();"
+                "ctx.fillStyle='#78350f';ctx.fillRect(52,296,24,40);"
+            )
+        elif arch_type == "city":
+            arch_js = (
+                "ctx.fillStyle='#334155';ctx.fillRect(12,215,48,125);ctx.fillRect(272,235,64,105);"
+                "ctx.fillStyle='#fde047';for(let wy=230;wy<315;wy+=22){ctx.fillRect(22,wy,10,12);ctx.fillRect(40,wy,10,12);ctx.fillRect(284,wy+15,12,12);}"
+            )
+
         water_js = ""
         if has_water:
             water_js = (
@@ -495,13 +546,14 @@ def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: di
         sky_body = (
             "ctx.fillStyle='#fde68a';ctx.beginPath();ctx.arc(285,112,28,0,Math.PI*2);ctx.fill();"
             "ctx.fillStyle='#0f172a';ctx.beginPath();ctx.arc(296,104,24,0,Math.PI*2);ctx.fill();"
+            "ctx.fillStyle='#ffffff';[[44,76],[110,118],[180,68],[230,104]].forEach(([sx,sy])=>{ctx.beginPath();ctx.arc(sx,sy,1.5,0,Math.PI*2);ctx.fill();});"
             if is_night else
             "const sunG=ctx.createRadialGradient(285,120,8,285,120,56);sunG.addColorStop(0,'#fef08a');sunG.addColorStop(1,'rgba(254,240,138,0)');"
             "ctx.fillStyle=sunG;ctx.beginPath();ctx.arc(285,120,56,0,Math.PI*2);ctx.fill();"
             "drawFluffyCloud(ctx,68+(lt*8)%50,90,0.95);drawFluffyCloud(ctx,258-(lt*5)%30,118,0.82);"
         )
         char2_draw = (
-            f"drawCharacterActor(ctx, CHARACTERS[{json.dumps(c2)}], {{ x: 238, y: 396, facing: -1, scale: 1.02, pose: {json.dumps(pose2)}, emotion: {json.dumps(emo2)}, holdProp: {json.dumps(hold_prop2)}, activeAction: true }}, lt);"
+            f"drawCharacterActor(ctx, CHARACTERS[{json.dumps(c2)}], {{ x: 238, y: 396, facing: -1, scale: 1.02, pose: {json.dumps(pose2)}, emotion: {json.dumps(emo2)}, holdProp: {json.dumps(hold_prop2)}, holdRose: {hold_rose2}, holdBag: {hold_bag2}, isSleeping: {is_sleep2}, activeAction: true }}, lt);"
             if c2 else ""
         )
         x1 = 132 if c2 else "152 + Math.sin(lt * 1.4) * 16"
@@ -513,7 +565,7 @@ def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: di
             sky.addColorStop(1, {json.dumps(sky_bot)});
             ctx.fillStyle = sky; ctx.fillRect(0, 0, 360, 345);
             {sky_body}
-            {hut_js}
+            {arch_js}
             ctx.fillStyle = {json.dumps(gnd)};
             ctx.beginPath();
             ctx.moveTo(0, 340); ctx.quadraticCurveTo(95, 308, 195, 330);
@@ -524,7 +576,7 @@ def _build_safe_procedural_scenes_js(clips: list[dict[str, Any]], characters: di
             drawCartoonTree(ctx, 48, 354, 0.72);
             drawCartoonTree(ctx, 276, 408, 1.2);
             {prop_js}
-            drawCharacterActor(ctx, CHARACTERS[{json.dumps(c1)}], {{ x: {x1}, y: 392, facing: 1, scale: 1.05, pose: {json.dumps(pose1)}, emotion: {json.dumps(emo1)}, holdProp: {json.dumps(hold_prop1)}, activeAction: true }}, lt);
+            drawCharacterActor(ctx, CHARACTERS[{json.dumps(c1)}], {{ x: {x1}, y: 392, facing: 1, scale: 1.05, pose: {json.dumps(pose1)}, emotion: {json.dumps(emo1)}, holdProp: {json.dumps(hold_prop1)}, holdRose: {hold_rose1}, holdBag: {hold_bag1}, isSleeping: {is_sleep1}, activeAction: true }}, lt);
             {char2_draw}
             drawZuppoWatermark(ctx, 180, 584);
         }}"""
@@ -602,8 +654,9 @@ def normalize_and_validate_spec(
     handle: str = "@zuppo.ai4",
     run_id: str = "run_1",
     aspect_ratio: str = "9:16",
+    target_duration: float | None = None,
 ) -> dict[str, Any]:
-    """Normalize LLM output into a clean, guaranteed-playable Tampermonkey v38 spec."""
+    """Normalize LLM output into a clean, guaranteed-playable <=60s Tampermonkey v38 spec."""
     if isinstance(raw, list):
         raw = raw[0] if raw and isinstance(raw[0], dict) else {}
     if not isinstance(raw, dict):
@@ -629,6 +682,7 @@ def normalize_and_validate_spec(
                 "defaultDur": _to_float(v.get("defaultDur"), 4.0, 1.0, 20.0),
             }
 
+    char_keys = list(characters.keys())
     raw_clips = raw.get("clips") if isinstance(raw.get("clips"), list) else []
     clips: list[dict[str, Any]] = []
     for idx, c in enumerate(raw_clips, start=1):
@@ -642,42 +696,78 @@ def normalize_and_validate_spec(
                 "color": palette[(idx - 1) % len(palette)],
                 "defaultDur": dur,
             }
+        c1_id = str(c.get("char1") or (char_keys[0] if char_keys else "char1")).strip()
+        if c1_id not in characters and char_keys:
+            c1_id = char_keys[0]
+        c2_raw = c.get("char2")
+        c2_id = str(c2_raw).strip() if c2_raw not in (None, "", "none") else None
+        if c2_id and c2_id not in characters:
+            c2_id = char_keys[1] if len(char_keys) > 1 and char_keys[1] != c1_id else None
+
         clips.append({
             "uid": f"c_{idx}",
             "sceneType": sc_type,
             "title": str(c.get("title") or scene_templates[sc_type]["label"])[:36],
-            "srcStart": round(_to_float(c.get("srcStart"), 0.0, 0.0, 120.0), 2),
+            "srcStart": round(_to_float(c.get("srcStart"), 0.0, 0.0, 60.0), 2),
             "srcDuration": dur,
             "speed": _to_float(c.get("speed"), 1.0, 0.5, 2.0),
-            "zoom": _to_float(c.get("zoom"), 1.0, 1.0, 1.5),
+            "zoom": _to_float(c.get("zoom"), 1.0, 1.0, 1.45),
             "env": str(c.get("env") or "").lower(),
+            "char1": c1_id,
+            "char2": c2_id,
             "pose": str(c.get("pose") or ""),
             "emotion": str(c.get("emotion") or ""),
             "prop": c.get("prop"),
             "pose2": str(c.get("pose2") or ""),
             "emotion2": str(c.get("emotion2") or ""),
             "prop2": c.get("prop2"),
+            "skyColor": c.get("skyColor"),
+            "groundColor": c.get("groundColor"),
         })
 
     if not clips:
         clips = json.loads(json.dumps(BASE_STORY_SPEC["clips"]))
         scene_templates = json.loads(json.dumps(BASE_STORY_SPEC["sceneTemplates"]))
 
-    total_dur = round(sum(c["srcDuration"] / max(0.25, c["speed"]) for c in clips), 2)
+    raw_total_dur = sum(c["srcDuration"] / max(0.25, c["speed"]) for c in clips)
+    desired_cap = min(MAX_VIDEO_DURATION_SEC, max(5.0, float(target_duration))) if target_duration else MAX_VIDEO_DURATION_SEC
+    dur_scale = 1.0
+    if raw_total_dur > MAX_VIDEO_DURATION_SEC or (target_duration and raw_total_dur > 0 and abs(raw_total_dur - desired_cap) > 0.5):
+        dur_scale = desired_cap / max(0.5, raw_total_dur)
+        for c in clips:
+            c["srcDuration"] = round(max(0.8, c["srcDuration"] * dur_scale), 2)
+
+    # Recompute exact clip windows and cap strictly at <= 60.0s
+    clip_windows: list[tuple[float, float, dict[str, Any]]] = []
+    cursor = 0.0
+    for c in clips:
+        play_d = round(c["srcDuration"] / max(0.25, c["speed"]), 2)
+        if cursor + play_d > MAX_VIDEO_DURATION_SEC and len(clip_windows) > 0:
+            rem = round(max(0.6, MAX_VIDEO_DURATION_SEC - cursor), 2)
+            c["srcDuration"] = round(rem * max(0.25, c["speed"]), 2)
+            play_d = rem
+        clip_windows.append((round(cursor, 2), round(cursor + play_d, 2), c))
+        cursor = round(cursor + play_d, 2)
+    total_dur = min(MAX_VIDEO_DURATION_SEC, round(cursor, 2))
 
     raw_beats = raw.get("beats") if isinstance(raw.get("beats"), list) else []
     beats: list[dict[str, Any]] = []
     for idx, b in enumerate(raw_beats, start=1):
         if not isinstance(b, dict):
             continue
-        st = round(_to_float(b.get("start"), 0.0, 0.0, 300.0), 2)
-        en = round(max(st + 0.4, _to_float(b.get("end"), st + 2.0, st + 0.4, 320.0)), 2)
+        st = round(_to_float(b.get("start"), 0.0, 0.0, 300.0) * dur_scale, 2)
+        en = round(max(st + 0.4, _to_float(b.get("end"), st + 2.0, st + 0.4, 320.0) * dur_scale), 2)
         hinglish = str(b.get("hinglish") or b.get("text") or "").strip()
         hindi = str(b.get("hindi") or hinglish).strip()
         english = str(b.get("english") or hinglish).strip()
         if hinglish or hindi or english:
+            clip_idx_raw = b.get("clipIndex")
+            clip_idx = int(clip_idx_raw) if isinstance(clip_idx_raw, (int, float)) and 1 <= int(clip_idx_raw) <= len(clip_windows) else None
+            speaker = str(b.get("speaker") or "").strip()
             beats.append({
                 "uid": f"b_{idx}",
+                "clipIndex": clip_idx,
+                "speaker": speaker if speaker in characters else "",
                 "start": st,
                 "end": en,
                 "hinglish": hinglish or hindi or english,
@@ -686,25 +776,49 @@ def normalize_and_validate_spec(
             })
 
     if not beats:
-        step = round(total_dur / max(1, len(clips)), 2)
         beats = [
             {
                 "uid": f"b_{i + 1}",
-                "start": round(i * step, 2),
-                "end": round(min(total_dur, (i + 1) * step), 2),
-                "hinglish": c["title"],
-                "hindi": c["title"],
-                "english": c["title"],
+                "clipIndex": i + 1,
+                "speaker": cw[2].get("char1", ""),
+                "start": cw[0],
+                "end": cw[1],
+                "hinglish": cw[2]["title"],
+                "hindi": cw[2]["title"],
+                "english": cw[2]["title"],
             }
-            for i, c in enumerate(clips)
+            for i, cw in enumerate(clip_windows)
         ]
 
-    # Clamp beats to total_dur cleanly
-    if beats and beats[-1]["end"] > total_dur + 0.2:
-        scale = total_dur / beats[-1]["end"]
+    # Align beats strictly with clip scene windows so subtitles & voice match every scene
+    if all(b.get("clipIndex") for b in beats):
+        by_clip: dict[int, list[dict[str, Any]]] = {}
         for b in beats:
-            b["start"] = round(b["start"] * scale, 2)
-            b["end"] = max(b["start"] + 0.3, round(b["end"] * scale, 2))
+            by_clip.setdefault(int(b["clipIndex"]), []).append(b)
+        for ci, group in by_clip.items():
+            ws, we, c_obj = clip_windows[ci - 1]
+            span = max(0.4, we - ws)
+            step = span / len(group)
+            for j, b in enumerate(group):
+                b["start"] = round(ws + j * step, 2)
+                b["end"] = round(min(we, ws + (j + 1) * step), 2)
+                if not b.get("speaker"):
+                    b["speaker"] = c_obj.get("char1", "")
+    else:
+        if beats and beats[-1]["end"] > 0 and abs(beats[-1]["end"] - total_dur) > 0.25:
+            scale = total_dur / beats[-1]["end"]
+            for b in beats:
+                b["start"] = round(b["start"] * scale, 2)
+                b["end"] = max(round(b["start"] + 0.3, 2), round(b["end"] * scale, 2))
+        for b in beats:
+            b["start"] = max(0.0, min(total_dur - 0.3, b["start"]))
+            b["end"] = max(round(b["start"] + 0.3, 2), min(total_dur, b["end"]))
+            if not b.get("speaker"):
+                mid = (b["start"] + b["end"]) * 0.5
+                for ws, we, c_obj in clip_windows:
+                    if ws <= mid <= we:
+                        b["speaker"] = c_obj.get("char1", "")
+                        break
 
     raw_sfx = raw.get("sfx") if isinstance(raw.get("sfx"), list) else []
     allowed_sfx = {"knifeScrape", "ting", "axeChop", "heartBreak", "nightChime", "sparkle", "splash", "cheer", "whoosh"}
@@ -714,7 +828,7 @@ def normalize_and_validate_spec(
             stype = str(s.get("type") or "ting")
             if stype not in allowed_sfx:
                 stype = "ting"
-            at = max(0.0, min(total_dur, round(_to_float(s.get("at"), 0.0, 0.0, 300.0), 2)))
+            at = max(0.0, min(total_dur, round(_to_float(s.get("at"), 0.0, 0.0, 300.0) * dur_scale, 2)))
             sfx.append({"at": at, "type": stype})
 
     render_js = str(raw.get("renderScenesJs") or "").strip()
@@ -769,14 +883,16 @@ def compile_runner_js(spec: dict[str, Any]) -> str:
 
 def generate_local_story_spec(
     prompt_txt: str,
+    instructions: str = "",
     lang: str = "hinglish",
     target_duration: float | None = None,
     handle: str = "@zuppo.ai4",
     run_id: str = "run_local",
     aspect_ratio: str = "9:16",
 ) -> dict[str, Any]:
-    """100% unlimited zero-API story compiler turning any text prompt into an animated StorySpec."""
+    """100% unlimited zero-API story compiler turning story + instructions into a <=60s StorySpec."""
     clean_text = re.sub(r"\s+", " ", str(prompt_txt or "").strip())
+    instr_low = str(instructions or "").lower()
     raw_parts = [p.strip() for p in re.split(r"(?<=[.!?।])\s+|\n+", clean_text) if len(p.strip()) >= 4]
     if len(raw_parts) < 2:
         words = clean_text.split()
@@ -785,8 +901,8 @@ def generate_local_story_spec(
     if not raw_parts:
         raw_parts = ["A wonderful story begins here."]
 
-    # Merge or cap segments into 4 to 6 clean scenes
-    while len(raw_parts) > 6:
+    # Merge or cap segments into 4 to 7 clean scenes
+    while len(raw_parts) > 7:
         raw_parts[-2] = f"{raw_parts[-2]} {raw_parts[-1]}"
         raw_parts.pop()
     if len(raw_parts) < 4:
@@ -798,8 +914,8 @@ def generate_local_story_spec(
             mid = len(words) // 2
             raw_parts[longest_idx : longest_idx + 1] = [" ".join(words[:mid]), " ".join(words[mid:])]
 
-    low_all = clean_text.lower()
-    has_two = any(k in low_all for k in ("dost", "friend", "two", "pappu", "motu", "customer", "bhai", "queen", "spirit", "fairy", "pari", "she", "he "))
+    low_all = f"{clean_text.lower()} {instr_low}"
+    has_two = any(k in low_all for k in ("dost", "friend", "two", "pappu", "motu", "customer", "bhai", "queen", "spirit", "fairy", "pari", "she", "he ", "girl", "king", "raja", "villain"))
     char1_name = "Hero"
     if any(k in low_all for k in ("kisan", "woodcutter", "lakadhara", "farmer")):
         char1_name = "Woodcutter"
@@ -807,6 +923,13 @@ def generate_local_story_spec(
         char1_name = "Motu"
     elif "ram" in low_all:
         char1_name = "Ram"
+    elif "raju" in low_all:
+        char1_name = "Raju"
+    elif "raja" in low_all or "king" in low_all:
+        char1_name = "King"
+
+    c1_top = "#ef4444" if "red" in instr_low or "laal" in instr_low else ("#facc15" if "yellow" in instr_low or "peela" in instr_low else ("#22c55e" if "green" in instr_low or "hara" in instr_low else "#38bdf8"))
+    c1_shade = "#b91c1c" if c1_top == "#ef4444" else ("#ca8a04" if c1_top == "#facc15" else ("#15803d" if c1_top == "#22c55e" else "#0284c7"))
 
     characters: dict[str, Any] = {
         "char1": {
@@ -815,28 +938,34 @@ def generate_local_story_spec(
             "skin": "#f2b880",
             "skinShade": "#dc995d",
             "hair": "#1a1412",
-            "top": "#38bdf8",
-            "topShade": "#0284c7",
+            "top": c1_top,
+            "topShade": c1_shade,
             "hem": "#1e293b",
-            "bodyW": 18,
+            "bodyW": 22 if any(k in instr_low for k in ("fat", "motu", "heavy")) else 18,
             "headR": 22,
-            "moustache": "kisan" in low_all or "motu" in low_all,
+            "moustache": any(k in low_all for k in ("kisan", "motu", "moustache", "mooch")),
+            "hasBeard": any(k in instr_low for k in ("beard", "dadhi", "baba", "saint", "rishi")),
+            "hasCrown": any(k in low_all for k in ("king", "raja", "crown", "prince")),
+            "hasGlasses": any(k in instr_low for k in ("glasses", "chashma", "specs")),
+            "hasHat": any(k in instr_low for k in ("hat", "cap", "topi")),
             "voiceHz": 172,
         }
     }
-    if has_two:
+    if has_two and "solo" not in instr_low and "single character" not in instr_low:
+        is_fem = any(w in low_all for w in ("fairy", "pari", "girl", "she", "queen", "rani", "girlfriend"))
         characters["char2"] = {
             "id": "char2",
-            "name": "Friend" if "fairy" not in low_all and "pari" not in low_all else "Spirit",
+            "name": "Spirit" if ("fairy" in low_all or "pari" in low_all) else ("Girl" if is_fem else "Friend"),
             "skin": "#f4be86",
             "skinShade": "#dc9b5c",
             "hair": "#1a1412",
-            "top": "#f472b6" if any(w in low_all for w in ("fairy", "pari", "girl", "she")) else "#10b981",
-            "topShade": "#db2777" if any(w in low_all for w in ("fairy", "pari", "girl", "she")) else "#059669",
+            "top": "#f472b6" if is_fem else "#10b981",
+            "topShade": "#db2777" if is_fem else "#059669",
             "hem": "#27272a",
             "bodyW": 17,
             "headR": 21,
-            "hasBun": any(w in low_all for w in ("fairy", "pari", "girl", "she")),
+            "hasBun": is_fem,
+            "hasCrown": "queen" in low_all or "rani" in low_all,
             "voiceHz": 215,
         }
 
@@ -845,10 +974,12 @@ def generate_local_story_spec(
     sfx: list[dict[str, Any]] = []
     cur_t = 0.0
     total_chars = max(1, sum(len(p) for p in raw_parts))
-    desired_total = float(target_duration) if target_duration else max(14.0, min(32.0, total_chars / 10.5))
+    desired_total = min(MAX_VIDEO_DURATION_SEC, max(8.0, float(target_duration))) if target_duration else max(14.0, min(42.0, total_chars / 10.5))
+    spd_hint = 1.25 if any(k in instr_low for k in ("fast", "tez")) else (0.85 if any(k in instr_low for k in ("slow", "dhima")) else 1.0)
+    zoom_hint = 1.12 if any(k in instr_low for k in ("zoom", "close")) else 1.0
 
     for i, line in enumerate(raw_parts, start=1):
-        seg_dur = round(max(2.4, desired_total * (len(line) / total_chars)), 2)
+        seg_dur = round(max(2.2, desired_total * (len(line) / total_chars)), 2)
         low = line.lower()
         env = "village"
         if any(w in low for w in ("river", "nadi", "water", "paani", "lake")):
@@ -861,6 +992,10 @@ def generate_local_story_spec(
             env = "rain"
         elif any(w in low for w in ("evening", "sunset", "shaam")):
             env = "sunset"
+        elif any(w in low for w in ("temple", "mandir")):
+            env = "temple"
+        elif any(w in low for w in ("palace", "mahal", "kingdom")):
+            env = "palace"
         elif any(w in low for w in ("city", "shop", "market", "stall", "chai")):
             env = "city"
 
@@ -885,6 +1020,10 @@ def generate_local_story_spec(
             sfx.append({"at": round(cur_t + 0.4, 2), "type": "sparkle"})
         elif any(w in low for w in ("book", "read", "study", "school")):
             prop = "book"
+        elif any(w in low for w in ("rose", "gulab", "love", "pyar")):
+            prop = "rose"
+        elif any(w in low for w in ("lamp", "diya", "light")):
+            prop = "lamp"
         elif i == len(raw_parts):
             sfx.append({"at": round(cur_t + 0.4, 2), "type": "cheer"})
         else:
@@ -895,10 +1034,12 @@ def generate_local_story_spec(
             "sceneType": f"sc_{i}",
             "title": f"SCENE {i}",
             "srcStart": 0.0,
-            "srcDuration": seg_dur,
-            "speed": 1.0,
-            "zoom": 1.0,
+            "srcDuration": round(seg_dur * spd_hint, 2),
+            "speed": spd_hint,
+            "zoom": zoom_hint,
             "env": env,
+            "char1": "char1",
+            "char2": "char2" if "char2" in characters else None,
             "pose": pose,
             "emotion": emotion,
             "prop": prop,
@@ -907,6 +1048,8 @@ def generate_local_story_spec(
         })
         beats.append({
             "uid": f"b_{i}",
+            "clipIndex": i,
+            "speaker": "char1",
             "start": round(cur_t, 2),
             "end": round(cur_t + seg_dur, 2),
             "hinglish": line,
@@ -928,4 +1071,5 @@ def generate_local_story_spec(
         handle=handle,
         run_id=run_id,
         aspect_ratio=aspect_ratio,
+        target_duration=desired_total,
     )

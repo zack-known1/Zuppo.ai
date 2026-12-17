@@ -107,6 +107,7 @@
   function savePromptDraft() {
     try {
       localStorage.setItem('zuppo_prompt_draft', JSON.stringify({
+        story: $('storyTextInput')?.value || '',
         prompt: $('storyPromptInput')?.value || '',
         aspect: $('storyAspectSelect')?.value || '9:16',
         lang: $('storyLangSelect')?.value || 'hinglish',
@@ -116,15 +117,17 @@
     } catch {}
   }
 
-  function autoResizePrompt() {
-    const ta = $('storyPromptInput');
+  function autoResizeTextarea(ta, minH = 44, maxH = 150) {
     if (!ta) return;
-    const maxH = 220;
-    const minH = 46;
     ta.style.height = 'auto';
     const nextH = Math.max(minH, Math.min(maxH, ta.scrollHeight));
     ta.style.height = `${nextH}px`;
     ta.style.overflowY = ta.scrollHeight > maxH ? 'auto' : 'hidden';
+  }
+
+  function autoResizePrompt() {
+    autoResizeTextarea($('storyTextInput'), 54, 150);
+    autoResizeTextarea($('storyPromptInput'), 44, 140);
   }
 
   function restorePromptDraft() {
@@ -132,7 +135,8 @@
       const raw = localStorage.getItem('zuppo_prompt_draft');
       if (!raw) return;
       const d = JSON.parse(raw);
-      if (d.prompt && !$('storyPromptInput').value.trim()) $('storyPromptInput').value = d.prompt;
+      if (d.story && $('storyTextInput') && !$('storyTextInput').value.trim()) $('storyTextInput').value = d.story;
+      if (d.prompt && $('storyPromptInput') && !$('storyPromptInput').value.trim()) $('storyPromptInput').value = d.prompt;
       if (d.aspect && $('storyAspectSelect')) $('storyAspectSelect').value = d.aspect;
       if (d.lang && $('storyLangSelect')) $('storyLangSelect').value = d.lang;
       if (d.dur && $('storyDurationInput')) $('storyDurationInput').value = d.dur;
@@ -316,16 +320,19 @@
     }
 
     restorePromptDraft();
-    if ($('storyPromptInput')) {
-      if (!$('storyPromptInput').dataset.boundResize) {
-        $('storyPromptInput').dataset.boundResize = '1';
-        $('storyPromptInput').addEventListener('input', () => {
-          savePromptDraft();
-          autoResizePrompt();
-        });
+    ['storyTextInput', 'storyPromptInput'].forEach((tid) => {
+      const el = $(tid);
+      if (el) {
+        if (!el.dataset.boundResize) {
+          el.dataset.boundResize = '1';
+          el.addEventListener('input', () => {
+            savePromptDraft();
+            autoResizePrompt();
+          });
+        }
       }
-      autoResizePrompt();
-    }
+    });
+    autoResizePrompt();
     await Promise.all([loadModelCatalog(), loadRunsHistory()]);
   }
 
@@ -481,7 +488,7 @@
   function getActiveModelPayload() {
     const prov = state.selectedProvider;
     const mod = state.selectedModel === '__custom__'
-      ? ($('arenaCustomModelInput').value.trim() || 'google/gemini-2.5-pro')
+      ? ($('arenaCustomModelInput').value.trim() || 'google/gemini-3.5-flash')
       : state.selectedModel;
     return { provider: prov, model: mod };
   }
@@ -508,7 +515,7 @@
     $('modelModalTitle').textContent = `${p.name} Settings`;
     $('modelModalSub').textContent = p.id === 'zuppo_local'
       ? 'Built-in Zero-API Story Engine is always active and unlimited (no API key needed).'
-      : 'Optional: Add your own private API key here. Your personal key is ALWAYS used first before the shared server pool, and stays private to your account.';
+      : 'Your private API key stays saved permanently to your account and is NEVER auto-removed unless you manually click Remove Key below.';
 
     $('modalBaseUrlWrap').classList.toggle('hidden', !p.supports_custom_base_url);
     $('modalBaseUrlInput').value = p.base_url || p.default_base_url || '';
@@ -554,8 +561,10 @@
     }
   };
 
+  $('modalDisconnectBtn').textContent = 'Remove Key';
   $('modalDisconnectBtn').onclick = async () => {
     const pid = $('modalProviderSelect').value;
+    if (!confirm(`Manually remove your saved ${pid.toUpperCase()} API key?`)) return;
     await apiJson('/api/models/disconnect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -563,7 +572,7 @@
     });
     await loadModelCatalog();
     syncModalProviderFields();
-    setStatusLog($('modalModelStatus'), 'Saved key removed.', '');
+    setStatusLog($('modalModelStatus'), 'Saved key removed manually.', '');
   };
 
   // =========================================================================
@@ -587,7 +596,8 @@
   if ($('railNewPromptBtn')) {
     $('railNewPromptBtn').onclick = () => {
       togglePromptSidebar(true);
-      if ($('storyPromptInput')) $('storyPromptInput').focus();
+      if ($('storyTextInput')) $('storyTextInput').focus();
+      else if ($('storyPromptInput')) $('storyPromptInput').focus();
     };
   }
   if ($('closePromptSidebarBtn')) {
@@ -699,18 +709,22 @@
     };
   }
 
-  // Paste screenshot directly into Story Prompt textarea
-  $('storyPromptInput').addEventListener('paste', e => {
-    const items = e.clipboardData && e.clipboardData.items;
-    if (!items) return;
-    const files = [];
-    for (const it of items) {
-      if (it.kind === 'file' && (it.type.startsWith('image/') || it.type.startsWith('video/'))) {
-        const f = it.getAsFile();
-        if (f) files.push(f);
+  // Paste screenshot directly into Story or Prompt textarea
+  ['storyTextInput', 'storyPromptInput'].forEach(tid => {
+    const el = $(tid);
+    if (!el) return;
+    el.addEventListener('paste', e => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      const files = [];
+      for (const it of items) {
+        if (it.kind === 'file' && (it.type.startsWith('image/') || it.type.startsWith('video/'))) {
+          const f = it.getAsFile();
+          if (f) files.push(f);
+        }
       }
-    }
-    if (files.length) addReferenceFiles(files);
+      if (files.length) addReferenceFiles(files);
+    });
   });
 
   if ($('composerDropZone')) {
@@ -730,7 +744,8 @@
   $('samplePromptSelect').onchange = () => {
     const key = $('samplePromptSelect').value;
     if (key && SAMPLE_PROMPTS[key]) {
-      $('storyPromptInput').value = SAMPLE_PROMPTS[key];
+      if ($('storyTextInput')) $('storyTextInput').value = SAMPLE_PROMPTS[key];
+      else $('storyPromptInput').value = SAMPLE_PROMPTS[key];
       savePromptDraft();
       autoResizePrompt();
     }
@@ -759,20 +774,21 @@
     if (!txt || txt === 'auto') return null;
     const minMatch = txt.match(/^(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes)$/);
     if (minMatch) {
-      return Math.max(5, Math.min(300, Math.round(parseFloat(minMatch[1]) * 60 * 10) / 10));
+      return Math.max(5, Math.min(60, Math.round(parseFloat(minMatch[1]) * 60 * 10) / 10));
     }
     const secMatch = txt.match(/^(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds)?$/);
     if (secMatch) {
-      return Math.max(5, Math.min(300, Math.round(parseFloat(secMatch[1]) * 10) / 10));
+      return Math.max(5, Math.min(60, Math.round(parseFloat(secMatch[1]) * 10) / 10));
     }
     return null;
   }
 
   async function runGeneration() {
-    const prompt = $('storyPromptInput').value.trim();
-    if (prompt.length < 4 && !state.attachedMediaRefs.length) {
-      setStatusLog($('promptStatusLog'), 'Please write a story prompt or attach a reference video/image first.', 'error');
-      $('storyPromptInput').focus();
+    const story = ($('storyTextInput')?.value || '').trim();
+    const prompt = ($('storyPromptInput')?.value || '').trim();
+    if (story.length < 4 && prompt.length < 4 && !state.attachedMediaRefs.length) {
+      setStatusLog($('promptStatusLog'), 'Please paste your story or explain video instructions / attach reference media first.', 'error');
+      ($('storyTextInput') || $('storyPromptInput')).focus();
       return;
     }
 
@@ -789,7 +805,14 @@
     }
 
     const parsedDur = parseDurationInput($('storyDurationInput').value);
+    if (parsedDur === 60 && $('storyDurationInput').value.trim()) {
+      const rawNum = parseFloat($('storyDurationInput').value);
+      if (!Number.isNaN(rawNum) && rawNum > 60) {
+        $('storyDurationInput').value = '1 min';
+      }
+    }
     const payload = {
+      story,
       prompt,
       provider,
       model,
@@ -839,10 +862,15 @@
 
   $('generateVideoBtn').onclick = () => runGeneration();
 
-  $('storyPromptInput').addEventListener('keydown', e => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault();
-      runGeneration();
+  ['storyTextInput', 'storyPromptInput'].forEach(tid => {
+    const el = $(tid);
+    if (el) {
+      el.addEventListener('keydown', e => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          runGeneration();
+        }
+      });
     }
   });
 
@@ -1060,11 +1088,12 @@
   $('extSendToPromptBtn').onclick = () => {
     const txt = $('extStoryTextarea').value.trim();
     if (txt) {
-      $('storyPromptInput').value = txt;
+      if ($('storyTextInput')) $('storyTextInput').value = txt;
+      else $('storyPromptInput').value = txt;
       savePromptDraft();
       autoResizePrompt();
       $('urlExtractorModal').classList.add('hidden');
-      setStatusLog($('promptStatusLog'), '✓ Extracted story added to prompt — choose format and click → to generate!', 'ok');
+      setStatusLog($('promptStatusLog'), '✓ Extracted story added to Story Paste Area — write instructions below and click → to generate!', 'ok');
     }
   };
 

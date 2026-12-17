@@ -86,6 +86,7 @@
         };
     }
 
+    const MAX_TOTAL_DURATION = 60.0;
     let uidCounter = 300;
     const nextUid = prefix => `${prefix}_${++uidCounter}`;
     const roundTenth = v => Math.max(0, Math.round(v * 10) / 10);
@@ -97,7 +98,18 @@
 
     function getTotalVideoDuration() {
         const sum = STORY.clips.reduce((acc, c) => acc + getClipPlayDuration(c), 0);
-        return Math.max(0.5, Math.round(sum * 100) / 100);
+        return Math.min(MAX_TOTAL_DURATION, Math.max(0.5, Math.round(sum * 100) / 100));
+    }
+
+    function getSpeakerVoiceHz(beat, videoT) {
+        if (beat && beat.speaker && CHARACTERS[beat.speaker]) {
+            return CHARACTERS[beat.speaker].voiceHz || 175;
+        }
+        const info = getClipAtVideoTime(videoT);
+        const c1 = info && info.clip && info.clip.char1;
+        if (c1 && CHARACTERS[c1]) return CHARACTERS[c1].voiceHz || 175;
+        const firstChar = Object.values(CHARACTERS)[0];
+        return (firstChar && firstChar.voiceHz) || 175;
     }
 
     function getSelectedClip() {
@@ -696,7 +708,7 @@
         } catch (e) {}
     }
 
-    function scheduleFoleyTone(ctx, destNode, type, startTime) {
+    function scheduleFoleyTone(ctx, destNode, type, startTime, voiceHz = 175) {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.connect(gain);
@@ -704,8 +716,9 @@
 
         if (type === 'voice') {
             osc.type = 'triangle';
-            osc.frequency.setValueAtTime(165, startTime);
-            osc.frequency.exponentialRampToValueAtTime(190, startTime + 0.06);
+            const baseHz = Math.max(110, Math.min(320, Number(voiceHz) || 175));
+            osc.frequency.setValueAtTime(baseHz, startTime);
+            osc.frequency.exponentialRampToValueAtTime(baseHz * 1.14, startTime + 0.06);
             gain.gain.setValueAtTime(0.065, startTime);
             gain.gain.exponentialRampToValueAtTime(0.002, startTime + 0.075);
             osc.start(startTime); osc.stop(startTime + 0.08);
@@ -742,30 +755,35 @@
 
     function triggerLiveAudioCues(videoT, cueState) {
         if (!studioState.audioEnabled || !cueState) return;
-        const activeBeat = STORY.beats.find(b => videoT >= b.start && videoT <= b.end) || null;
+        const activeBeat = STORY.beats.find(b => videoT >= b.start && videoT < b.end) || null;
+        const voiceHz = getSpeakerVoiceHz(activeBeat, videoT);
 
         if (activeBeat && !loadedAudioBuffer) {
+            const lineTxt = getBeatText(activeBeat);
+            const words = lineTxt.trim().split(/\s+/).filter(Boolean);
             const segKey = `seg_${activeBeat.uid}`;
             if (!cueState.triggered.has(segKey)) {
                 cueState.triggered.add(segKey);
-                if (!isMuted && 'speechSynthesis' in window) {
+                if (!isMuted && 'speechSynthesis' in window && lineTxt.trim()) {
                     try {
                         window.speechSynthesis.cancel();
-                        const u = new SpeechSynthesisUtterance(getBeatText(activeBeat));
+                        const u = new SpeechSynthesisUtterance(lineTxt);
                         u.lang = studioState.lang === 'english' ? 'en-US' : 'hi-IN';
-                        u.rate = 1.08;
+                        const beatDur = Math.max(0.6, activeBeat.end - activeBeat.start);
+                        const estSec = Math.max(0.7, words.length / 2.5);
+                        u.rate = Math.max(0.85, Math.min(1.55, estSec / beatDur));
+                        u.pitch = Math.max(0.75, Math.min(1.45, voiceHz / 175));
                         window.speechSynthesis.speak(u);
                     } catch (e) {}
                 }
             }
-            const words = getBeatText(activeBeat).split(/\s+/);
             const frac = Math.min(0.999, (videoT - activeBeat.start) / Math.max(0.1, activeBeat.end - activeBeat.start));
-            const wIdx = Math.floor(frac * words.length);
+            const wIdx = Math.floor(frac * Math.max(1, words.length));
             const wordKey = `w_${activeBeat.uid}_${wIdx}`;
             if (!cueState.triggered.has(wordKey)) {
                 cueState.triggered.add(wordKey);
                 ensureAudio();
-                if (speakerGain) scheduleFoleyTone(audioCtx, speakerGain, 'voice', audioCtx.currentTime);
+                if (speakerGain) scheduleFoleyTone(audioCtx, speakerGain, 'voice', audioCtx.currentTime, voiceHz);
             }
         }
 
@@ -811,12 +829,13 @@
             STORY.beats.forEach(b => {
                 const startT = Math.max(0, b.start);
                 const endT = Math.min(totalDur, b.end);
-                const words = getBeatText(b).split(/\s+/);
+                const words = getBeatText(b).trim().split(/\s+/).filter(Boolean);
                 const step = (endT - startT) / Math.max(1, words.length);
+                const vHz = getSpeakerVoiceHz(b, startT);
                 words.forEach((_, idx) => {
                     const at = startT + idx * step;
                     if (at >= 0 && at < totalDur) {
-                        scheduleFoleyTone(offlineCtx, masterGain, 'voice', at);
+                        scheduleFoleyTone(offlineCtx, masterGain, 'voice', at, vHz);
                     }
                 });
             });
@@ -1549,7 +1568,9 @@ __RENDER_SCENES_JS__
             const deltaSec = (dxPx / studioState.timelineZoomPx) * spd;
 
             if (edge === 'right') {
-                clip.srcDuration = Math.max(0.4, Math.min(25, roundTenth(initSrcDur + deltaSec)));
+                const otherPlay = STORY.clips.reduce((acc, cl) => acc + (cl.uid === clip.uid ? 0 : getClipPlayDuration(cl)), 0);
+                const maxAllowedSrc = Math.max(0.4, (MAX_TOTAL_DURATION - otherPlay) * spd);
+                clip.srcDuration = Math.max(0.4, Math.min(25, maxAllowedSrc, roundTenth(initSrcDur + deltaSec)));
             } else {
                 const maxShift = initSrcDur - 0.4;
                 const shift = Math.max(-initSrcStart, Math.min(maxShift, roundTenth(deltaSec)));
@@ -1681,7 +1702,8 @@ __RENDER_SCENES_JS__
                 cachedBlob = cachedQuality = null;
                 updateDownloadLabel();
                 renderInShotTimeline();
-                renderCompositeFrame(previewCtx, PREVIEW_W, PREVIEW_H, elapsed, null);
+                const fmt = getCurrentFormat();
+                renderCompositeFrame(previewCtx, fmt.pW, fmt.pH, elapsed, null);
             });
 
             row.querySelectorAll('.time-num').forEach(inp => {
@@ -2347,7 +2369,10 @@ __RENDER_SCENES_JS__
     $('clipDurRange').oninput = e => {
         const clip = getSelectedClip();
         if (!clip) return;
-        clip.srcDuration = Math.max(0.5, Math.min(20.0, roundTenth(parseFloat(e.target.value))));
+        const spd = Math.max(0.25, clip.speed || 1.0);
+        const otherPlay = STORY.clips.reduce((acc, cl) => acc + (cl.uid === clip.uid ? 0 : getClipPlayDuration(cl)), 0);
+        const maxSrc = Math.max(0.5, (MAX_TOTAL_DURATION - otherPlay) * spd);
+        clip.srcDuration = Math.max(0.5, Math.min(20.0, maxSrc, roundTenth(parseFloat(e.target.value))));
         $('clipDurLbl').textContent = `${clip.srcDuration.toFixed(1)}s`;
         renderInShotTimeline();
         refreshNow();
@@ -2393,15 +2418,21 @@ __RENDER_SCENES_JS__
     $('toolDupBtn').onclick = () => {
         const sel = getSelectedClip();
         if (!sel) return;
+        const curTotal = STORY.clips.reduce((acc, cl) => acc + getClipPlayDuration(cl), 0);
+        const availPlay = MAX_TOTAL_DURATION - curTotal;
+        if (availPlay < 0.5) return;
         const idx = STORY.clips.findIndex(c => c.uid === sel.uid);
+        const spd = sel.speed || 1.0;
         const copy = {
             uid: nextUid('c'),
             sceneType: sel.sceneType,
             title: `${sel.title} (Copy)`,
             srcStart: sel.srcStart,
-            srcDuration: sel.srcDuration,
-            speed: sel.speed || 1.0,
-            zoom: sel.zoom || 1.0
+            srcDuration: Math.min(sel.srcDuration, roundTenth(availPlay * spd)),
+            speed: spd,
+            zoom: sel.zoom || 1.0,
+            char1: sel.char1,
+            char2: sel.char2
         };
         STORY.clips.splice(idx + 1, 0, copy);
         studioState.selectedClipUid = copy.uid;
@@ -2467,6 +2498,9 @@ __RENDER_SCENES_JS__
     };
 
     $('addClipBtn').onclick = () => {
+        const curTotal = STORY.clips.reduce((acc, cl) => acc + getClipPlayDuration(cl), 0);
+        const availPlay = MAX_TOTAL_DURATION - curTotal;
+        if (availPlay < 0.5) return;
         const typeKey = $('addSceneTypeSel').value;
         const tpl = SCENE_TEMPLATES[typeKey] || Object.values(SCENE_TEMPLATES)[0] || { label: 'Scene', defaultDur: 4.0 };
         const newClip = {
@@ -2474,7 +2508,7 @@ __RENDER_SCENES_JS__
             sceneType: typeKey,
             title: tpl.label,
             srcStart: 0.0,
-            srcDuration: tpl.defaultDur,
+            srcDuration: Math.min(tpl.defaultDur, roundTenth(availPlay)),
             speed: 1.0,
             zoom: 1.0
         };

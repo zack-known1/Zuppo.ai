@@ -25,6 +25,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import uuid
@@ -159,57 +160,79 @@ def unseal_oauth_cookie(cookie_val: str) -> Optional[dict[str, Any]]:
         return None
 
 
+_STORE_LOCK = threading.RLock()
+
+
+def _atomic_write_json(path: Path, data: Any, keep_backup: bool = False) -> None:
+    text = json.dumps(data, ensure_ascii=False, indent=2)
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+    with _STORE_LOCK:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(str(tmp), str(path))
+        if keep_backup:
+            bak = path.with_name(f"{path.name}.bak")
+            bak_tmp = path.with_name(f"{path.name}.bak.tmp.{os.getpid()}")
+            bak_tmp.write_text(text, encoding="utf-8")
+            os.replace(str(bak_tmp), str(bak))
+
+
 def load_config() -> dict[str, Any]:
-    if not CONFIG_FILE.exists():
-        return {"oauth": {}, "models": {}, "user_models": {}}
-    try:
-        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            return {"oauth": {}, "models": {}, "user_models": {}}
-        data.setdefault("oauth", {})
-        data.setdefault("models", {})
-        data.setdefault("user_models", {})
-        return data
-    except Exception:
-        return {"oauth": {}, "models": {}, "user_models": {}}
+    with _STORE_LOCK:
+        for cand in (CONFIG_FILE, CONFIG_FILE.with_name(f"{CONFIG_FILE.name}.bak")):
+            if not cand.exists():
+                continue
+            try:
+                data = json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    data.setdefault("oauth", {})
+                    data.setdefault("models", {})
+                    data.setdefault("user_models", {})
+                    data.setdefault("server_key_pools", {})
+                    return data
+            except Exception:
+                continue
+        return {"oauth": {}, "models": {}, "user_models": {}, "server_key_pools": {}}
 
 
 def save_config(cfg: dict[str, Any]) -> None:
-    CONFIG_FILE.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(CONFIG_FILE, cfg, keep_backup=True)
 
 
 def load_tokens_store() -> dict[str, Any]:
-    if not TOKENS_FILE.exists():
-        return {}
-    try:
-        data = json.loads(TOKENS_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    with _STORE_LOCK:
+        if not TOKENS_FILE.exists():
+            return {}
+        try:
+            data = json.loads(TOKENS_FILE.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
 
 
 def save_tokens_store(store: dict[str, Any]) -> None:
-    TOKENS_FILE.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(TOKENS_FILE, store)
 
 
 def load_access_store() -> dict[str, Any]:
     default = {"passes": {}, "email_to_code": {}, "verified_sessions": {}}
-    if not ACCESS_FILE.exists():
-        return default
-    try:
-        data = json.loads(ACCESS_FILE.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            return default
-        data.setdefault("passes", {})
-        data.setdefault("email_to_code", {})
-        data.setdefault("verified_sessions", {})
-        return data
-    except Exception:
+    with _STORE_LOCK:
+        for cand in (ACCESS_FILE, ACCESS_FILE.with_name(f"{ACCESS_FILE.name}.bak")):
+            if not cand.exists():
+                continue
+            try:
+                data = json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    data.setdefault("passes", {})
+                    data.setdefault("email_to_code", {})
+                    data.setdefault("verified_sessions", {})
+                    return data
+            except Exception:
+                continue
         return default
 
 
 def save_access_store(store: dict[str, Any]) -> None:
-    ACCESS_FILE.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(ACCESS_FILE, store, keep_backup=True)
 
 
 def get_admin_credentials() -> tuple[str, str]:
@@ -515,6 +538,36 @@ def verify_dir_owner(rdir: Path, meta_filename: str, user: dict[str, Any]) -> di
 # ---------------------------------------------------------------------------
 # Unified Model Catalog
 # ---------------------------------------------------------------------------
+GEMINI_MODEL_UPGRADES: dict[str, str] = {
+    "gemini-2.5-flash": "gemini-3.5-flash",
+    "gemini-2.5-flash-lite": "gemini-3.5-flash-lite",
+    "gemini-2.5-pro": "gemini-3.5-pro",
+    "gemini-2.0-flash": "gemini-3.5-flash-lite",
+    "gemini-2.0-flash-lite": "gemini-3.5-flash-lite",
+    "gemini-1.5-flash": "gemini-3.5-flash-lite",
+    "gemini-1.5-flash-8b": "gemini-3.5-flash-lite",
+    "gemini-1.5-pro": "gemini-3.5-pro",
+}
+
+
+def normalize_gemini_model_name(model_name: str) -> str:
+    clean = str(model_name or "").strip()
+    if clean.startswith("models/"):
+        clean = clean[len("models/") :]
+    if not clean:
+        return "gemini-3.5-flash-lite"
+    low = clean.lower()
+    if low in GEMINI_MODEL_UPGRADES:
+        return GEMINI_MODEL_UPGRADES[low]
+    if low.startswith(("gemini-2.5-", "gemini-2.0-", "gemini-1.5-", "gemini-1.0-")):
+        if "pro" in low:
+            return "gemini-3.5-pro"
+        if "lite" in low:
+            return "gemini-3.5-flash-lite"
+        return "gemini-3.5-flash"
+    return clean
+
+
 MODEL_CATALOG: dict[str, dict[str, Any]] = {
     "gemini": {
         "id": "gemini",
@@ -522,7 +575,7 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "badge": "Gemini",
         "env_var": "GEMINI_API_KEY",
         "default_base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "models": ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash"],
+        "models": ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro", "gemini-3.8-flash"],
         "key_placeholder": "AIzaSy... (optional — uses server pool if blank)",
         "supports_custom_base_url": False,
     },
@@ -551,7 +604,7 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
             "meta-llama/llama-3.3-70b-instruct:free",
             "deepseek/deepseek-r1:free",
             "qwen/qwen-2.5-72b-instruct:free",
-            "google/gemini-2.5-flash",
+            "google/gemini-3.5-flash",
             "anthropic/claude-sonnet-4",
             "openai/gpt-4o",
         ],
@@ -736,6 +789,8 @@ def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None
     api_key = user_key or (pool_keys[0] if pool_keys else "")
     base_url = (saved.get("base_url") or meta["default_base_url"]).strip()
     selected_model = (saved.get("model") or meta["models"][0]).strip()
+    if provider == "gemini":
+        selected_model = normalize_gemini_model_name(selected_model)
 
     oauth_tok = get_user_oauth_tokens(user) if provider == "gemini" else None
     has_google_oauth = bool(
@@ -814,6 +869,7 @@ class DisconnectModelReq(BaseModel):
 
 
 class GenerateVideoReq(BaseModel):
+    story: str = Field("", max_length=20000)
     prompt: str = Field("", max_length=12000)
     provider: str = "gemini"
     model: Optional[str] = None
@@ -1420,9 +1476,10 @@ async def admin_page(request: Request):
       </section>
 
       <section class="card">
-        <h2>✦ Multi-Provider Free Key Pool (Auto-Failover)</h2>
-        <p class="sub">Add comma or newline-separated keys per provider. User's own private key always runs first; otherwise the server rotates across these keys and auto-fails over across free providers + Zero-API fallback.</p>
+        <h2>✦ Multi-Provider Key Pool (Saved Until Manually Removed)</h2>
+        <p class="sub">Add comma or newline-separated keys per provider. New keys are appended to your existing pool and NEVER auto-removed — they stay saved until you manually delete them. User's own private key always runs first.</p>
         <div class="msg" id="gemStatusMsg">Checking pool status...</div>
+        <div id="savedPoolKeysWrap" class="row" style="gap:6px;"></div>
         <div class="row">
           <select id="poolProviderSelect" style="background:#090d18;color:#f8fafc;border:1px solid rgba(148,163,184,0.28);border-radius:9px;padding:8px 10px;font-size:12.5px;">
             <option value="gemini">Google Gemini Keys</option>
@@ -1430,11 +1487,13 @@ async def admin_page(request: Request):
             <option value="arena">OpenRouter / Arena Keys (:free)</option>
             <option value="deepseek">DeepSeek Keys</option>
             <option value="openai">OpenAI Keys</option>
+            <option value="grok">xAI Grok Keys</option>
+            <option value="claude">Anthropic Claude Keys</option>
           </select>
-          <button class="btn green" id="savePoolKeyBtn" type="button">Save Pool</button>
-          <button class="btn danger sm" id="clearPoolKeyBtn" type="button">Clear</button>
+          <button class="btn green" id="savePoolKeyBtn" type="button">+ Add Keys</button>
+          <button class="btn danger sm" id="clearPoolKeyBtn" type="button">Clear Provider</button>
         </div>
-        <textarea id="serverPoolInput" rows="2" placeholder="Paste 1 or multiple API keys (comma or new line separated)..." style="width:100%;background:#090d18;border:1px solid rgba(148,163,184,0.28);color:#f8fafc;border-radius:9px;padding:8px 10px;font-size:12px;font-family:ui-monospace,monospace;"></textarea>
+        <textarea id="serverPoolInput" rows="2" placeholder="Paste 1 or multiple API keys to add (existing keys stay preserved)..." style="width:100%;background:#090d18;border:1px solid rgba(148,163,184,0.28);color:#f8fafc;border-radius:9px;padding:8px 10px;font-size:12px;font-family:ui-monospace,monospace;"></textarea>
       </section>
     </div>
 
@@ -1483,11 +1542,55 @@ async def admin_page(request: Request):
       el.className = 'msg ' + (cls || '');
     }
 
+    let latestPoolsMasked = {};
+    function renderSavedPoolChips() {
+      const wrap = $('savedPoolKeysWrap');
+      if (!wrap) return;
+      const pid = $('poolProviderSelect').value;
+      const items = latestPoolsMasked[pid] || [];
+      wrap.innerHTML = '';
+      if (!items.length) {
+        wrap.innerHTML = '<span style="font-size:11.5px;color:#64748b;">No saved admin keys for ' + pid.toUpperCase() + '.</span>';
+        return;
+      }
+      items.forEach(item => {
+        const chip = document.createElement('span');
+        chip.className = 'pill locked';
+        chip.style.display = 'inline-flex';
+        chip.style.alignItems = 'center';
+        chip.style.gap = '6px';
+        const lbl = document.createElement('span');
+        lbl.textContent = item.mask + (item.source === 'env' ? ' (ENV)' : '');
+        chip.appendChild(lbl);
+        if (item.source !== 'env') {
+          const rm = document.createElement('button');
+          rm.type = 'button';
+          rm.textContent = '✕';
+          rm.title = 'Manually remove this key';
+          rm.style.cssText = 'background:transparent;border:none;color:#fca5a5;cursor:pointer;font-weight:800;padding:0 2px;';
+          rm.onclick = async () => {
+            if (!confirm('Manually remove key ' + item.mask + ' from ' + pid.toUpperCase() + '?')) return;
+            await api('/api/admin/key-pools/remove', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ provider: pid, index: item.index })
+            });
+            await loadAll();
+          };
+          chip.appendChild(rm);
+        }
+        wrap.appendChild(chip);
+      });
+    }
+    $('poolProviderSelect').onchange = renderSavedPoolChips;
+
     async function loadAll() {
       const data = await api('/api/admin/passes');
       if (!data) return;
       $('passCount').textContent = data.passes.length;
       const pc = data.pool_counts || {};
+      latestPoolsMasked = data.pool_keys_masked || {};
+      renderSavedPoolChips();
       const poolSummary = Object.entries(pc).filter(([,v]) => v > 0).map(([k,v]) => `${k.toUpperCase()}: ${v} key(s)`).join(' • ');
       $('gemStatusMsg').textContent = poolSummary
         ? `✓ Active Server Pool: ${poolSummary} (+ Zero-API Unlimited Fallback)`
@@ -1606,6 +1709,7 @@ async def admin_page(request: Request):
 
     $('clearPoolKeyBtn').onclick = async () => {
       const pid = $('poolProviderSelect').value;
+      if (!confirm(`Manually remove ALL saved ${pid.toUpperCase()} server keys?`)) return;
       await api('/api/admin/key-pools', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1651,9 +1755,24 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
         pid: len(get_server_key_pool(pid))
         for pid in ("gemini", "groq", "arena", "deepseek", "openai", "grok", "claude")
     }
+    cfg = load_config()
+    cfg_pools = cfg.get("server_key_pools") or {}
+    pool_keys_masked: dict[str, list[dict[str, Any]]] = {}
+    for pid in ("gemini", "groq", "arena", "deepseek", "openai", "grok", "claude"):
+        saved_keys = _split_api_keys_blob(cfg_pools.get(pid))
+        if pid == "gemini" and cfg.get("server_gemini_key"):
+            for k in _split_api_keys_blob(cfg.get("server_gemini_key")):
+                if k not in saved_keys:
+                    saved_keys.append(k)
+        entries = [{"index": i, "mask": mask_key(k), "source": "saved"} for i, k in enumerate(saved_keys)]
+        for k in get_server_key_pool(pid):
+            if k not in saved_keys:
+                entries.append({"index": -1, "mask": mask_key(k), "source": "env"})
+        pool_keys_masked[pid] = entries
     return {
         "passes": passes,
         "pool_counts": pool_counts,
+        "pool_keys_masked": pool_keys_masked,
         "gemini_env_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GEMINI_API_KEYS", "").strip()),
         "gemini_admin_configured": pool_counts.get("gemini", 0) > 0,
     }
@@ -1756,6 +1875,11 @@ async def api_admin_delete_pass(code: str, _admin: dict = Depends(require_admin)
     return {"ok": True}
 
 
+class AdminRemovePoolKeyReq(BaseModel):
+    provider: str
+    index: int
+
+
 @app.post("/api/admin/key-pools")
 async def api_admin_set_key_pools(req: AdminKeyPoolsReq, _admin: dict = Depends(require_admin)):
     cfg = load_config()
@@ -1770,12 +1894,22 @@ async def api_admin_set_key_pools(req: AdminKeyPoolsReq, _admin: dict = Depends(
             if pid == "gemini":
                 cfg.pop("server_gemini_key", None)
         else:
-            keys = _split_api_keys_blob(val)
-            if not keys:
+            new_keys = _split_api_keys_blob(val)
+            if not new_keys:
                 raise HTTPException(status_code=400, detail=f"No valid keys provided for {pid}.")
-            pools[pid] = keys
+            # Merge with existing saved keys so previously added admin keys are NEVER wiped automatically
+            existing_keys = _split_api_keys_blob(pools.get(pid))
+            if pid == "gemini" and cfg.get("server_gemini_key"):
+                for k in _split_api_keys_blob(cfg.get("server_gemini_key")):
+                    if k not in existing_keys:
+                        existing_keys.append(k)
+            merged = list(existing_keys)
+            for k in new_keys:
+                if k not in merged:
+                    merged.append(k)
+            pools[pid] = merged
             if pid == "gemini":
-                cfg["server_gemini_key"] = keys[0]
+                cfg["server_gemini_key"] = merged[0]
     save_config(cfg)
     return {
         "ok": True,
@@ -1783,21 +1917,50 @@ async def api_admin_set_key_pools(req: AdminKeyPoolsReq, _admin: dict = Depends(
     }
 
 
+@app.post("/api/admin/key-pools/remove")
+async def api_admin_remove_pool_key(req: AdminRemovePoolKeyReq, _admin: dict = Depends(require_admin)):
+    pid = req.provider.strip().lower()
+    if pid not in MODEL_CATALOG:
+        raise HTTPException(status_code=400, detail="Unsupported provider.")
+    cfg = load_config()
+    pools = cfg.setdefault("server_key_pools", {})
+    saved = _split_api_keys_blob(pools.get(pid))
+    if pid == "gemini" and cfg.get("server_gemini_key"):
+        for k in _split_api_keys_blob(cfg.get("server_gemini_key")):
+            if k not in saved:
+                saved.append(k)
+    if req.index < 0 or req.index >= len(saved):
+        raise HTTPException(status_code=404, detail="Key index not found.")
+    saved.pop(req.index)
+    if saved:
+        pools[pid] = saved
+        if pid == "gemini":
+            cfg["server_gemini_key"] = saved[0]
+    else:
+        pools.pop(pid, None)
+        if pid == "gemini":
+            cfg.pop("server_gemini_key", None)
+    save_config(cfg)
+    return {"ok": True, "remaining": len(saved)}
+
+
 @app.post("/api/admin/gemini-key")
 async def api_admin_set_gemini_key(req: AdminGeminiKeyReq, _admin: dict = Depends(require_admin)):
     keys = _split_api_keys_blob(req.api_key)
-    if keys:
-        await verify_provider_connection("gemini", keys[0], MODEL_CATALOG["gemini"]["models"][0], MODEL_CATALOG["gemini"]["default_base_url"])
+    if not keys:
+        raise HTTPException(status_code=400, detail="Please enter a Gemini API key. Use Clear Provider to remove manually.")
+    await verify_provider_connection("gemini", keys[0], MODEL_CATALOG["gemini"]["models"][0], MODEL_CATALOG["gemini"]["default_base_url"])
     cfg = load_config()
     pools = cfg.setdefault("server_key_pools", {})
-    if keys:
-        cfg["server_gemini_key"] = keys[0]
-        pools["gemini"] = keys
-    else:
-        cfg.pop("server_gemini_key", None)
-        pools.pop("gemini", None)
+    existing = _split_api_keys_blob(pools.get("gemini"))
+    merged = list(existing)
+    for k in keys:
+        if k not in merged:
+            merged.append(k)
+    cfg["server_gemini_key"] = merged[0]
+    pools["gemini"] = merged
     save_config(cfg)
-    return {"ok": True, "configured": bool(keys), "count": len(keys)}
+    return {"ok": True, "configured": True, "count": len(merged)}
 
 
 # ---------------------------------------------------------------------------
@@ -1889,6 +2052,8 @@ async def api_connect_model(req: ConnectModelReq, user: dict = Depends(require_v
         raise HTTPException(status_code=400, detail=f"Please enter an API key for {meta['name']}.")
 
     model = (req.model or existing["model"] or meta["models"][0]).strip()
+    if req.provider == "gemini":
+        model = normalize_gemini_model_name(model)
     base_url = (req.base_url or existing["base_url"] or meta["default_base_url"]).strip()
 
     msg = await verify_provider_connection(req.provider, api_key, model, base_url)
@@ -2019,19 +2184,24 @@ async def _list_available_gemini_models(
         if r.status_code != 200:
             return []
         models = r.json().get("models", [])
-        usable = [
+        usable_raw = [
             m.get("name", "").replace("models/", "")
             for m in models
             if "generateContent" in (m.get("supportedGenerationMethods") or [])
             and "gemini" in (m.get("name") or "").lower()
+            and "embedding" not in (m.get("name") or "").lower()
+            and "tts" not in (m.get("name") or "").lower()
         ]
+        # Prefer modern 3.5+ / 3.8+ models and avoid deprecated 1.5/2.0/2.5 unless nothing newer exists
+        modern = [u for u in usable_raw if not u.startswith(("gemini-1.", "gemini-2."))]
+        usable = modern or usable_raw
         preferred = [
             "gemini-3.5-flash-lite",
-            "gemini-2.5-flash-lite",
             "gemini-3.5-flash",
-            "gemini-2.0-flash",
-            "gemini-2.5-pro",
-            "gemini-1.5-flash",
+            "gemini-3.8-flash",
+            "gemini-3.5-pro",
+            "gemini-3.0-flash",
+            "gemini-3-flash-preview",
         ]
         ordered = [p for p in preferred if p in usable]
         for u in usable:
@@ -2043,6 +2213,24 @@ async def _list_available_gemini_models(
         return ordered
     except Exception:
         return []
+
+
+def _adapt_gemini_payload_for_retry(payload: dict[str, Any], err_text: str) -> dict[str, Any]:
+    """Strip optional fields only if an older/preview Gemini model rejects them with 400."""
+    low = (err_text or "").lower()
+    clone = json.loads(json.dumps(payload))
+    if "responsemimetype" in low or "json" in low or "mime" in low:
+        gen_cfg = clone.get("generationConfig")
+        if isinstance(gen_cfg, dict):
+            gen_cfg.pop("responseMimeType", None)
+    if "systeminstruction" in low or "developer instruction" in low:
+        sys_inst = clone.pop("systemInstruction", None)
+        if isinstance(sys_inst, dict):
+            sys_txt = "\n".join(str(p.get("text") or "") for p in (sys_inst.get("parts") or []))
+            if sys_txt and clone.get("contents"):
+                parts = clone["contents"][0].setdefault("parts", [])
+                parts.insert(0, {"text": sys_txt + "\n\n"})
+    return clone
 
 
 async def _call_gemini_raw(
@@ -2069,13 +2257,13 @@ async def _call_gemini_raw(
             detail="Gemini is not configured on the server yet. Contact the administrator or add your Gemini API key.",
         )
 
+    normalized_requested = normalize_gemini_model_name(use_model)
     static_fallbacks = [
-        use_model,
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash",
-        "gemini-2.5-pro",
+        normalized_requested,
         "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.5-pro",
+        "gemini-3.8-flash",
     ]
     base_candidates: list[str] = []
     for m in static_fallbacks:
@@ -2089,6 +2277,7 @@ async def _call_gemini_raw(
             candidates = list(base_candidates)
             discovered_added = False
             idx = 0
+            saw_rate_limit = False
             while idx < len(candidates):
                 candidate = candidates[idx]
                 idx += 1
@@ -2097,12 +2286,23 @@ async def _call_gemini_raw(
                 last_resp = resp
                 if resp.status_code == 200:
                     return resp.json(), candidate
-                if resp.status_code in {401, 403, 429}:
+
+                err_low = (resp.text or "").lower()
+                if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "systeminstruction", "developer instruction")):
+                    adapted = _adapt_gemini_payload_for_retry(payload, resp.text)
+                    resp2 = await client.post(ep, params={"key": api_key}, json=adapted)
+                    last_resp = resp2
+                    if resp2.status_code == 200:
+                        return resp2.json(), candidate
+
+                if resp.status_code == 401 or (resp.status_code == 403 and "api key" in err_low):
                     _mark_key_cooldown(api_key, 60.0)
-                    # Rate limit / auth error on this key -> immediately rotate to next key in pool
-                    if resp.status_code != 404:
-                        break
-                if resp.status_code in {404, 500, 503}:
+                    break
+
+                if resp.status_code == 429:
+                    saw_rate_limit = True
+
+                if resp.status_code in {400, 403, 404, 429, 500, 503}:
                     if not discovered_added:
                         discovered_added = True
                         live_models = await _list_available_gemini_models(client, api_key, {})
@@ -2110,8 +2310,10 @@ async def _call_gemini_raw(
                             if lm not in candidates:
                                 candidates.append(lm)
                     if idx < len(candidates):
-                        await asyncio.sleep(0.2 if resp.status_code != 404 else 0.0)
+                        await asyncio.sleep(0.15 if resp.status_code in {429, 500, 503} else 0.0)
                         continue
+            if saw_rate_limit:
+                _mark_key_cooldown(api_key, 60.0)
 
         if oauth_token:
             tok_rec = get_user_oauth_tokens(user) or {}
@@ -2124,11 +2326,23 @@ async def _call_gemini_raw(
                 headers = {"Authorization": f"Bearer {oauth_token}"}
                 if gcp_proj:
                     headers["x-goog-user-project"] = gcp_proj
-                ep = f"https://generativelanguage.googleapis.com/v1beta/models/{base_candidates[0]}:generateContent"
-                resp = await client.post(ep, headers=headers, json=payload)
-                last_resp = resp
-                if resp.status_code == 200:
-                    return resp.json(), base_candidates[0]
+                oauth_cands = list(base_candidates)
+                oauth_disc = False
+                oidx = 0
+                while oidx < len(oauth_cands):
+                    cand = oauth_cands[oidx]
+                    oidx += 1
+                    ep = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent"
+                    resp = await client.post(ep, headers=headers, json=payload)
+                    last_resp = resp
+                    if resp.status_code == 200:
+                        return resp.json(), cand
+                    if resp.status_code in {400, 404, 429, 500, 503} and not oauth_disc:
+                        oauth_disc = True
+                        live_models = await _list_available_gemini_models(client, "", headers)
+                        for lm in live_models:
+                            if lm not in oauth_cands:
+                                oauth_cands.append(lm)
 
         err_txt = last_resp.text[:350] if last_resp is not None else "No active Gemini key"
         err_code = last_resp.status_code if last_resp is not None else 502
@@ -2576,7 +2790,7 @@ async def _call_single_provider_with_key(
             return {
                 "systemInstruction": {"parts": [{"text": system_prompt}]},
                 "contents": [{"role": "user", "parts": gp}],
-                "generationConfig": {"temperature": 0.35, "maxOutputTokens": 1800, "responseMimeType": "application/json"},
+                "generationConfig": {"temperature": 0.35, "maxOutputTokens": 2800, "responseMimeType": "application/json"},
             }
 
         try:
@@ -2612,7 +2826,7 @@ async def _call_single_provider_with_key(
                 },
                 json={
                     "model": use_model,
-                    "max_tokens": 1800,
+                    "max_tokens": 2800,
                     "temperature": 0.35,
                     "system": system_prompt,
                     "messages": [{"role": "user", "content": claude_content}],
@@ -2649,7 +2863,7 @@ async def _call_single_provider_with_key(
         payload = {
             "model": use_model,
             "temperature": 0.35,
-            "max_tokens": 1800,
+            "max_tokens": 2800,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": oai_user_content},
@@ -2784,27 +2998,36 @@ async def api_studio_generate(
     lang = req.lang if req.lang in {"hinglish", "hindi", "english"} else "hinglish"
     aspect_ratio = req.aspect_ratio if req.aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else "9:16"
 
+    clamped_target_dur: Optional[float] = (
+        max(5.0, min(60.0, float(req.target_duration)))
+        if req.target_duration is not None
+        else None
+    )
+
     if req.use_base_template:
         spec = json.loads(json.dumps(BASE_STORY_SPEC))
         spec["id"] = run_id
         spec["handle"] = handle
         spec["lang"] = lang
         spec["aspectRatio"] = aspect_ratio
-        spec["duration"] = round(sum(c["srcDuration"] / max(0.25, c.get("speed", 1.0)) for c in spec["clips"]), 2)
+        spec["duration"] = min(60.0, round(sum(c["srcDuration"] / max(0.25, c.get("speed", 1.0)) for c in spec["clips"]), 2))
         provider_used = "base-template"
         model_used = "tampermonkey-v38"
     else:
-        prompt_txt = req.prompt.strip()
-        if len(prompt_txt) < 4 and not req.reference_ids:
-            raise HTTPException(status_code=400, detail="Please enter a story or upload a reference video/image.")
+        story_txt = req.story.strip()
+        instr_txt = req.prompt.strip()
+        if len(story_txt) < 4 and len(instr_txt) < 4 and not req.reference_ids:
+            raise HTTPException(status_code=400, detail="Please paste your story or explain video instructions / upload reference media.")
         if req.provider not in MODEL_CATALOG:
             raise HTTPException(status_code=400, detail="Select a supported model.")
 
+        combined_local_txt = story_txt if len(story_txt) >= 4 else instr_txt
         if req.provider == "zuppo_local" and not req.reference_ids:
             spec = generate_local_story_spec(
-                prompt_txt,
+                combined_local_txt,
+                instructions=instr_txt,
                 lang=lang,
-                target_duration=req.target_duration,
+                target_duration=clamped_target_dur,
                 handle=handle,
                 run_id=run_id,
                 aspect_ratio=aspect_ratio,
@@ -2817,13 +3040,15 @@ async def api_studio_generate(
                 if req.reference_ids
                 else []
             )
-            effective_prompt = prompt_txt or "Clone the attached reference video/image scene style, characters, colors, actions and pacing."
+            effective_story = story_txt or instr_txt or "Clone the attached reference video/image scene style, characters, colors, actions and pacing."
+            effective_instr = instr_txt if story_txt else ("" if not req.reference_ids else instr_txt)
             sys_prompt, user_msg = build_llm_story_prompt(
-                effective_prompt,
+                effective_story,
                 lang,
-                req.target_duration,
+                clamped_target_dur,
                 handle,
                 has_media=bool(media_parts),
+                instructions=effective_instr,
             )
             ai_raw, provider_used, model_used = await call_connected_model(
                 req.provider,
@@ -2836,9 +3061,10 @@ async def api_studio_generate(
             )
             if provider_used == "zuppo_local" or not ai_raw:
                 spec = generate_local_story_spec(
-                    effective_prompt,
+                    effective_story,
+                    instructions=effective_instr,
                     lang=lang,
-                    target_duration=req.target_duration,
+                    target_duration=clamped_target_dur,
                     handle=handle,
                     run_id=run_id,
                     aspect_ratio=aspect_ratio,
@@ -2846,7 +3072,14 @@ async def api_studio_generate(
                 provider_used = "zuppo_local"
                 model_used = "zuppo-story-unlimited"
             else:
-                spec = normalize_and_validate_spec(ai_raw, lang=lang, handle=handle, run_id=run_id, aspect_ratio=aspect_ratio)
+                spec = normalize_and_validate_spec(
+                    ai_raw,
+                    lang=lang,
+                    handle=handle,
+                    run_id=run_id,
+                    aspect_ratio=aspect_ratio,
+                    target_duration=clamped_target_dur,
+                )
 
     compiled_js = compile_runner_js(spec)
 
@@ -2865,7 +3098,7 @@ async def api_studio_generate(
         "beats_count": len(spec["beats"]),
         "provider": provider_used,
         "model": model_used,
-        "prompt": req.prompt.strip()[:1000] if not req.use_base_template else "Default Chaku vs Kulhadi Story",
+        "prompt": (req.story.strip() or req.prompt.strip())[:1000] if not req.use_base_template else "Default Chaku vs Kulhadi Story",
         "owner": user["email"],
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "audio_file": None,
