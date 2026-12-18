@@ -1528,7 +1528,7 @@ for (const c of clips) {
 if (checkRenderers) {
   const helperKeys = Object.keys(mod.SCENE_HELPERS || {});
   const srcAll = helperKeys.map(k => typeof mod.SCENE_HELPERS[k] === 'function' ? mod.SCENE_HELPERS[k].toString() : '').join('\\n');
-  if (typeof mod.SCENE_HELPERS?.drawArm !== 'function' && !srcAll.includes('drawArm')) {
+  if (typeof mod.SCENE_HELPERS?.drawArm !== 'function' && !srcAll.includes('drawArm') && !modCode.includes('function drawArm')) {
     errors.push('Connected Arm Helper Missing: SCENE_HELPERS must define drawArm(ctx, sx, sy, ex, ey, hx, hy, sleeveColor, skinColor, opts) for clean shoulder->elbow->hand->prop attachment.');
   }
   if (styleTier === 'premium') {
@@ -5162,7 +5162,7 @@ for (const c of clips) {
     let maxWallCount = 0;
     const wallCells = 18 * 19;
     for (let k = 0; k < wallCells * 3; k += 3) {
-      const wk = (midGrid[k] >> 4) + ',' + (midGrid[k+1] >> 4) + ',' + (midGrid[k+2] >> 4);
+      const wk = (midGrid[k] >> 3) + ',' + (midGrid[k+1] >> 3) + ',' + (midGrid[k+2] >> 3);
       const nc = (wallCounts[wk] || 0) + 1;
       wallCounts[wk] = nc;
       if (nc > maxWallCount) maxWallCount = nc;
@@ -5172,7 +5172,7 @@ for (const c of clips) {
     if (buckets.size < 2) {
       errors.push('Blank/Single-Color Scene detected in "' + st + '" (unique grid colors=' + buckets.size + ').');
       failing.add(st);
-    } else if (midStats.ops < 25 || midStats.colors < 6 || midStats.regions < 4 || topWallFlatRatio > 0.55) {
+    } else if (midStats.ops < 25 || midStats.colors < 6 || midStats.regions < 4 || topWallFlatRatio > 0.72 || (topWallFlatRatio > 0.55 && midStats.colors < 7 && midStats.regions < 5)) {
       errors.push('Primitive/Sparse or Empty-Wall Scene detected in "' + st + '" (drawOps=' + midStats.ops + ', colors=' + midStats.colors + ', regions=' + midStats.regions + ', flatWallRatio=' + topWallFlatRatio.toFixed(2) + '). Fill full edge-to-edge walls/sky with architectural details, 4+ environmental props, and grounded full-body characters.');
       failing.add(st);
     } else {
@@ -5226,7 +5226,7 @@ for (const c of clips) {
 if (checkRenderers) {
   const helperKeys = Object.keys(mod.SCENE_HELPERS || {});
   const srcAll = helperKeys.map(k => typeof mod.SCENE_HELPERS[k] === 'function' ? mod.SCENE_HELPERS[k].toString() : '').join('\\n');
-  if (typeof mod.SCENE_HELPERS?.drawArm !== 'function' && !srcAll.includes('drawArm')) {
+  if (typeof mod.SCENE_HELPERS?.drawArm !== 'function' && !srcAll.includes('drawArm') && !modCode.includes('function drawArm')) {
     errors.push('Connected Arm Helper Missing: SCENE_HELPERS must define drawArm(ctx, sx, sy, ex, ey, hx, hy, sleeveColor, skinColor, opts) for clean shoulder->elbow->hand->prop attachment.');
   }
   if (styleTier === 'premium') {

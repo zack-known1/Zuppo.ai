@@ -5441,11 +5441,18 @@ async def _call_single_provider_with_key(
                 "temperature": 0.45,
                 "maxOutputTokens": 65536 if is_thinking_model else 16384,
             }
+            eff_tb = int(user.pop("_thinking_budget", 1024)) if user is not None else 1024
             if is_thinking_model and not expect_json:
-                gen_cfg["thinkingConfig"] = {
-                    "thinkingBudget": 4096,
-                    "includeThoughts": False,
-                }
+                if eff_tb > 0:
+                    gen_cfg["thinkingConfig"] = {
+                        "thinkingBudget": eff_tb,
+                        "includeThoughts": False,
+                    }
+                elif "2.5" in use_model:
+                    gen_cfg["thinkingConfig"] = {
+                        "thinkingBudget": 0,
+                        "includeThoughts": False,
+                    }
             if expect_json:
                 gen_cfg["responseMimeType"] = "application/json"
             return {
@@ -6314,6 +6321,7 @@ async def _run_studio_generate_pipeline(
                             plan_text, chars_json, story_json, helpers_only or "{}", batch_miss, handle=handle, style_tier=style_tier,
                         )
                         try:
+                            user["_thinking_budget"] = 0
                             c_res, provider_used, model_used = await call_connected_model(
                                 req.provider, req.model or "", c_sys, c_user, user, expect_json=False,
                             )
@@ -6457,6 +6465,7 @@ async def _run_studio_generate_pipeline(
                             try:
                                 cont_p = provider_used if provider_used in MODEL_CATALOG else run_provider
                                 cont_m = model_used or run_model
+                                user["_thinking_budget"] = 0
                                 c_res, provider_used, model_used = await call_connected_model(
                                     cont_p, cont_m, c_sys, c_user, user, expect_json=False,
                                 )
@@ -6503,12 +6512,14 @@ async def _run_studio_generate_pipeline(
                 repair_attempt += 1
                 failing_sts = list(ver.get("failingSceneTypes") or [])
                 errs_list = list(ver.get("errors") or [])
-                use_surgical = bool(ver.get("extracted") and failing_sts and len(failing_sts) <= 3)
-                pct_rep = 86 + repair_attempt * 3
+                use_surgical = bool(ver.get("extracted") and failing_sts and len(failing_sts) <= 6)
+                if not use_surgical and repair_attempt > 1:
+                    break
+                pct_rep = 85 + repair_attempt * 4
                 await _emit(
                     pct_rep,
                     "repair",
-                    f"Repairing {len(failing_sts)} scene(s) ({repair_attempt}/2)..." if use_surgical else f"Refining scene frames ({repair_attempt}/2)...",
+                    f"Repairing {len(failing_sts)} scene(s) ({repair_attempt}/2)..." if use_surgical else "Refining scene frames...",
                 )
                 try:
                     if use_surgical:
@@ -6519,8 +6530,11 @@ async def _run_studio_generate_pipeline(
                         rep_sys, rep_user = build_natural_repair_prompt(
                             plan_text, script_source, errs_list, handle=handle, style_tier=style_tier,
                         )
+                    rep_p = provider_used if provider_used in MODEL_CATALOG else run_provider
+                    rep_m = model_used or run_model
+                    user["_thinking_budget"] = 0
                     rep_res, provider_used, model_used = await call_connected_model(
-                        req.provider, req.model or "", rep_sys, rep_user, user, expect_json=False,
+                        rep_p, rep_m, rep_sys, rep_user, user, expect_json=False,
                     )
                 except (JobCancelledError, asyncio.CancelledError):
                     raise

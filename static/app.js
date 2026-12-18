@@ -2095,8 +2095,8 @@
     progTimerId = setInterval(() => {
       if (progCurrent < progTarget) {
         progCurrent = Math.min(progTarget, progCurrent + Math.max(0.35, (progTarget - progCurrent) * 0.16));
-      } else if (progCurrent < 97) {
-        progCurrent = Math.min(97, progCurrent + 0.08);
+      } else if (progCurrent < Math.min(92, progTarget + 4)) {
+        progCurrent = Math.min(Math.min(92, progTarget + 4), progCurrent + 0.06);
       }
       _paintCircularRing(progCurrent, null);
     }, 90);
