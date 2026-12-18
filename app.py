@@ -818,55 +818,104 @@ def normalize_gemini_model_name(model_name: str) -> str:
     return clean
 
 
+def _normalize_provider_id(provider: str) -> str:
+    pid = str(provider or "").strip().lower()
+    if pid == "arena":
+        return "openrouter"
+    return pid
+
+
 MODEL_CATALOG: dict[str, dict[str, Any]] = {
     "gemini": {
         "id": "gemini",
-        "name": "Google Gemini",
+        "name": "Gemini (Free Flash / Multimodal)",
         "badge": "Gemini",
         "env_var": "GEMINI_API_KEY",
         "default_base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "models": [
-            "gemini-3.5-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-3.5-pro",
-            "gemini-3.8-flash",
-            "gemini-2.5-flash",
-            "gemini-2.5-pro",
-        ],
-        "key_placeholder": "AIzaSy... (optional — uses server pool if blank)",
+        "models": ["gemini-3.5-flash"],
+        "key_placeholder": "AIzaSy... (free at aistudio.google.com)",
         "supports_custom_base_url": False,
+        "supports_vision": True,
+        "is_free_tier": True,
+        "group": "free",
     },
     "groq": {
         "id": "groq",
-        "name": "Groq (Free Fast Llama)",
+        "name": "Groq (Active Free Models)",
         "badge": "Groq",
         "env_var": "GROQ_API_KEY",
         "default_base_url": "https://api.groq.com/openai/v1",
-        "models": [
-            "llama-3.3-70b-versatile",
-            "meta-llama/llama-4-scout-17b-16e-instruct",
-            "qwen/qwen3-32b",
-            "llama-3.1-8b-instant",
-        ],
+        "models": [],  # Strictly populated from live https://api.groq.com/openai/v1/models (no dead hardcoded IDs)
         "key_placeholder": "gsk_... (free at console.groq.com)",
         "supports_custom_base_url": True,
+        "supports_vision": False,
+        "is_free_tier": True,
+        "group": "free",
     },
-    "arena": {
-        "id": "arena",
-        "name": "OpenRouter / Arena",
+    "openrouter": {
+        "id": "openrouter",
+        "name": "OpenRouter (Live :free Models — DeepSeek/Qwen/Llama)",
         "badge": "OpenRouter",
         "env_var": "OPENROUTER_API_KEY",
         "default_base_url": "https://openrouter.ai/api/v1",
-        "models": [
-            "meta-llama/llama-3.3-70b-instruct:free",
-            "deepseek/deepseek-r1:free",
-            "qwen/qwen-2.5-72b-instruct:free",
-            "google/gemini-3.5-flash",
-            "anthropic/claude-sonnet-4",
-            "openai/gpt-4o",
-        ],
-        "key_placeholder": "sk-or-v1-... (free & paid models)",
+        "models": [],  # Strictly filtered live to pricing.prompt === 0 && pricing.completion === 0
+        "key_placeholder": "sk-or-v1-... (live :free models at openrouter.ai)",
         "supports_custom_base_url": True,
+        "supports_vision": False,
+        "is_free_tier": True,
+        "group": "free",
+    },
+    "cerebras": {
+        "id": "cerebras",
+        "name": "Cerebras (Active Free Tier)",
+        "badge": "Cerebras",
+        "env_var": "CEREBRAS_API_KEY",
+        "default_base_url": "https://api.cerebras.ai/v1",
+        "models": [],
+        "key_placeholder": "csk-... (free tier at cloud.cerebras.ai)",
+        "supports_custom_base_url": True,
+        "supports_vision": False,
+        "is_free_tier": True,
+        "group": "free",
+    },
+    "mistral": {
+        "id": "mistral",
+        "name": "Mistral (Active Free Tier)",
+        "badge": "Mistral",
+        "env_var": "MISTRAL_API_KEY",
+        "default_base_url": "https://api.mistral.ai/v1",
+        "models": [],
+        "key_placeholder": "... (free tier at console.mistral.ai)",
+        "supports_custom_base_url": True,
+        "supports_vision": False,
+        "is_free_tier": True,
+        "group": "free",
+    },
+    "deepseek": {
+        "id": "deepseek",
+        "name": "DeepSeek Official (Paid API Key Required)",
+        "badge": "DeepSeek (Paid)",
+        "env_var": "DEEPSEEK_API_KEY",
+        "default_base_url": "https://api.deepseek.com",
+        "models": ["deepseek-chat", "deepseek-reasoner"],
+        "key_placeholder": "sk-... (Paid BYOK at platform.deepseek.com)",
+        "supports_custom_base_url": True,
+        "supports_vision": False,
+        "is_free_tier": False,
+        "group": "paid",
+    },
+    "claude": {
+        "id": "claude",
+        "name": "Anthropic Claude (Paid API Key Required)",
+        "badge": "Claude (Paid)",
+        "env_var": "ANTHROPIC_API_KEY",
+        "default_base_url": "https://api.anthropic.com",
+        "models": ["claude-sonnet-4-20250514", "claude-3-7-sonnet-20250219", "claude-3-5-haiku-20241022"],
+        "key_placeholder": "sk-ant-... (Paid BYOK at console.anthropic.com)",
+        "supports_custom_base_url": False,
+        "supports_vision": True,
+        "is_free_tier": False,
+        "group": "paid",
     },
     "zuppo_local": {
         "id": "zuppo_local",
@@ -877,46 +926,9 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "models": ["zuppo-story-unlimited"],
         "key_placeholder": "No API key needed — 100% unlimited local compiler",
         "supports_custom_base_url": False,
-    },
-    "claude": {
-        "id": "claude",
-        "name": "Anthropic Claude",
-        "badge": "Claude",
-        "env_var": "ANTHROPIC_API_KEY",
-        "default_base_url": "https://api.anthropic.com",
-        "models": ["claude-sonnet-4-20250514", "claude-3-7-sonnet-20250219", "claude-3-5-haiku-20241022"],
-        "key_placeholder": "sk-ant-...",
-        "supports_custom_base_url": False,
-    },
-    "grok": {
-        "id": "grok",
-        "name": "xAI Grok",
-        "badge": "Grok",
-        "env_var": "XAI_API_KEY",
-        "default_base_url": "https://api.x.ai/v1",
-        "models": ["grok-3", "grok-3-mini", "grok-2-latest"],
-        "key_placeholder": "xai-...",
-        "supports_custom_base_url": True,
-    },
-    "deepseek": {
-        "id": "deepseek",
-        "name": "DeepSeek",
-        "badge": "DeepSeek",
-        "env_var": "DEEPSEEK_API_KEY",
-        "default_base_url": "https://api.deepseek.com",
-        "models": ["deepseek-chat", "deepseek-reasoner"],
-        "key_placeholder": "sk-...",
-        "supports_custom_base_url": True,
-    },
-    "openai": {
-        "id": "openai",
-        "name": "OpenAI",
-        "badge": "OpenAI",
-        "env_var": "OPENAI_API_KEY",
-        "default_base_url": "https://api.openai.com/v1",
-        "models": ["gpt-4o", "gpt-4.1", "o3-mini"],
-        "key_placeholder": "sk-...",
-        "supports_custom_base_url": True,
+        "supports_vision": False,
+        "is_free_tier": True,
+        "group": "local",
     },
 }
 
@@ -986,9 +998,14 @@ def _split_api_keys_blob(raw: Any) -> list[str]:
 
 
 def _get_saved_provider_keys(cfg: dict[str, Any], provider: str) -> list[str]:
+    pid = _normalize_provider_id(provider)
     pools = cfg.get("server_key_pools") or {}
-    saved_keys = _split_api_keys_blob(pools.get(provider))
-    if provider == "gemini" and cfg.get("server_gemini_key"):
+    saved_keys = _split_api_keys_blob(pools.get(pid))
+    if pid == "openrouter" and pools.get("arena"):
+        for k in _split_api_keys_blob(pools.get("arena")):
+            if k not in saved_keys:
+                saved_keys.append(k)
+    if pid == "gemini" and cfg.get("server_gemini_key"):
         for k in _split_api_keys_blob(cfg.get("server_gemini_key")):
             if k not in saved_keys:
                 saved_keys.append(k)
@@ -996,18 +1013,19 @@ def _get_saved_provider_keys(cfg: dict[str, Any], provider: str) -> list[str]:
 
 
 def get_server_key_pool(provider: str) -> list[str]:
-    meta = MODEL_CATALOG.get(provider)
+    pid = _normalize_provider_id(provider)
+    meta = MODEL_CATALOG.get(pid)
     if not meta or not meta["env_var"]:
         return []
     cfg = load_config()
-    raw_items = _get_saved_provider_keys(cfg, provider)
+    raw_items = _get_saved_provider_keys(cfg, pid)
 
     env_single = meta["env_var"]
     for env_name in (f"{env_single}S", env_single):
         if os.environ.get(env_name):
             raw_items.extend(_split_api_keys_blob(os.environ.get(env_name)))
-    if provider == "arena":
-        for env_name in ("ARENA_API_KEYS", "ARENA_API_KEY", "OPENROUTER_API_KEYS", "OPENROUTER_API_KEY"):
+    if pid == "openrouter":
+        for env_name in ("OPENROUTER_API_KEYS", "OPENROUTER_API_KEY", "ARENA_API_KEYS", "ARENA_API_KEY"):
             if os.environ.get(env_name):
                 raw_items.extend(_split_api_keys_blob(os.environ.get(env_name)))
 
@@ -1282,6 +1300,7 @@ def get_user_oauth_tokens(user: Optional[dict[str, Any]]) -> Optional[dict[str, 
 
 
 def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    provider = _normalize_provider_id(provider)
     if provider not in MODEL_CATALOG:
         raise HTTPException(status_code=400, detail=f"Unsupported model provider: {provider}")
     meta = MODEL_CATALOG[provider]
@@ -1300,14 +1319,19 @@ def get_provider_connection(provider: str, user: Optional[dict[str, Any]] = None
     cfg = load_config()
     user_email = (user.get("email") or "").strip().lower() if user else ""
     cfg_user_models = cfg.get("user_models", {})
-    saved = cfg_user_models.get(user_email, {}).get(provider, {}) if user_email else {}
+    um_dict = cfg_user_models.get(user_email, {}) if user_email else {}
+    saved = um_dict.get(provider) or (um_dict.get("arena") if provider == "openrouter" else {}) or {}
     user_key = str(saved.get("api_key") or "").strip()
     pool_keys = get_server_key_pool(provider)
     api_key = user_key or (pool_keys[0] if pool_keys else "")
     base_url = (saved.get("base_url") or meta["default_base_url"]).strip()
-    selected_model = (saved.get("model") or meta["models"][0]).strip()
+    selectable = _get_selectable_models_for_provider(provider, cfg)
+    fallback_m = selectable[0] if selectable else (meta["models"][0] if meta["models"] else "")
+    selected_model = (saved.get("model") or fallback_m).strip()
+    if selectable and selected_model not in selectable:
+        selected_model = selectable[0]
     if provider == "gemini":
-        selected_model = normalize_gemini_model_name(selected_model)
+        selected_model = normalize_gemini_model_name(selected_model or "gemini-3.5-flash")
 
     oauth_tok = get_user_oauth_tokens(user) if provider == "gemini" else None
     has_google_oauth = bool(
@@ -1412,11 +1436,17 @@ class AdminGeminiKeyReq(BaseModel):
 class AdminKeyPoolsReq(BaseModel):
     gemini: str = Field("", max_length=8000)
     groq: str = Field("", max_length=8000)
-    arena: str = Field("", max_length=8000)
+    openrouter: str = Field("", max_length=8000)
+    cerebras: str = Field("", max_length=8000)
+    mistral: str = Field("", max_length=8000)
     deepseek: str = Field("", max_length=8000)
-    openai: str = Field("", max_length=8000)
-    grok: str = Field("", max_length=8000)
     claude: str = Field("", max_length=8000)
+    arena: str = Field("", max_length=8000)
+
+
+class AdminRefreshModelsReq(BaseModel):
+    provider: Optional[str] = None
+    test_models: bool = True
 class ConnectModelReq(BaseModel):
     provider: str
     model: Optional[str] = None
@@ -2159,19 +2189,25 @@ async def admin_page(request: Request):
         <div class="msg" id="gemStatusMsg">Checking pool status...</div>
         <div class="row">
           <select id="poolProviderSelect" style="background:#090d18;color:#f8fafc;border:1px solid rgba(148,163,184,0.28);border-radius:9px;padding:8px 10px;font-size:12.5px;">
-            <option value="gemini">Google Gemini Keys</option>
-            <option value="groq">Groq Keys (Free Fast Llama)</option>
-            <option value="arena">OpenRouter / Arena Keys (:free)</option>
-            <option value="deepseek">DeepSeek Keys</option>
-            <option value="openai">OpenAI Keys</option>
-            <option value="grok">xAI Grok Keys</option>
-            <option value="claude">Anthropic Claude Keys</option>
+            <option value="gemini">Google Gemini (Free Flash / Multimodal)</option>
+            <option value="groq">Groq — console.groq.com (Active Free Models)</option>
+            <option value="openrouter">OpenRouter — openrouter.ai (Live :free Models)</option>
+            <option value="cerebras">Cerebras (Active Free Tier)</option>
+            <option value="mistral">Mistral (Active Free Tier)</option>
+            <option value="deepseek">DeepSeek Official (Paid API Key Required)</option>
+            <option value="claude">Anthropic Claude (Paid API Key Required)</option>
           </select>
           <button class="btn green" id="savePoolKeyBtn" type="button">+ Add Keys</button>
+          <button class="btn sec sm" id="refreshModelsBtn" type="button">🔄 Refresh Active Models</button>
+          <label style="font-size:11.5px;color:#cbd5e1;display:inline-flex;align-items:center;gap:4px;">
+            <input type="checkbox" id="testModelsChk" checked /> Test Model
+          </label>
           <button class="btn danger sm" id="clearPoolKeyBtn" type="button">Clear Provider</button>
         </div>
+        <p class="sub" style="margin:6px 0 4px;color:#fbbf24;">Note: <strong>Groq</strong> (<code>console.groq.com</code>, keys starting <code>gsk_</code>) is completely separate from xAI Grok (<code>api.x.ai</code>). Arena.ai is not used as a backend provider.</p>
         <textarea id="serverPoolInput" rows="2" placeholder="Paste 1 or multiple API keys to add (existing keys stay preserved)..." style="width:100%;background:#090d18;border:1px solid rgba(148,163,184,0.28);color:#f8fafc;border-radius:9px;padding:8px 10px;font-size:12px;font-family:ui-monospace,monospace;"></textarea>
         <div id="savedPoolKeysWrap" class="key-card-list"></div>
+        <div id="discoveredModelsWrap" style="margin-top:10px;padding:9px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.2);border-radius:9px;"></div>
       </section>
     </div>
 
@@ -2247,7 +2283,42 @@ async def admin_page(request: Request):
     }
 
     let latestPoolsRecords = {};
+    let latestDiscoveredModels = {};
+    function renderDiscoveredModelsPanel() {
+      const box = $('discoveredModelsWrap');
+      if (!box) return;
+      const pid = $('poolProviderSelect').value;
+      const entry = latestDiscoveredModels[pid] || {};
+      const models = entry.models || [];
+      box.innerHTML = '';
+      const hdr = document.createElement('div');
+      hdr.style.cssText = 'font-size:11.5px;font-weight:700;color:#cbd5e1;margin-bottom:6px;display:flex;justify-content:space-between;';
+      hdr.innerHTML = `<span>Live Discovered Models (${pid.toUpperCase()})</span><span style="color:#64748b;font-weight:500;">${entry.updated_at ? 'Updated ' + entry.updated_at.slice(0, 16) : 'Click Refresh Active Models'}</span>`;
+      box.appendChild(hdr);
+      if (!models.length) {
+        const empty = document.createElement('div');
+        empty.style.cssText = 'font-size:11px;color:#64748b;';
+        empty.textContent = 'No models cached yet — add an API key or click Refresh Active Models.';
+        box.appendChild(empty);
+        return;
+      }
+      const chips = document.createElement('div');
+      chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
+      models.forEach(m => {
+        const pill = document.createElement('span');
+        const st = m.status || 'Active';
+        const cls = (st.includes('Active')) ? 'ok' : (st.includes('Quota') || st.includes('Paid') ? 'locked' : 'revoked');
+        pill.className = 'pill ' + cls;
+        pill.style.cssText = 'font-size:10.5px;padding:3px 7px;';
+        pill.textContent = `${m.id} • ${st}`;
+        if (m.error) pill.title = m.error;
+        chips.appendChild(pill);
+      });
+      box.appendChild(chips);
+    }
+
     function renderSavedPoolChips() {
+      renderDiscoveredModelsPanel();
       const wrap = $('savedPoolKeysWrap');
       if (!wrap) return;
       const pid = $('poolProviderSelect').value;
@@ -2713,6 +2784,7 @@ async def admin_page(request: Request):
       $('passCount').textContent = data.passes.length;
       const pc = data.pool_counts || {};
       latestPoolsRecords = data.pool_key_records || data.pool_keys_masked || {};
+      latestDiscoveredModels = data.discovered_models || {};
       renderSavedPoolChips();
       const poolSummary = Object.entries(pc).filter(([,v]) => v > 0).map(([k,v]) => `${k.toUpperCase()}: ${v} key(s)`).join(' • ');
       $('gemStatusMsg').textContent = poolSummary
@@ -2778,18 +2850,43 @@ async def admin_page(request: Request):
       const keys = $('serverPoolInput').value.trim();
       if (!keys) return;
       try {
-        await api('/api/admin/key-pools', {
+        const res = await api('/api/admin/key-pools', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ [pid]: keys })
         });
         $('serverPoolInput').value = '';
-        showMsg(`✓ Saved ${pid.toUpperCase()} server key pool.`, 'ok');
+        const cnt = (res.discovered && res.discovered.active_count != null) ? ` (${res.discovered.active_count} active model(s))` : '';
+        showMsg(`✓ Saved ${pid.toUpperCase()} server key pool${cnt}.`, 'ok');
         await loadAll();
       } catch (e) {
         alert(e.message);
       }
     };
+
+    if ($('refreshModelsBtn')) {
+      $('refreshModelsBtn').onclick = async () => {
+        const pid = $('poolProviderSelect').value;
+        const testModels = Boolean($('testModelsChk') && $('testModelsChk').checked);
+        $('refreshModelsBtn').disabled = true;
+        $('refreshModelsBtn').textContent = 'Refreshing...';
+        try {
+          const r = await api('/api/admin/refresh-models', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ provider: pid, test_models: testModels })
+          });
+          const res = (r.results && r.results[pid]) || {};
+          showMsg(`✓ Refreshed ${pid.toUpperCase()}: ${res.active_count || 0} active, ${res.quota_count || 0} quota/paid, ${res.unavailable_count || 0} unavailable.`, 'ok');
+          await loadAll();
+        } catch (e) {
+          showMsg('✕ Refresh failed: ' + e.message, 'err');
+        } finally {
+          $('refreshModelsBtn').disabled = false;
+          $('refreshModelsBtn').textContent = '🔄 Refresh Active Models';
+        }
+      };
+    }
 
     $('resetAllPoolStatsBtn').onclick = async () => {
       const pid = $('poolProviderSelect').value;
@@ -3015,7 +3112,7 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
     pool_counts: dict[str, int] = {}
     pool_keys_masked: dict[str, list[dict[str, Any]]] = {}
     pool_key_records: dict[str, list[dict[str, Any]]] = {}
-    for pid in ("gemini", "groq", "arena", "deepseek", "openai", "grok", "claude"):
+    for pid in ("gemini", "groq", "openrouter", "cerebras", "mistral", "deepseek", "claude"):
         recs = _sync_and_get_pool_records(pid, save_if_changed=False)
         pool_counts[pid] = len(recs)
         clean_recs = [{k: v for k, v in r.items() if k != "_raw_key"} for r in recs]
@@ -3033,7 +3130,7 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
         pool_keys_masked[pid] = entries
 
     raw_pools = {}
-    for pid in ("gemini", "groq", "arena", "deepseek", "openai", "grok", "claude"):
+    for pid in ("gemini", "groq", "openrouter", "cerebras", "mistral", "deepseek", "claude"):
         saved_keys = _get_saved_provider_keys(cfg, pid)
         if saved_keys:
             raw_pools[pid] = saved_keys
@@ -3051,6 +3148,7 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
         "pool_keys_masked": pool_keys_masked,
         "pool_key_records": pool_key_records,
         "key_pool_meta": cfg.get("key_pool_meta") or {},
+        "discovered_models": cfg.get("discovered_models") or {},
         "raw_pools": raw_pools,
         "storage_mode": storage_mode,
         "gemini_env_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GEMINI_API_KEYS", "").strip()),
@@ -3333,12 +3431,18 @@ async def api_admin_set_key_pools(req: AdminKeyPoolsReq, _admin: dict = Depends(
     cfg = load_config()
     pools = cfg.setdefault("server_key_pools", {})
     payload = req.model_dump()
-    for pid, raw_val in payload.items():
+    updated_pids: list[str] = []
+    for raw_pid, raw_val in payload.items():
+        pid = _normalize_provider_id(raw_pid)
+        if pid not in MODEL_CATALOG:
+            continue
         val = str(raw_val or "").strip()
         if not val:
             continue
         if val == "__CLEAR__":
             pools.pop(pid, None)
+            if raw_pid == "arena" or pid == "openrouter":
+                pools.pop("arena", None)
             if pid == "gemini":
                 cfg.pop("server_gemini_key", None)
         else:
@@ -3346,23 +3450,51 @@ async def api_admin_set_key_pools(req: AdminKeyPoolsReq, _admin: dict = Depends(
             if not new_keys:
                 raise HTTPException(status_code=400, detail=f"No valid keys provided for {pid}.")
             # Merge with existing saved keys so previously added admin keys are NEVER wiped automatically
-            existing_keys = _split_api_keys_blob(pools.get(pid))
-            if pid == "gemini" and cfg.get("server_gemini_key"):
-                for k in _split_api_keys_blob(cfg.get("server_gemini_key")):
-                    if k not in existing_keys:
-                        existing_keys.append(k)
+            existing_keys = _get_saved_provider_keys(cfg, pid)
             merged = list(existing_keys)
             for k in new_keys:
                 if k not in merged:
                     merged.append(k)
             pools[pid] = merged
+            if pid == "openrouter":
+                pools.pop("arena", None)
             if pid == "gemini":
                 cfg["server_gemini_key"] = merged[0]
+            updated_pids.append(pid)
     save_config(cfg)
+    discovered_summary = None
+    for pid in updated_pids:
+        try:
+            k_list = get_server_key_pool(pid)
+            if k_list:
+                discovered_summary = await discover_provider_models(pid, k_list[0], test_models=True)
+        except Exception:
+            pass
     return {
         "ok": True,
-        "pool_counts": {p: len(get_server_key_pool(p)) for p in ("gemini", "groq", "arena", "deepseek", "openai", "grok", "claude")},
+        "discovered": discovered_summary,
+        "pool_counts": {p: len(get_server_key_pool(p)) for p in ("gemini", "groq", "openrouter", "cerebras", "mistral", "deepseek", "claude")},
     }
+
+
+@app.post("/api/admin/refresh-models")
+async def api_admin_refresh_models(req: AdminRefreshModelsReq, _admin: dict = Depends(require_admin)):
+    """Fetch live /models from configured provider(s), optionally run 1-token health tests, and persist active models."""
+    targets = (
+        [_normalize_provider_id(req.provider)]
+        if req.provider
+        else ["gemini", "groq", "openrouter", "cerebras", "mistral", "deepseek", "claude"]
+    )
+    results: dict[str, Any] = {}
+    for pid in targets:
+        if pid not in MODEL_CATALOG or pid == "zuppo_local":
+            continue
+        keys = get_server_key_pool(pid)
+        api_key = keys[0] if keys else ""
+        if not api_key and pid != "openrouter":
+            continue
+        results[pid] = await discover_provider_models(pid, api_key, test_models=bool(req.test_models))
+    return {"ok": True, "results": results}
 
 
 @app.post("/api/admin/key-pools/remove")
@@ -3537,7 +3669,226 @@ async def api_admin_set_gemini_key(req: AdminGeminiKeyReq, _admin: dict = Depend
     cfg["server_gemini_key"] = merged[0]
     pools["gemini"] = merged
     save_config(cfg)
+    try:
+        await discover_provider_models("gemini", merged[0], test_models=True)
+    except Exception:
+        pass
     return {"ok": True, "configured": True, "count": len(merged)}
+
+
+_AUDIO_OR_GUARD_KW = ("whisper", "tts", "guard", "safeguard", "prompt-guard", "playai", "orpheus", "embed", "ocr", "moderation", "voxtral", "transcribe", "imagen", "veo", "aqa", "robotics", "computer-use")
+
+
+def _is_model_not_found_error(status_code: int, err_text: str) -> bool:
+    if status_code == 404:
+        return True
+    low = (err_text or "").lower()
+    return any(
+        k in low
+        for k in (
+            "model_not_found",
+            "model does not exist",
+            "not found",
+            "unknown model",
+            "invalid model",
+            "is not supported",
+            "does not have access to",
+            "decommissioned",
+            "no longer available",
+        )
+    )
+
+
+def _mark_model_status(provider: str, model_id: str, status: str, error_msg: str = "") -> None:
+    pid = _normalize_provider_id(provider)
+    if not pid or not model_id:
+        return
+    with _STORE_LOCK:
+        cfg = load_config()
+        dm = cfg.setdefault("discovered_models", {}).setdefault(pid, {"updated_at": datetime.now().isoformat(timespec="seconds"), "models": []})
+        models_list = list(dm.get("models") or [])
+        found = False
+        for entry in models_list:
+            if isinstance(entry, dict) and entry.get("id") == model_id:
+                entry["status"] = status
+                entry["health_checked"] = True
+                entry["error"] = error_msg[:200]
+                found = True
+                break
+        if not found:
+            models_list.append({"id": model_id, "status": status, "health_checked": True, "error": error_msg[:200]})
+        dm["models"] = models_list
+        dm["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        save_config(cfg)
+
+
+def _get_selectable_models_for_provider(provider: str, cfg: Optional[dict[str, Any]] = None) -> list[str]:
+    pid = _normalize_provider_id(provider)
+    meta = MODEL_CATALOG.get(pid) or {}
+    cfg_obj = cfg if cfg is not None else load_config()
+    disc = (cfg_obj.get("discovered_models") or {}).get(pid) or {}
+    disc_entries = disc.get("models") or []
+    active_ids: list[str] = []
+    if disc_entries:
+        for e in disc_entries:
+            if not isinstance(e, dict) or not e.get("id"):
+                continue
+            st = str(e.get("status") or "")
+            if st in {"Unavailable", "Quota/Paid Required"}:
+                continue
+            if pid == "groq" and str(e.get("id")).strip().lower() == "llama-3.1-8b-instant":
+                # Keep only if actually verified active by live test or Groq API discovery
+                if not e.get("health_checked") and not st.startswith("Active"):
+                    continue
+            active_ids.append(str(e["id"]))
+        if active_ids:
+            return active_ids
+    return list(meta.get("models") or [])
+
+
+async def discover_provider_models(
+    provider: str,
+    api_key: str = "",
+    *,
+    base_url: str = "",
+    test_models: bool = True,
+) -> dict[str, Any]:
+    """Fetch live /models from provider API, optionally verify with 1-token check, and store active list cleanly."""
+    pid = _normalize_provider_id(provider)
+    if pid not in MODEL_CATALOG or pid == "zuppo_local":
+        return {"provider": pid, "models": [], "active_count": 0, "quota_count": 0, "unavailable_count": 0}
+    meta = MODEL_CATALOG[pid]
+    eff_base = (base_url or meta["default_base_url"]).rstrip("/")
+    discovered: list[dict[str, Any]] = []
+
+    async with httpx.AsyncClient(timeout=25.0) as client:
+        if pid == "gemini":
+            raw_ids = await _list_available_gemini_models(client, api_key, {}, force_refresh=True) if api_key else list(meta["models"])
+            # Order Flash/Flash-Lite models first, keep Pro models clearly flagged/tested
+            for idx_m, mid in enumerate(raw_ids[:16]):
+                st = "Active"
+                err_txt = ""
+                checked = False
+                if test_models and api_key and idx_m < 8:
+                    checked = True
+                    ep = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent"
+                    try:
+                        pr = await _gemini_http_request(
+                            client,
+                            "POST",
+                            ep,
+                            api_key=api_key,
+                            json_body={"contents": [{"role": "user", "parts": [{"text": "OK"}]}], "generationConfig": {"maxOutputTokens": 4}},
+                            timeout=12.0,
+                        )
+                        if pr.status_code == 200:
+                            st = "Active (Free OK)"
+                        elif _is_quota_limit_error(pr.status_code, pr.text) or pr.status_code in {402, 403}:
+                            st = "Quota/Paid Required"
+                            err_txt = _format_gemini_error(pr.status_code, pr.text)[:180]
+                        elif _is_model_not_found_error(pr.status_code, pr.text):
+                            st = "Unavailable"
+                            err_txt = _format_gemini_error(pr.status_code, pr.text)[:180]
+                    except Exception as exc:
+                        st = "Unverified"
+                        err_txt = str(exc)[:120]
+                elif "pro" in mid.lower() and not api_key:
+                    st = "Quota/Paid Required"
+                discovered.append({"id": mid, "status": st, "health_checked": checked, "error": err_txt})
+
+        elif pid in {"groq", "openrouter", "cerebras", "mistral"}:
+            hdrs: dict[str, str] = {}
+            if api_key:
+                hdrs["Authorization"] = f"Bearer {api_key}"
+            if pid == "openrouter":
+                hdrs["HTTP-Referer"] = "https://zuppo.studio"
+                hdrs["X-Title"] = "Zuppo AI Studio"
+            candidate_rows: list[str] = []
+            try:
+                mr = await client.get(f"{eff_base}/models", headers=hdrs, timeout=20.0)
+                if mr.status_code == 200:
+                    data_arr = (mr.json() or {}).get("data") or []
+                    if pid == "openrouter":
+                        free_ids: list[str] = []
+                        for item in data_arr:
+                            if not isinstance(item, dict) or not item.get("id"):
+                                continue
+                            pricing = item.get("pricing") or {}
+                            try:
+                                p_in = float(pricing.get("prompt", 1))
+                                p_out = float(pricing.get("completion", 1))
+                            except Exception:
+                                continue
+                            if p_in == 0.0 and p_out == 0.0:
+                                mid_str = str(item["id"]).strip()
+                                if not any(bad in mid_str.lower() for bad in _AUDIO_OR_GUARD_KW):
+                                    free_ids.append(mid_str)
+                        pref_or = ("deepseek", "qwen", "llama", "gemma", "mistral")
+                        candidate_rows = sorted(
+                            free_ids,
+                            key=lambda x: (0 if any(p in x.lower() for p in pref_or) else 1, x.lower()),
+                        )[:24]
+                    else:
+                        raw_oai = [
+                            str(item["id"]).strip()
+                            for item in data_arr
+                            if isinstance(item, dict) and item.get("id")
+                            and not any(bad in str(item["id"]).lower() for bad in _AUDIO_OR_GUARD_KW)
+                        ]
+                        pref_groq = ("llama-3.3-70b-versatile", "meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3-32b")
+                        candidate_rows = [m for m in pref_groq if m in raw_oai] + [m for m in raw_oai if m not in pref_groq]
+                        candidate_rows = candidate_rows[:20]
+            except Exception:
+                candidate_rows = []
+
+            for idx_m, mid in enumerate(candidate_rows):
+                st = "Active"
+                err_txt = ""
+                checked = False
+                if test_models and api_key and idx_m < 5:
+                    checked = True
+                    try:
+                        cr = await client.post(
+                            f"{eff_base}/chat/completions",
+                            headers={**hdrs, "Content-Type": "application/json"},
+                            json={"model": mid, "max_tokens": 5, "messages": [{"role": "user", "content": "OK"}]},
+                            timeout=12.0,
+                        )
+                        if cr.status_code == 200:
+                            st = "Active (Free OK)"
+                        elif _is_model_not_found_error(cr.status_code, cr.text):
+                            st = "Unavailable"
+                            err_txt = cr.text[:160]
+                        elif cr.status_code in {402, 403} or _is_quota_limit_error(cr.status_code, cr.text):
+                            st = "Quota/Paid Required"
+                            err_txt = cr.text[:160]
+                    except Exception as exc:
+                        st = "Active"
+                        err_txt = str(exc)[:100]
+                discovered.append({"id": mid, "status": st, "health_checked": checked, "error": err_txt})
+        else:
+            for mid in meta["models"]:
+                discovered.append({"id": mid, "status": "Active (Paid BYOK)", "health_checked": False, "error": ""})
+
+    if pid == "gemini" and not discovered:
+        discovered = [{"id": "gemini-3.5-flash", "status": "Active", "health_checked": False, "error": ""}]
+
+    with _STORE_LOCK:
+        cfg = load_config()
+        dm = cfg.setdefault("discovered_models", {})
+        dm[pid] = {
+            "updated_at": datetime.now().isoformat(timespec="seconds"),
+            "models": discovered,
+        }
+        save_config(cfg)
+
+    return {
+        "provider": pid,
+        "models": discovered,
+        "active_count": sum(1 for m in discovered if str(m.get("status", "")).startswith("Active")),
+        "quota_count": sum(1 for m in discovered if "Quota" in str(m.get("status", "")) or "Paid" in str(m.get("status", ""))),
+        "unavailable_count": sum(1 for m in discovered if m.get("status") == "Unavailable"),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -3547,6 +3898,7 @@ async def api_admin_set_gemini_key(req: AdminGeminiKeyReq, _admin: dict = Depend
 async def api_models_catalog(user: dict = Depends(require_verified_access), response: Response = None):
     if response is not None:
         response.headers["Cache-Control"] = "no-store, private"
+    cfg = load_config()
     items = []
     for pid, meta in MODEL_CATALOG.items():
         conn = get_provider_connection(pid, user)
@@ -3561,11 +3913,15 @@ async def api_models_catalog(user: dict = Depends(require_verified_access), resp
             hint = f"Your Key ({mask_key(conn['api_key'])})"
         else:
             hint = ""
+        live_models = meta["models"] if pid == "zuppo_local" else _get_selectable_models_for_provider(pid, cfg)
         items.append({
             "id": pid,
             "name": meta["name"],
             "badge": meta["badge"],
-            "models": meta["models"],
+            "models": live_models,
+            "is_free_tier": bool(meta.get("is_free_tier", True)),
+            "supports_vision": bool(meta.get("supports_vision", False)),
+            "group": str(meta.get("group") or ("free" if meta.get("is_free_tier", True) else "paid")),
             "key_placeholder": meta["key_placeholder"],
             "supports_custom_base_url": meta["supports_custom_base_url"],
             "default_base_url": meta["default_base_url"],
@@ -3579,6 +3935,7 @@ async def api_models_catalog(user: dict = Depends(require_verified_access), resp
 
 
 async def verify_provider_connection(provider: str, api_key: str, model: str, base_url: str) -> str:
+    provider = _normalize_provider_id(provider)
     async with httpx.AsyncClient(timeout=20.0) as client:
         if provider == "gemini":
             resp = await _gemini_http_request(
@@ -3603,13 +3960,13 @@ async def verify_provider_connection(provider: str, api_key: str, model: str, ba
 
         url = f"{base_url.rstrip('/')}/models"
         headers = {"Authorization": f"Bearer {api_key}"}
-        if provider == "arena":
+        if provider == "openrouter":
             headers["HTTP-Referer"] = "https://zuppo.studio"
             headers["X-Title"] = "Zuppo AI Studio"
         resp = await client.get(url, headers=headers)
         if resp.status_code in (401, 403):
             raise HTTPException(status_code=400, detail=f"{MODEL_CATALOG[provider]['name']} auth failed ({resp.status_code}): {resp.text[:250]}")
-        if resp.status_code >= 400:
+        if resp.status_code >= 400 and model:
             comp = await client.post(
                 f"{base_url.rstrip('/')}/chat/completions",
                 headers=headers,
@@ -3617,33 +3974,41 @@ async def verify_provider_connection(provider: str, api_key: str, model: str, ba
             )
             if comp.status_code >= 400:
                 raise HTTPException(status_code=400, detail=f"{MODEL_CATALOG[provider]['name']} error ({comp.status_code}): {comp.text[:250]}")
-        return f"Connected to {MODEL_CATALOG[provider]['name']} ({model})"
+        return f"Connected to {MODEL_CATALOG[provider]['name']}" + (f" ({model})" if model else "")
 
 
 @app.post("/api/models/connect")
 async def api_connect_model(req: ConnectModelReq, user: dict = Depends(require_verified_access)):
-    if req.provider not in MODEL_CATALOG:
+    pid = _normalize_provider_id(req.provider)
+    if pid not in MODEL_CATALOG:
         raise HTTPException(status_code=400, detail="Invalid model provider.")
-    meta = MODEL_CATALOG[req.provider]
-    existing = get_provider_connection(req.provider, user)
+    meta = MODEL_CATALOG[pid]
+    existing = get_provider_connection(pid, user)
     saved_key = existing["api_key"] if existing["source"] == "saved" else ""
     api_key = (req.api_key or "").strip() or saved_key
     if not api_key:
         raise HTTPException(status_code=400, detail=f"Please enter an API key for {meta['name']}.")
 
-    model = (req.model or existing["model"] or meta["models"][0]).strip()
-    if req.provider == "gemini":
+    model = (req.model or existing["model"] or (meta["models"][0] if meta["models"] else "")).strip()
+    if pid == "gemini":
         model = normalize_gemini_model_name(model)
     base_url = (req.base_url or existing["base_url"] or meta["default_base_url"]).strip()
 
-    msg = await verify_provider_connection(req.provider, api_key, model, base_url)
+    msg = await verify_provider_connection(pid, api_key, model, base_url)
+    try:
+        disc = await discover_provider_models(pid, api_key, base_url=base_url, test_models=True)
+        active_m = [m["id"] for m in (disc.get("models") or []) if str(m.get("status", "")).startswith("Active")]
+        if active_m and model not in active_m:
+            model = active_m[0]
+    except Exception:
+        pass
 
     cfg = load_config()
     user_email = (user.get("email") or "").strip().lower()
     if not user_email:
         raise HTTPException(status_code=401, detail="User session invalid.")
     user_models = cfg.setdefault("user_models", {}).setdefault(user_email, {})
-    user_models[req.provider] = {
+    user_models[pid] = {
         "api_key": api_key,
         "model": model,
         "base_url": base_url,
@@ -3652,7 +4017,7 @@ async def api_connect_model(req: ConnectModelReq, user: dict = Depends(require_v
 
     return {
         "ok": True,
-        "provider": req.provider,
+        "provider": pid,
         "model": model,
         "base_url": base_url,
         "connected": True,
@@ -4297,6 +4662,7 @@ async def _call_gemini_raw(
                 if resp is not None:
                     err_low = (resp.text or "").lower()
                     if resp.status_code == 404 or (resp.status_code == 400 and any(k in err_low for k in ("not found", "is not supported", "unknown model", "invalid model"))):
+                        _mark_model_status("gemini", requested_model, "Unavailable", resp.text)
                         last_live_models = await _list_available_gemini_models(client, api_key, {})
                         models_note = f" | Active ListModels on key: {', '.join(last_live_models[:12])}" if last_live_models else ""
                         raise HTTPException(
@@ -4304,6 +4670,8 @@ async def _call_gemini_raw(
                             detail=f"Gemini API ({requested_model}) {_format_gemini_error(resp.status_code, resp.text)}{models_note}",
                         )
                     if _is_quota_limit_error(resp.status_code, resp.text) or resp.status_code in {401, 403}:
+                        if "limit: 0" in err_low or "limit:0" in err_low or ("pro" in requested_model.lower() and resp.status_code in {429, 403}):
+                            _mark_model_status("gemini", requested_model, "Quota/Paid Required", resp.text)
                         if is_user_key:
                             user_key_failed_quota = True
                             user["_user_key_exhausted"] = True
@@ -5149,7 +5517,7 @@ async def _call_single_provider_with_key(
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
-        if provider == "arena":
+        if provider == "openrouter":
             headers["HTTP-Referer"] = "https://zuppo.studio"
             headers["X-Title"] = "Zuppo AI Studio"
 
@@ -5165,10 +5533,13 @@ async def _call_single_provider_with_key(
             if img_blocks:
                 oai_user_content = [{"type": "text", "text": user_msg}, *img_blocks]
 
+        # Lower free-tier TPM/payload caps on Groq / OpenRouter / Cerebras / Mistral
+        is_free_oai = provider in {"groq", "openrouter", "cerebras", "mistral"}
+        max_tok = 8192 if is_free_oai else 16384
         payload: dict[str, Any] = {
             "model": use_model,
             "temperature": 0.35,
-            "max_tokens": 16384,
+            "max_tokens": max_tok,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": oai_user_content},
@@ -5180,10 +5551,17 @@ async def _call_single_provider_with_key(
         if resp.status_code == 400 and expect_json and "response_format" in resp.text:
             payload.pop("response_format", None)
             resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+        if resp.status_code in {400, 413} and any(k in resp.text.lower() for k in ("max_tokens", "payload", "too large", "context", "token")):
+            payload["max_tokens"] = 4096
+            resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
         if resp.status_code != 200:
-            if resp.status_code in {401, 402, 403, 429, 503}:
+            if _is_model_not_found_error(resp.status_code, resp.text):
+                _mark_model_status(provider, use_model, "Unavailable", resp.text)
+            elif resp.status_code in {401, 402, 403, 429, 503}:
                 _mark_key_cooldown(api_key, 60.0)
-            raise HTTPException(status_code=resp.status_code, detail=f"{MODEL_CATALOG[provider]['name']} error: {resp.text[:350]}")
+            raise HTTPException(status_code=resp.status_code, detail=f"{MODEL_CATALOG[provider]['name']} error ({resp.status_code}): {_redact_secrets(resp.text)}")
+        if (user.get("_record_usage", True)):
+            _record_pool_key_usage(provider, api_key, tokens_est=max(1, len(user_msg) // 4))
         data = resp.json()
         text = data["choices"][0]["message"]["content"]
         if not expect_json:
@@ -5201,9 +5579,14 @@ async def call_connected_model(
     reference_ids: Optional[list[str]] = None,
     expect_json: bool = True,
 ) -> tuple[dict[str, Any], str, str]:
-    """Run user's own API key FIRST, then rotate Admin's key pool; surface exact errors (no silent Zero-API fallback)."""
+    """Run user's own API key FIRST, then rotate Admin's key pool & fallback active models/providers seamlessly."""
+    provider = _normalize_provider_id(provider)
     media_list = media_parts or []
+    free_cascade = ["gemini", "groq", "openrouter", "cerebras", "mistral"]
     cascade_order = [provider]
+    for fp in free_cascade:
+        if fp != provider and get_provider_connection(fp, user).get("connected"):
+            cascade_order.append(fp)
 
     last_err: Optional[Exception] = None
     tried_any_key = False
@@ -5211,17 +5594,24 @@ async def call_connected_model(
         if pid == "zuppo_local":
             continue
         conn = get_provider_connection(pid, user)
-        use_model = (model.strip() if pid == provider and model else conn["model"]).strip()
+        req_model = (model.strip() if pid == provider and model else conn["model"]).strip()
         if pid == "gemini":
-            use_model = normalize_gemini_model_name(use_model)
+            req_model = normalize_gemini_model_name(req_model)
+        selectable_models = _get_selectable_models_for_provider(pid)
+        candidate_models: list[str] = []
+        if req_model:
+            candidate_models.append(req_model)
+        for sm in selectable_models:
+            if sm and sm not in candidate_models:
+                candidate_models.append(sm)
+        if not candidate_models and MODEL_CATALOG[pid]["models"]:
+            candidate_models.append(MODEL_CATALOG[pid]["models"][0])
         base_url = conn["base_url"].rstrip("/")
 
         user_own_key = str(conn.get("user_api_key") or "").strip()
         keys_to_try: list[str] = []
-        # Priority 1: User's own private API key FIRST (unless already cooling down for quota)
         if user_own_key and _KEY_COOLDOWNS.get(_key_id_for_key(user_own_key), 0) <= time.time():
             keys_to_try.append(user_own_key)
-        # Priority 2: Admin's server key pool (ordered by priority & remaining quota)
         admin_keys = _ordered_pool_keys(pid)
         for pk in admin_keys:
             if pk not in keys_to_try:
@@ -5232,53 +5622,74 @@ async def call_connected_model(
             await _emit_admin_api_switch_notice(user)
 
         if not keys_to_try and not (pid == "gemini" and conn.get("google_oauth_token")):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Model config error: {MODEL_CATALOG[pid]['name']} has no configured API key. Add your key in ⚙ API Keys / Models or ask admin to configure the server pool.",
-            )
-
-        if not keys_to_try and pid == "gemini" and conn.get("google_oauth_token"):
-            tried_any_key = True
-            raw, used_m = await _call_single_provider_with_key(
-                pid, "", use_model, base_url, system_prompt, user_msg, user, media_list, reference_ids, expect_json=expect_json
-            )
-            return raw, pid, used_m
-
-        user_key_failed_here = False
-        for k_idx, api_key in enumerate(keys_to_try):
-            _check_job_not_cancelled()
-            tried_any_key = True
-            is_uk = bool(user_own_key and api_key == user_own_key)
-            has_next = k_idx + 1 < len(keys_to_try)
-            if not is_uk and (user_key_failed_here or user.get("_user_key_exhausted")) and pid == "gemini":
-                await _emit_admin_api_switch_notice(user)
-            try:
-                raw, used_m = await _call_single_provider_with_key(
-                    pid,
-                    api_key,
-                    use_model,
-                    base_url,
-                    system_prompt,
-                    user_msg,
-                    user,
-                    media_list,
-                    reference_ids,
-                    expect_json=expect_json,
-                    has_remaining_fallback_keys=has_next,
+            if pid == provider and len(cascade_order) == 1:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Model config error: {MODEL_CATALOG[pid]['name']} has no configured API key. Add your key in ⚙ API Keys / Models or ask admin to configure the server pool.",
                 )
-                return raw, pid, used_m
-            except (JobCancelledError, asyncio.CancelledError):
-                raise
-            except (HTTPException, LLMParseError) as exc:
+            continue
+
+        for use_model in candidate_models:
+            if not keys_to_try and pid == "gemini" and conn.get("google_oauth_token"):
+                tried_any_key = True
+                try:
+                    raw, used_m = await _call_single_provider_with_key(
+                        pid, "", use_model, base_url, system_prompt, user_msg, user, media_list, reference_ids, expect_json=expect_json
+                    )
+                    return raw, pid, used_m
+                except (HTTPException, LLMParseError) as exc:
+                    last_err = exc
+                    continue
+
+            user_key_failed_here = False
+            model_missing_here = False
+            for k_idx, api_key in enumerate(keys_to_try):
                 _check_job_not_cancelled()
-                last_err = exc
-                if isinstance(exc, HTTPException) and is_uk and _is_quota_limit_error(exc.status_code, str(exc.detail)):
-                    user_key_failed_here = True
-                    user["_user_key_exhausted"] = True
-                continue
-            except Exception as exc:
-                _check_job_not_cancelled()
-                last_err = exc
+                tried_any_key = True
+                is_uk = bool(user_own_key and api_key == user_own_key)
+                has_next = (k_idx + 1 < len(keys_to_try)) or (use_model != candidate_models[-1]) or (pid != cascade_order[-1])
+                if not is_uk and (user_key_failed_here or user.get("_user_key_exhausted")) and pid == "gemini":
+                    await _emit_admin_api_switch_notice(user)
+                try:
+                    raw, used_m = await _call_single_provider_with_key(
+                        pid,
+                        api_key,
+                        use_model,
+                        base_url,
+                        system_prompt,
+                        user_msg,
+                        user,
+                        media_list,
+                        reference_ids,
+                        expect_json=expect_json,
+                        has_remaining_fallback_keys=has_next,
+                    )
+                    if pid != provider or used_m != model:
+                        user["_backup_notice"] = user.get("_backup_notice") or f"Completed seamlessly with active model {pid}/{used_m}"
+                    return raw, pid, used_m
+                except (JobCancelledError, asyncio.CancelledError):
+                    raise
+                except HTTPException as exc:
+                    _check_job_not_cancelled()
+                    last_err = exc
+                    err_s = str(exc.detail or "")
+                    if _is_model_not_found_error(exc.status_code, err_s):
+                        _mark_model_status(pid, use_model, "Unavailable", err_s)
+                        model_missing_here = True
+                        break  # immediately advance to next verified active model!
+                    if is_uk and _is_quota_limit_error(exc.status_code, err_s):
+                        user_key_failed_here = True
+                        user["_user_key_exhausted"] = True
+                    continue
+                except LLMParseError as exc:
+                    _check_job_not_cancelled()
+                    last_err = exc
+                    continue
+                except Exception as exc:
+                    _check_job_not_cancelled()
+                    last_err = exc
+                    continue
+            if model_missing_here:
                 continue
 
     if isinstance(last_err, LLMParseError):
@@ -5821,8 +6232,12 @@ async def _run_studio_generate_pipeline(
                 raise HTTPException(status_code=400, detail="Please enter a story or instruction, or attach reference media.")
             if mode == "edit" and len(instr_txt) < 3 and len(story_txt) < 3:
                 raise HTTPException(status_code=400, detail="Enter your edit instruction (for example, 'Change Scene 2 background to a sunny park').")
+        req.provider = _normalize_provider_id(req.provider)
         if req.provider not in MODEL_CATALOG:
             raise HTTPException(status_code=400, detail="Model configuration error: select a supported AI model.")
+
+        batch_size = 4 if req.provider == "gemini" else 2
+        batch_delay = 0.45 if req.provider == "gemini" else 1.0
 
         if mode == "new" and not is_resuming:
             conflict_warning = detect_story_instruction_conflict(story_txt, instr_txt)
@@ -5886,13 +6301,13 @@ async def _run_studio_generate_pipeline(
                     _, _, helpers_only = _extract_js_decl_span(script_source, "SCENE_HELPERS")
                     chars_json = json.dumps(extracted_res.get("characters") or {}, ensure_ascii=False)
                     story_json = json.dumps(extracted_res.get("story") or {}, ensure_ascii=False)
-                    total_b = max(1, (len(missing_res) + 3) // 4)
-                    for batch_idx, b_i in enumerate(range(0, len(missing_res), 4), start=1):
+                    total_b = max(1, (len(missing_res) + batch_size - 1) // batch_size)
+                    for batch_idx, b_i in enumerate(range(0, len(missing_res), batch_size), start=1):
                         _check_job_not_cancelled()
                         if batch_idx > 1:
-                            await asyncio.sleep(0.45)
+                            await asyncio.sleep(batch_delay)
                             _check_job_not_cancelled()
-                        batch_miss = missing_res[b_i : b_i + 4]
+                        batch_miss = missing_res[b_i : b_i + batch_size]
                         pct_val = min(78, 54 + int((batch_idx / total_b) * 22))
                         await _emit(pct_val, "render", f"Rendering scenes (Resumed Batch {batch_idx}/{total_b})...")
                         c_sys, c_user = build_natural_continuation_prompt(
@@ -5928,8 +6343,22 @@ async def _run_studio_generate_pipeline(
                             "prev_audio_path": str(prev_audio_path or ""),
                         })
             else:
+                run_provider = req.provider
+                run_model = req.model or ""
                 if req.reference_ids:
-                    media_parts = await asyncio.to_thread(_build_media_parts_for_refs, req.reference_ids, user, req.provider)
+                    if not MODEL_CATALOG[req.provider].get("supports_vision"):
+                        gem_conn = get_provider_connection("gemini", user)
+                        if gem_conn.get("connected"):
+                            gem_models = _get_selectable_models_for_provider("gemini")
+                            run_provider = "gemini"
+                            run_model = gem_models[0] if gem_models else "gemini-3.5-flash"
+                            user["_backup_notice"] = f"Media/Video analysis routed automatically via Gemini Flash ({req.provider} is text-only)."
+                        else:
+                            raise HTTPException(
+                                status_code=400,
+                                detail=f"Clone Video / attached media requires a vision/video model (e.g. Gemini Flash). {MODEL_CATALOG[req.provider]['name']} is text-only and no Gemini key is configured.",
+                            )
+                    media_parts = await asyncio.to_thread(_build_media_parts_for_refs, req.reference_ids, user, run_provider)
                     ref_duration_sec, ref_audio_path = await asyncio.to_thread(_inspect_reference_video_for_clone, req.reference_ids, user)
                 if mode == "clone" and ref_duration_sec and not clamped_target_dur:
                     clamped_target_dur = ref_duration_sec
@@ -5967,7 +6396,7 @@ async def _run_studio_generate_pipeline(
                         style_tier=style_tier,
                     )
                     raw_res, provider_used, model_used = await call_connected_model(
-                        req.provider, req.model or "", sys_p, user_p, user,
+                        run_provider, run_model, sys_p, user_p, user,
                         media_parts=media_parts, reference_ids=req.reference_ids, expect_json=False,
                     )
                     await _emit(68, "render", "Updating requested scene & props...")
@@ -5990,7 +6419,7 @@ async def _run_studio_generate_pipeline(
                         style_tier=style_tier,
                     )
                     raw_res, provider_used, model_used = await call_connected_model(
-                        req.provider, req.model or "", sys_p, user_p, user,
+                        run_provider, run_model, sys_p, user_p, user,
                         media_parts=media_parts, reference_ids=req.reference_ids, expect_json=False,
                     )
                     await _emit(52, "render", "Building scenes & timeline...")
@@ -6013,21 +6442,23 @@ async def _run_studio_generate_pipeline(
                         _, _, helpers_only = _extract_js_decl_span(script_source, "SCENE_HELPERS")
                         chars_json = json.dumps(extracted_first.get("characters") or {}, ensure_ascii=False)
                         story_json = json.dumps(extracted_first.get("story") or {}, ensure_ascii=False)
-                        total_batches = max(1, (len(missing_types) + 3) // 4)
-                        for batch_idx, b_i in enumerate(range(0, len(missing_types), 4), start=1):
+                        total_batches = max(1, (len(missing_types) + batch_size - 1) // batch_size)
+                        for batch_idx, b_i in enumerate(range(0, len(missing_types), batch_size), start=1):
                             _check_job_not_cancelled()
                             if batch_idx > 1:
-                                await asyncio.sleep(0.45)  # throttle burst to prevent 429
+                                await asyncio.sleep(batch_delay)  # throttle burst to prevent 429 on free tiers
                                 _check_job_not_cancelled()
-                            batch_miss = missing_types[b_i : b_i + 4]
+                            batch_miss = missing_types[b_i : b_i + batch_size]
                             pct_val = min(78, 54 + int((batch_idx / total_batches) * 22))
                             await _emit(pct_val, "render", f"Rendering scenes (Batch {batch_idx}/{total_batches})...")
                             c_sys, c_user = build_natural_continuation_prompt(
                                 plan_text, chars_json, story_json, helpers_only or "{}", batch_miss, handle=handle, style_tier=style_tier,
                             )
                             try:
+                                cont_p = provider_used if provider_used in MODEL_CATALOG else run_provider
+                                cont_m = model_used or run_model
                                 c_res, provider_used, model_used = await call_connected_model(
-                                    req.provider, req.model or "", c_sys, c_user, user, expect_json=False,
+                                    cont_p, cont_m, c_sys, c_user, user, expect_json=False,
                                 )
                             except (JobCancelledError, asyncio.CancelledError):
                                 raise

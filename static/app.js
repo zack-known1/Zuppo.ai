@@ -861,27 +861,35 @@
 
     let matchedPrev = false;
     state.providers.forEach(p => {
+      // Show optional Cerebras / Mistral only when connected or models discovered
+      if ((p.id === 'cerebras' || p.id === 'mistral') && !p.connected && !(p.models && p.models.length)) {
+        return;
+      }
       const grp = document.createElement('optgroup');
       const statusTxt = p.connected
         ? (p.source === 'local' ? 'Unlimited ✓' : (p.source === 'saved' ? 'Your Key ✓' : (p.source === 'google_oauth' ? 'Google OAuth ✓' : 'Server Pool ✓')))
-        : 'Optional Key';
+        : (p.is_free_tier === false ? 'Paid API Key Required' : 'Add Key / Refresh');
       grp.label = `${p.name} (${statusTxt})`;
 
-      p.models.forEach(m => {
-        const opt = document.createElement('option');
-        opt.value = `${p.id}::${m}`;
-        opt.textContent = `${p.connected ? '' : '🔒 '}${m}`;
-        opt.title = `${p.badge}: ${m}`;
-        if (opt.value === prevVal) matchedPrev = true;
-        grp.appendChild(opt);
-      });
-
-      if (p.id === 'arena') {
-        const cust = document.createElement('option');
-        cust.value = 'arena::__custom__';
-        cust.textContent = `${p.connected ? '✦ ' : '🔒 '}Arena.ai: Custom Model ID...`;
-        if (cust.value === prevVal) matchedPrev = true;
-        grp.appendChild(cust);
+      const mods = Array.isArray(p.models) ? p.models : [];
+      if (!mods.length) {
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = `${p.id}::`;
+        emptyOpt.textContent = p.connected
+          ? '⏳ Refresh Active Models in Admin'
+          : `🔒 Add ${p.badge} Key to Discover Active Models`;
+        emptyOpt.disabled = !p.connected;
+        if (emptyOpt.value === prevVal) matchedPrev = true;
+        grp.appendChild(emptyOpt);
+      } else {
+        mods.forEach(m => {
+          const opt = document.createElement('option');
+          opt.value = `${p.id}::${m}`;
+          opt.textContent = `${p.connected ? '' : '🔒 '}${m}`;
+          opt.title = `${p.badge}: ${m}`;
+          if (opt.value === prevVal) matchedPrev = true;
+          grp.appendChild(opt);
+        });
       }
 
       sel.appendChild(grp);
@@ -890,8 +898,8 @@
     if (matchedPrev) {
       sel.value = prevVal;
     } else {
-      const firstReady = state.providers.find(p => p.connected) || state.providers[0];
-      if (firstReady) {
+      const firstReady = state.providers.find(p => p.connected && p.models && p.models.length) || state.providers[0];
+      if (firstReady && firstReady.models && firstReady.models.length) {
         sel.value = `${firstReady.id}::${firstReady.selected_model || firstReady.models[0]}`;
       }
     }
@@ -903,17 +911,12 @@
     const [prov, mod] = val.split('::');
     state.selectedProvider = prov || 'gemini';
     state.selectedModel = mod || '';
-    $('arenaCustomWrap').classList.toggle('hidden', !(prov === 'arena' && mod === '__custom__'));
   }
 
   $('unifiedModelSelect').onchange = syncSelectedModelState;
 
   function getActiveModelPayload() {
-    const prov = state.selectedProvider;
-    const mod = state.selectedModel === '__custom__'
-      ? ($('arenaCustomModelInput').value.trim() || 'google/gemini-3.5-flash')
-      : state.selectedModel;
-    return { provider: prov, model: mod };
+    return { provider: state.selectedProvider, model: state.selectedModel };
   }
 
   // Optional ⚙ Model Connection Modal
@@ -2193,11 +2196,11 @@
 
     const { provider, model } = getActiveModelPayload();
     const activeProv = state.providers.find(x => x.id === provider);
-    const hasAnyCloudConnected = state.providers.some(x => x.connected && x.id !== 'zuppo_local');
-    if (state.attachedMediaRefs.length && (!activeProv || !activeProv.connected) && !hasAnyCloudConnected) {
+    const hasAnyVisionConnected = state.providers.some(x => x.connected && x.supports_vision);
+    if (state.attachedMediaRefs.length && !(activeProv && activeProv.connected && activeProv.supports_vision) && !hasAnyVisionConnected) {
       setStatusLog(
         $('promptStatusLog'),
-        'Vision model required for attached media — add an API key in Account -> API Keys or ask admin to configure the pool.',
+        'Clone Video / attached media requires a vision/video model (e.g. Gemini Flash). Configure a Gemini API key or select a vision model.',
         'error'
       );
       return;
