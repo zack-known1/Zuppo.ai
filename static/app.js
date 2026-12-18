@@ -26,10 +26,15 @@
     attachedAudioFile: null,
     attachedMediaRefs: [],
     selectedCharacters: [],
+    charAutoMatch: true,
     customCharacters: [],
     videoCharacters: [],
     activeCharCategory: 'all',
     editingCustomCharId: null,
+    plan: 'free',
+    styleAccess: ['classic_2d'],
+    styleTier: 'classic_2d',
+    quota: null,
     activeRunId: null,
     lastCheckpointRunId: '',
     runs: []
@@ -142,8 +147,8 @@
   }
 
   function autoResizePrompt() {
-    autoResizeTextarea($('storyTextInput'), 54, 150);
-    autoResizeTextarea($('storyPromptInput'), 44, 140);
+    autoResizeTextarea($('storyTextInput'), 110, 260);
+    autoResizeTextarea($('storyPromptInput'), 48, 150);
   }
 
   function restorePromptDraft() {
@@ -533,15 +538,72 @@
     }
   }
 
+  function syncStyleTierUI() {
+    const hasPremium = Boolean(
+      state.isAdmin ||
+      state.plan === 'premium' ||
+      (Array.isArray(state.styleAccess) && state.styleAccess.includes('premium'))
+    );
+    if (!hasPremium && state.styleTier === 'premium') {
+      state.styleTier = 'classic_2d';
+    }
+    const cBtn = $('tierClassicBtn');
+    const pBtn = $('tierPremiumBtn');
+    const pBadge = $('tierProBadge');
+    if (cBtn) cBtn.classList.toggle('active', state.styleTier !== 'premium');
+    if (pBtn) {
+      pBtn.classList.toggle('active', state.styleTier === 'premium');
+      pBtn.classList.toggle('locked', !hasPremium);
+    }
+    if (pBadge) pBadge.textContent = hasPremium ? 'PLUS' : 'PRO';
+  }
+
   function renderQuotaPill(quota) {
     const pill = $('userQuotaPill');
-    if (!pill || !quota) return;
-    const rem = Number(quota.remaining_today ?? 10);
-    const lim = Number(quota.daily_limit ?? 10);
+    if (!quota) return;
+    state.quota = quota;
+    state.plan = String(quota.plan || (state.isAdmin ? 'premium' : 'free')).toLowerCase();
+    state.styleAccess = Array.isArray(quota.style_access)
+      ? quota.style_access
+      : (state.plan === 'premium' ? ['classic_2d', 'premium'] : ['classic_2d']);
+    syncStyleTierUI();
+    if (!pill) return;
+    const rem = Number(quota.remaining_today ?? 5);
+    const lim = Number(quota.daily_limit ?? 5);
     const days = Number(quota.days_left ?? 30);
-    pill.textContent = `⚡ ${rem}/${lim} today • ${days}d left`;
-    pill.classList.toggle('low', rem <= 2 || days <= 3);
+    const planLbl = state.plan === 'premium' ? 'Premium' : 'Free • 2D Classic';
+    pill.textContent = `⬇ ${rem}/${lim} downloads left today (${planLbl})`;
+    pill.title = `Plan: ${planLbl} • ${rem} of ${lim} video downloads left today • Access valid for ${days}d`;
+    pill.classList.toggle('low', rem <= 1 || days <= 3);
     pill.classList.remove('hidden');
+  }
+
+  if ($('tierClassicBtn')) {
+    $('tierClassicBtn').onclick = () => {
+      state.styleTier = 'classic_2d';
+      syncStyleTierUI();
+    };
+  }
+  if ($('tierPremiumBtn')) {
+    $('tierPremiumBtn').onclick = () => {
+      const hasPremium = Boolean(
+        state.isAdmin ||
+        state.plan === 'premium' ||
+        (Array.isArray(state.styleAccess) && state.styleAccess.includes('premium'))
+      );
+      if (!hasPremium) {
+        setStatusLog(
+          $('promptStatusLog'),
+          'Premium Full-Body Characters (10 downloads/day) require a Premium pass. Free plan includes unlimited 2D Classic edits with 5 downloads/day.',
+          'warn',
+          6000
+        );
+        syncStyleTierUI();
+        return;
+      }
+      state.styleTier = 'premium';
+      syncStyleTierUI();
+    };
   }
 
   function showHomeAuthView() {
@@ -1431,52 +1493,48 @@
     }));
   }
 
+  const PINNED_CHARS_KEY = 'zuppo_pinned_chars_v1';
+
+  function loadPinnedCharacters() {
+    try {
+      const raw = localStorage.getItem(PINNED_CHARS_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.selected)) {
+        state.selectedCharacters = parsed.selected;
+        state.charAutoMatch = parsed.selected.length ? false : (parsed.autoMatch !== false);
+      }
+    } catch {}
+  }
+
+  function savePinnedCharacters() {
+    try {
+      localStorage.setItem(PINNED_CHARS_KEY, JSON.stringify({
+        autoMatch: state.charAutoMatch,
+        selected: state.selectedCharacters
+      }));
+    } catch {}
+  }
+
   function renderSelectedCharacterChips() {
-    const chipsWrap = $('selectedCharChips');
-    const pill = $('charCountPill');
-    if (pill) {
-      pill.textContent = state.selectedCharacters.length ? `${state.selectedCharacters.length} Pinned` : 'Auto-Match';
+    savePinnedCharacters();
+    if ($('charAutoMatchChk')) {
+      $('charAutoMatchChk').checked = Boolean(state.charAutoMatch && !state.selectedCharacters.length);
     }
     if ($('charSelectionSummary')) {
       $('charSelectionSummary').textContent = state.selectedCharacters.length
-        ? `${state.selectedCharacters.length} character(s) pinned across scenes`
+        ? `${state.selectedCharacters.length} character(s) pinned silently across scenes`
         : 'Auto-Match from Story (0 pinned)';
     }
-    if (!chipsWrap) return;
-    chipsWrap.innerHTML = '';
-    if (!state.selectedCharacters.length) {
-      chipsWrap.classList.add('hidden');
-      return;
-    }
-    chipsWrap.classList.remove('hidden');
-    state.selectedCharacters.forEach((sc, idx) => {
-      const chip = document.createElement('span');
-      chip.className = 'sel-char-chip';
-      const dot = document.createElement('span');
-      dot.className = 'sel-char-dot';
-      dot.style.background = (sc.palette && (sc.palette.fur || sc.palette.top)) || '#38bdf8';
-      const lbl = document.createElement('span');
-      const roleTag = sc.role && sc.role !== 'Auto-Assign' ? ` (${sc.role})` : '';
-      lbl.textContent = `${sc.name}${roleTag}`;
-      const x = document.createElement('button');
-      x.type = 'button';
-      x.className = 'sel-char-x';
-      x.textContent = '×';
-      x.onclick = () => {
-        state.selectedCharacters.splice(idx, 1);
-        renderSelectedCharacterChips();
-        renderCharacterModalGrids();
-      };
-      chip.append(dot, lbl, x);
-      chipsWrap.appendChild(chip);
-    });
   }
 
   function toggleCharacterSelection(charObj) {
     const idx = state.selectedCharacters.findIndex(x => x.id === charObj.id);
     if (idx >= 0) {
       state.selectedCharacters.splice(idx, 1);
+      if (!state.selectedCharacters.length) state.charAutoMatch = true;
     } else {
+      state.charAutoMatch = false;
       state.selectedCharacters.push({
         id: charObj.id,
         name: charObj.name,
@@ -1647,6 +1705,20 @@
   if ($('clearCharSelectionBtn')) {
     $('clearCharSelectionBtn').onclick = () => {
       state.selectedCharacters = [];
+      state.charAutoMatch = true;
+      renderSelectedCharacterChips();
+      renderCharacterModalGrids();
+    };
+  }
+  if ($('charAutoMatchChk')) {
+    $('charAutoMatchChk').onchange = () => {
+      if ($('charAutoMatchChk').checked) {
+        state.charAutoMatch = true;
+        state.selectedCharacters = [];
+      } else {
+        state.charAutoMatch = false;
+      }
+      renderSelectedCharacterChips();
       renderCharacterModalGrids();
     };
   }
@@ -1675,13 +1747,19 @@
       else state.customCharacters.push(built);
       const selIdx = state.selectedCharacters.findIndex(c => c.id === built.id);
       if (selIdx >= 0) state.selectedCharacters[selIdx] = { ...built, role: state.selectedCharacters[selIdx].role };
-      else state.selectedCharacters.push({ ...built, role: 'Auto-Assign' });
+      else {
+        state.charAutoMatch = false;
+        state.selectedCharacters.push({ ...built, role: 'Auto-Assign' });
+      }
       saveCustomCharacters();
       $('charBuilderCard')?.classList.add('hidden');
+      renderSelectedCharacterChips();
       renderCharacterModalGrids();
     };
   }
   loadCustomCharacters();
+  loadPinnedCharacters();
+  syncStyleTierUI();
   renderSelectedCharacterChips();
   updateDetectedIntentUI();
 
@@ -1820,8 +1898,9 @@
       target_duration: parsedDur,
       handle: $('storyHandleInput').value.trim() || '@zuppo.ai4',
       use_base_template: false,
+      style_tier: state.styleTier || 'classic_2d',
       reference_ids: state.attachedMediaRefs.map(x => x.ref_id),
-      selected_characters: state.selectedCharacters,
+      selected_characters: state.charAutoMatch ? [] : state.selectedCharacters,
       mode: resumeRunId ? effMode : (state.modeOverride || 'auto'),
       active_run_id: effMode === 'edit' ? state.activeRunId : null,
       resume_run_id: resumeRunId || null,
@@ -2080,6 +2159,8 @@
       $('exportBar').classList.remove('hidden');
       $('exportBarText').textContent = msg.text || `Encoding: ${msg.pct || 0}%`;
       $('exportBarFill').style.width = `${msg.pct || 0}%`;
+    } else if (msg.type === 'QUOTA_UPDATE' && msg.quota) {
+      renderQuotaPill(msg.quota);
     } else if (msg.type === 'EXPORT_DONE') {
       $('exportBar').classList.remove('hidden');
       $('exportBarText').textContent = `${msg.message || 'Download complete!'} (${msg.sizeMb || ''} MB .${msg.ext || 'mp4'})`;
@@ -2089,6 +2170,7 @@
       $('exportBar').classList.remove('hidden');
       $('exportBarText').textContent = msg.message || 'Export failed';
       $('exportBarFill').style.width = '0%';
+      setStatusLog($('promptStatusLog'), msg.message || 'Video download failed.', 'error', 6500);
     }
   });
 

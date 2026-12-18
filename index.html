@@ -255,7 +255,13 @@
         </div>
 
         <div class="char-modal-footer">
-          <span id="charSelectionSummary" style="font-size:11.5px; color:#94a3b8;">Auto-Match from Story (0 pinned)</span>
+          <div class="row-actions" style="gap:10px; flex-wrap:wrap;">
+            <label class="char-automatch-toggle" title="Automatically pick fitting characters from the story when none are pinned">
+              <input type="checkbox" id="charAutoMatchChk" checked />
+              <span>Auto-Match from Story</span>
+            </label>
+            <span id="charSelectionSummary" style="font-size:11.5px; color:#94a3b8;">Auto-Match from Story (0 pinned)</span>
+          </div>
           <div class="row-actions">
             <button type="button" class="btn secondary sm" id="clearCharSelectionBtn">Use Auto-Match</button>
             <button type="button" class="btn accent sm" id="doneCharPickerBtn">Done ✓</button>
@@ -325,6 +331,10 @@
           <span class="rail-ico">🎯</span>
           <span class="rail-lbl">Clone Video</span>
         </button>
+        <button class="rail-shortcut-btn" id="openCharPickerBtn" type="button" title="Select characters or customize your cast">
+          <span class="rail-ico">👤</span>
+          <span class="rail-lbl">Select Character</span>
+        </button>
 
         <div class="user-menu-wrap">
           <button class="user-avatar-btn" id="userAvatarBtn" type="button" title="Account">
@@ -354,13 +364,6 @@
             </select>
           </div>
           <button class="icon-btn sidebar-close-btn" id="closePromptSidebarBtn" type="button" title="Hide Sidebar">✕</button>
-        </div>
-
-        <div class="sidebar-middle-space">
-          <div class="sidebar-welcome-card">
-            <div class="welcome-badge">AI Story Studio • Max 1 Min</div>
-            <p class="welcome-text">Paste a story, type a quick edit request, or attach a reference clip below — the studio automatically detects whether to create, edit, or clone your video.</p>
-          </div>
         </div>
 
         <div class="composer-shell" id="composerDropZone">
@@ -396,16 +399,22 @@
             <input type="text" id="storyHandleInput" class="opt-handle" value="@zuppo.ai4" title="Watermark Handle" />
           </div>
 
-          <!-- COMPACT SELECT CHARACTER PICKER BAR -->
-          <div class="char-picker-bar">
-            <button type="button" class="char-picker-btn" id="openCharPickerBtn" title="Choose universal characters or let AI auto-match from your story">
-              <span>👤 Select Character</span>
-              <span class="char-count-pill" id="charCountPill">Auto-Match</span>
-            </button>
-            <div class="selected-char-chips hidden" id="selectedCharChips"></div>
+          <!-- CHARACTER STYLE TIER SELECTOR -->
+          <div class="style-tier-row" id="styleTierRow" role="group" aria-label="Character Style">
+            <span class="style-tier-lbl">Style</span>
+            <div class="style-tier-pills">
+              <button type="button" class="tier-pill active" id="tierClassicBtn" data-tier="classic_2d" title="2D Classic Cartoon (Free • 5 downloads/day)">
+                <span>2D Classic</span>
+                <span class="tier-tag free-tag">FREE</span>
+              </button>
+              <button type="button" class="tier-pill" id="tierPremiumBtn" data-tier="premium" title="Premium Full-Body Characters (10 downloads/day)">
+                <span>Premium</span>
+                <span class="tier-tag pro-badge" id="tierProBadge">PRO</span>
+              </button>
+            </div>
           </div>
 
-          <div class="composer-field-block">
+          <div class="composer-field-block composer-story-block">
             <div class="composer-field-hdr">
               <span>📖 Story Paste Area</span>
               <span class="composer-field-sub">Optional • Max 1 min</span>

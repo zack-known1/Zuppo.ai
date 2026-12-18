@@ -4246,15 +4246,17 @@ Inside this block, reason freely and thoroughly before coding:
 - NEVER merge or skip distinct story sentences, timestamps, or items in a list:
   * Example: If the story mentions two timestamps ("6:00 AM saw the golden watch inside the safe, 7:00 AM opened it and it was gone"), create TWO separate scenes: (a) 6:00 AM open vault clearly showing the shining golden watch inside, and (b) 7:00 AM vault opened again, watch missing, shocked character.
   * Every suspect/item in a list (e.g., Mali, Dhobi, Chowkidar) gets its own ~5-6s scene with full dedicated props (Mali: plants/flowerbeds + watering arc; Dhobi: ironing table + folded clothes pile + iron + steam puffs; Chowkidar: wrought-iron gate + wooden stool flush on floor + steaming chai cup anchored in hand).
+- **STRICT NARRATIVE FIDELITY & EXACT NAMES:** Follow EVERY sentence of the pasted Story in exact chronological order. Do NOT skip the opening hook (e.g., show sleeping haveli at night BEFORE the 6:00 AM watch-in-safe scene) and do NOT invent extra names (like "Vikram", "Sharma", "Ramesh", "Mohan", "Jaggu") not written in the Story! Use the exact character roles/names from the story (e.g., Thakur Sahab, Detective Dimag, Mali, Dhobi, Chowkidar) unless pinned in Selected Characters.
+- Ensure every word inside `STORY.beats` has proper spaces between every word (never concatenate two words like `"InspectorSharma"` or `"partha"`).
 - Strip Markdown noise (###, **, *, _, >, backticks) from story narration, titles, and subtitles.
 - If Story text and Instructions seem to conflict on plot, follow Story text for the plot/dialogue and follow Instructions for visual style, camera angles, pacing, character looks, and duration—unless the user explicitly asks to change/remix the plot.
 - If User-Selected Characters are provided, LOCK their exact `id`, `name`, `species`, `palette`, and `traits` into `CHARACTERS` and render them faithfully across every scene.
-- If a reference video or audio is provided: analyze the exact spoken transcript, duration, timestamp of EVERY phrase/line, visual cuts, camera zooms, props, and mood. Replace any original channel watermark with the user's configured handle.
+- If a reference video or audio is provided (Clone Mode): analyze EVERY shot timestamp (`start -> end`), background hex colors/lighting, visible banners/cards/numbers, character placement (`left/center/right`), facing, outfit, props, expressions, exact spoken transcript word timestamps, and transitions — replace ONLY old creator watermark with `userHandle`.
 - If this is a FOLLOW-UP EDIT ("fix/change something in the existing video"): inspect the previous script and plan, keep every untouched scene/character/timestamp intact, and plan ONLY the requested surgical fixes (or swap the requested character cleanly).
 - Map EVERY narrative beat/line to a UNIQUE scene entry with:
   * exact start -> end seconds (sum of clip durations = totalDuration; audio-synced in clone mode)
   * unique sceneType key (never reuse the same visual room/location for different story locations!)
-  * exact location & environment details (village night with mud huts/banyan/diyas; sunny park with bench/footpath/birds/trees; haveli courtyard/safe room; ironing yard; iron gate; executive office; rainy streetlamp road; etc.)
+  * exact location & environment details (village night with mud huts/banyan/diyas; sunny park with bench/footpath/birds/trees; sleeping haveli night bedroom/mansion exterior; open safe with shining golden watch; empty safe at 7 AM; haveli garden with flowerbeds & watering arc; ironing table with folded clothes & steam puffs; iron gate + stool + steaming tea cup; executive office with skyline window/clock/desk; final 3-card riddle showing miniature portraits inside ALL 3 numbered cards `1, 2, 3` + "1, 2 or 3?" above y=472!)
   * exact camera angle & motion (zoom-in, subtle pan, shake, cut)
   * every custom story prop mentioned in that line
   * locked character identities (species + fixed color palette + traits across ALL scenes)
@@ -4352,14 +4354,17 @@ Strict Visual, Anatomy, Safe-Zone & Coding Quality Rules:
 2. **Dynamic Pill / Badge Auto-Sizing:**
    - ALWAYS set `ctx.font` FIRST, call `ctx.measureText(text).width`, and compute pill width dynamically `Math.min(maxW, textW + 26)` (with `maxW <= 324`). If `textW + 26 > maxW`, step down font size in a loop until text fits cleanly with >= 10px padding each side.
    - Multi-pill rows (like `1. MALI | 2. DHOBI | 3. GUARD`) MUST compute shared width `(324 - gap * (n - 1)) / n` centered at `x = 180` so edges never clip off-canvas.
-3. **Clean Character Anatomy & Face Alignment:**
-   - Anchor `(x, y)` strictly at **bottom-center feet point** on the ground baseline (`y = 415..458`).
+3. **Clean Grounded Character Anatomy & Face Alignment (NO FLOATING LEGLESS TORSOS!):**
+   - EVERY standing/walking human MUST draw head + neck + shaded capsule torso + BOTH arms & hands + BOTH legs & rounded shoes anchored strictly at **bottom-center feet point** on `y = 415..458`! NEVER omit legs or draw legless floating torsos (hide lower legs ONLY via `ctx.clip()` behind an actual drawn foreground desk/tabletop!).
    - Connect neck, torso, shoulder joints, upper/lower arms, and hands seamlessly — NO detached floating arms/hands and NO floating neck ovals above the shirt.
-   - Draw hats/caps/turbans cleanly above the brow line so eyes are NEVER covered.
-   - Draw eyebrows, eyes (white sclera + dark pupils), **moustache strictly ABOVE the upper lip** (never a red blob overlapping the moustache), and a clean distinct mouth (`smile`, `neutral`, `surprised 'O'`, `worried/sad`, `talking` lip-sync when `state.isSpeaking`).
+   - Draw hats/caps/turbans cleanly above the brow line (`y <= -headR + 3`) so eyes are NEVER covered.
+   - Draw eyebrows, white sclera eyes + dark pupils, thin wire glasses frames (never black opaque rectangles hiding eyes!), **moustache strictly ABOVE the upper lip**, and a clean distinct mouth (`smile`, `neutral`, `surprised 'O'`, `worried/sad`, `talking` lip-sync when `state.isSpeaking`).
    - Monkeys/Dogs/Cats/Lions/Cows/Robots: distinct authentic anatomy (fur/coat/metal, species ears/horns/whiskers, animated tail or chest LEDs) — never draw a human body labeled monkey/animal/robot. Support `state && state.overrideCharacter` when resolving the focal character if `CHARACTERS[state.overrideCharacter]` exists!
-4. **Strict 6-Layer Z-Order & Prop Accuracy:**
-   - 1. Sky/wall gradient, moon/sun, clouds, stars -> 2. Distant scenery, haveli/trees (draw tree canopy fills cleanly with NO internal intersecting black circle strokes!) -> 3. Midground furniture (chair back, iron gate bars, wooden stool flush on floor, park bench, table back) -> 4. Characters (clip/hide lower legs behind foreground desk/ironing table when seated/standing behind!) -> 5. Foreground props (open vault with visible golden watch in 6:00 AM shot; real plants/flowerbeds with colorful flowers directly under Mali's water stream; ironing table with folded clothes & steaming iron for Dhobi; steaming tea cup anchored in Chowkidar's hand) -> 6. VFX, dynamically sized badges, and handle watermark.
+4. **Rich Flat-Vector Scenes & Strict 6-Layer Z-Order (NO PRIMITIVE RECTANGLE STUBS!):**
+   - ALWAYS paint multi-stop sky/wall gradients + architectural/environmental depth (at least 25+ rich canvas drawing operations & 6+ distinct colors per scene, NEVER bare `#0f172a` solid void + 2 rectangles!).
+   - Include tilted rounded callout badges (`ctx.rotate(...)`, `fillStyle` pill + white `strokeStyle` + bold text using `ctx.measureText` dynamic width) where helpful, confetti particles on celebrations, wooden desks with glowing monitor/keyboard/papers/coffee mug, ornate safe doors, flowerbeds, folded clothes stacks, steam curls, and wrought-iron gates.
+   - 1. Sky/wall gradient, moon/sun, clouds, stars -> 2. Distant scenery, haveli/trees (draw tree canopy fills cleanly with NO internal intersecting black circle strokes!) -> 3. Midground furniture (chair back, iron gate bars, wooden stool flush on floor, park bench, table back) -> 4. Grounded characters -> 5. Foreground props -> 6. VFX, dynamically sized badges, and handle watermark.
+   - Multi-card riddle endings: render actual miniature suspect portraits INSIDE cards `1`, `2`, `3` (`y=105..345`), `"1, 2 or 3?"` (`y=376`), and CTA pills (`y=408..466`), strictly clear of subtitles (`y=492..575`).
 5. **Every `clip.sceneType` MUST have its own matching function in `SCENE_RENDERERS`** (NEVER use `Object.values(SCENE_RENDERERS)[0]` fallback).
 6. **Zero external dependencies:** pure Canvas 2D API (`ctx.*`) and standard JS math ONLY. Do NOT call fetch, DOM APIs, window, document, localStorage, cookies, or external URLs/images."""
 
@@ -4376,10 +4381,12 @@ def build_natural_plan_script_prompt(
     ref_duration_sec: float | None = None,
     ref_transcript: str = "",
     selected_characters: list[dict[str, Any]] | None = None,
+    style_tier: str = "classic_2d",
 ) -> tuple[str, str]:
-    """Build natural 2-phase (PLAN -> STORY_MODULE) prompt with realistic pacing & locked user characters."""
+    """Build natural 2-phase (PLAN -> STORY_MODULE) prompt with realistic pacing, style tier & locked characters."""
     user_handle = (handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
     eff_mode = "clone" if mode == "clone" else "new"
+    eff_style = "premium" if str(style_tier or "classic_2d").strip().lower() == "premium" else "classic_2d"
     clean_story = strip_markdown_text(story_text)
     clean_instr = strip_markdown_text(instructions)
     lang_label = {
@@ -4387,6 +4394,14 @@ def build_natural_plan_script_prompt(
         "hinglish": "Hinglish (Roman Hindi)",
         "hindi": "Hindi (Devanagari)",
     }.get(lang, "English")
+
+    style_spec_block = (
+        "\nCHARACTER & VISUAL STYLE TIER: 2D CLASSIC CARTOON\n"
+        "- Match rich crisp 2D flat-vector cartoon quality: thick dark #14100c outlines (2.0-2.6px), shaded round heads, expressive white sclera eyes + pupils, thin wire glasses, clean moustache strictly above upper lip, rounded shaded capsule torsos with crisp shirt collars/ties/lapels/aprons/sarees, grounded stick/jointed legs & shoes (clipped behind foreground desks only when seated), species-locked animals (curled monkey tail/round ears/tan belly), rich multi-layer backgrounds, tilted white-bordered callout badges, and crisp subtitles."
+        if eff_style == "classic_2d"
+        else "\nCHARACTER & VISUAL STYLE TIER: PREMIUM ILLUSTRATED CHARACTERS\n"
+        "- Render full-body detailed illustrated anatomy: articulated shoulders/arms/hands, expressive detailed faces, rich layered attire (lab coats/stethoscopes, tailored suits, uniforms, traditional wear, accessories), soft depth lighting gradients, drop shadows, and multi-plane architectural scenery."
+    )
 
     capped_dur = min(MAX_VIDEO_DURATION_SEC, max(5.0, float(target_duration))) if target_duration else None
     if eff_mode == "clone" and ref_duration_sec and ref_duration_sec > 0:
@@ -4430,23 +4445,30 @@ def build_natural_plan_script_prompt(
 
     if eff_mode == "clone":
         dur_line = (
-            f"Reference audio/video exact duration: {capped_dur:.2f}s — sum(STORY.clips.srcDuration) MUST equal {capped_dur:.2f}s (±0.15s) and every scene cut + beat timestamp must match the reference audio timeline."
+            f"Reference video/audio EXACT duration: {capped_dur:.2f}s — sum(STORY.clips.srcDuration) MUST equal {capped_dur:.2f}s (±0.15s) and every scene cut + beat timestamp must lock to the reference audio timeline."
             if capped_dur
             else "Match the reference media's exact duration (<= 60.0s) and spoken audio timeline."
         )
         tr_section = f'\nReference Audio/Transcript Context:\n"""{ref_transcript[:4500]}"""' if ref_transcript else ""
-        user_msg = f"""MODE: CLONE REFERENCE VIDEO
+        user_msg = f"""MODE: HIGH-FIDELITY CLONE REFERENCE VIDEO
 Watermark Handle (MUST replace any old channel name/watermark everywhere): {user_handle}
 Focus Language: {lang_label}
 Aspect Ratio Target: {aspect_ratio}
 {dur_line}
+{style_spec_block}
 {tr_section}
 {char_lock_block}
 {f'Additional Story Text (Markdown stripped):\n"""{clean_story}"""' if clean_story else ''}
 {f'Clone Instructions:\n"""{clean_instr}"""' if clean_instr else ''}
 {hindi_note}
 
-First write your thorough scene-by-scene plan inside ===PLAN_START=== ... ===PLAN_END===, then write the complete standalone `STORY_MODULE` JavaScript inside ===SCRIPT_START=== ... ===SCRIPT_END===."""
+CLONE BLUEPRINT REQUIREMENTS (Inside ===PLAN_START=== ... ===PLAN_END===):
+1. Inspect the attached full video + timestamped keyframes carefully. Do NOT invent generic locations!
+2. Record EVERY shot cut with exact `start -> end` timestamps, exact background location/sky/wall hex color palette, lighting, and perspective.
+3. Record EVERY visible prop, banner/notification card, leaderboard number, icon, and exact text string (replacing ONLY old creator watermark with `{user_handle}`).
+4. Record exact character positions (`left / center / right`), facing direction, outfit colors, hair/accessories, poses, and expressions per shot.
+5. Transcribe exact spoken audio phrase timestamps into `STORY.beats` cleanly (with proper spaces between every word).
+Then in ===SCRIPT_START=== ... ===SCRIPT_END===, faithfully reproduce every shot's visual composition, backgrounds, cards, characters, props, and synced transitions in `{eff_style}` style!"""
     else:
         if capped_dur:
             dur_line = f"Target totalDuration: {capped_dur:.1f}s (strictly <= 60.0s; sum of clips.srcDuration / speed must match ~{capped_dur:.1f}s)."
@@ -4456,7 +4478,7 @@ First write your thorough scene-by-scene plan inside ===PLAN_START=== ... ===PLA
             dur_line = "Choose a well-paced totalDuration between 20s and 48s (strictly <= 60.0s) matching every story beat."
         media_line = "\nReference media is attached — inspect its characters, palette, style, and framing." if has_media else ""
         story_block = (
-            f'STORY PASTE AREA (Single Source of Truth for Plot & Narration — Markdown already stripped):\n"""{clean_story}"""'
+            f'STORY PASTE AREA (Single Source of Truth for Plot, Character Names & Chronological Order — Markdown already stripped):\n"""{clean_story}"""'
             if clean_story
             else "NO STORY PASTE TEXT — create a rich multi-scene story based strictly on the Video Instructions below (never copy instruction meta-words into title or dialogues)."
         )
@@ -4468,15 +4490,16 @@ First write your thorough scene-by-scene plan inside ===PLAN_START=== ... ===PLA
         user_msg = f"""MODE: NEW VIDEO
 {story_block}
 {instr_block}
+{style_spec_block}
 {char_lock_block}
 
 Watermark Handle: {user_handle}
-Focus Subtitle Language: {lang_label} (fill `hindi`, `hinglish`, `english`, and `goldWord` cleanly on every beat)
+Focus Subtitle Language: {lang_label} (fill `english`, `hinglish`, `hindi`, and `goldWord` cleanly on every beat with PROPER SPACES between all words!)
 Aspect Ratio Target: {aspect_ratio}
 {dur_line}{media_line}{hindi_note}
 
-First think through every scene, location, prop, character species/palette, safe-zone placement, and 6-layer Z-order inside ===PLAN_START=== ... ===PLAN_END===.
-Then write the complete standalone `STORY_MODULE` JavaScript inside ===SCRIPT_START=== ... ===SCRIPT_END===."""
+First think through every scene chronologically (including opening hook BEFORE later timestamps, without inventing unmentioned character names!), location, props, grounded full-body characters, and 6-layer Z-order inside ===PLAN_START=== ... ===PLAN_END===.
+Then write the complete rich standalone `STORY_MODULE` JavaScript inside ===SCRIPT_START=== ... ===SCRIPT_END===."""
 
     return NATURAL_GEMINI_SYSTEM_PROMPT, user_msg
 
@@ -4885,13 +4908,24 @@ function makeRasterCtx() {
   const stack = [];
   let state = { tx: 0, ty: 0, sx: 1, sy: 1, fillStyle: '#000000', strokeStyle: '#000000' };
   let pathPts = [];
+  let opCount = 0;
+  const usedColors = new Set();
 
+  function trackColor(col) {
+    if (typeof col === 'object' && col && Array.isArray(col._stops)) {
+      col._stops.forEach(s => trackColor(s));
+      return;
+    }
+    const rgb = parseRgb(col);
+    usedColors.add((rgb[0] >> 4) + ',' + (rgb[1] >> 4) + ',' + (rgb[2] >> 4));
+  }
   function paintCell(gx, gy, rgb) {
     if (gx < 0 || gx >= W || gy < 0 || gy >= H) return;
     const idx = (gy * W + gx) * 3;
     grid[idx] = rgb[0]; grid[idx+1] = rgb[1]; grid[idx+2] = rgb[2];
   }
   function paintRectPx(x, y, w, h, col) {
+    trackColor(col);
     const rgb = typeof col === 'object' && col && col._stops ? parseRgb(col._stops[0]) : parseRgb(col);
     const x0 = Math.max(0, Math.floor((x * state.sx + state.tx) / 20));
     const y0 = Math.max(0, Math.floor((y * state.sy + state.ty) / 20));
@@ -4903,6 +4937,7 @@ function makeRasterCtx() {
     }
   }
   function paintPath(col) {
+    trackColor(col);
     if (!pathPts.length) return;
     let minX = 360, maxX = 0, minY = 640, maxY = 0;
     for (const p of pathPts) {
@@ -4922,28 +4957,29 @@ function makeRasterCtx() {
     translate(x, y) { state.tx += Number(x) || 0; state.ty += Number(y) || 0; },
     scale(x, y) { state.sx *= Number(x) || 1; state.sy *= Number(y) || 1; },
     rotate: noop, transform: noop, setTransform: noop, clip: noop, setLineDash: noop,
-    clearRect() { grid.fill(0); },
-    fillRect(x, y, w, h) { paintRectPx(Number(x)||0, Number(y)||0, Number(w)||0, Number(h)||0, state.fillStyle); },
-    strokeRect(x, y, w, h) { paintRectPx(Number(x)||0, Number(y)||0, Math.max(8, Number(w)||0), 20, state.strokeStyle); },
+    clearRect() { grid.fill(0); opCount = 0; usedColors.clear(); },
+    fillRect(x, y, w, h) { opCount++; paintRectPx(Number(x)||0, Number(y)||0, Number(w)||0, Number(h)||0, state.fillStyle); },
+    strokeRect(x, y, w, h) { opCount++; paintRectPx(Number(x)||0, Number(y)||0, Math.max(8, Number(w)||0), 20, state.strokeStyle); },
     beginPath() { pathPts = []; },
     closePath: noop,
-    moveTo(x, y) { pathPts.push([Number(x)||0, Number(y)||0]); },
-    lineTo(x, y) { pathPts.push([Number(x)||0, Number(y)||0]); },
-    quadraticCurveTo(cpx, cpy, x, y) { pathPts.push([Number(x)||0, Number(y)||0]); },
-    bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) { pathPts.push([Number(x)||0, Number(y)||0]); },
-    arc(x, y, r) { const rr = Math.max(4, Number(r)||0); pathPts.push([x - rr, y - rr], [x + rr, y + rr]); },
-    ellipse(x, y, rx, ry) { pathPts.push([x - (rx||4), y - (ry||4)], [x + (rx||4), y + (ry||4)]); },
-    rect(x, y, w, h) { pathPts.push([x, y], [x + w, y + h]); },
-    roundRect(x, y, w, h) { pathPts.push([x, y], [x + w, y + h]); },
+    moveTo(x, y) { opCount++; pathPts.push([Number(x)||0, Number(y)||0]); },
+    lineTo(x, y) { opCount++; pathPts.push([Number(x)||0, Number(y)||0]); },
+    quadraticCurveTo(cpx, cpy, x, y) { opCount++; pathPts.push([Number(x)||0, Number(y)||0]); },
+    bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) { opCount++; pathPts.push([Number(x)||0, Number(y)||0]); },
+    arc(x, y, r) { opCount++; const rr = Math.max(4, Number(r)||0); pathPts.push([x - rr, y - rr], [x + rr, y + rr]); },
+    ellipse(x, y, rx, ry) { opCount++; pathPts.push([x - (rx||4), y - (ry||4)], [x + (rx||4), y + (ry||4)]); },
+    rect(x, y, w, h) { opCount++; pathPts.push([x, y], [x + w, y + h]); },
+    roundRect(x, y, w, h) { opCount++; pathPts.push([x, y], [x + w, y + h]); },
     arcTo: noop,
-    fill() { paintPath(state.fillStyle); },
-    stroke() { paintPath(state.strokeStyle); },
-    fillText(t, x, y) { paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.fillStyle); },
-    strokeText(t, x, y) { paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.strokeStyle); },
+    fill() { opCount++; paintPath(state.fillStyle); },
+    stroke() { opCount++; paintPath(state.strokeStyle); },
+    fillText(t, x, y) { opCount++; paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.fillStyle); },
+    strokeText(t, x, y) { opCount++; paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.strokeStyle); },
     drawImage: noop,
     measureText: (t) => ({ width: String(t || '').length * 8 }),
-    createLinearGradient() { const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); } }; return g; },
-    createRadialGradient() { const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); } }; return g; },
+    createLinearGradient() { opCount++; const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); trackColor(c); } }; return g; },
+    createRadialGradient() { opCount++; const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); trackColor(c); } }; return g; },
+    get _stats() { return { ops: opCount, colors: usedColors.size }; },
     _grid: grid
   };
   return ctx;
@@ -4968,6 +5004,7 @@ for (const c of clips) {
   const dur = Math.max(0.5, Number(c.srcDuration) || 4.0);
   const pts = [Math.min(0.2, dur * 0.25), dur * 0.5, Math.max(0, dur - 0.1)];
   let midGrid = null;
+  let midStats = { ops: 0, colors: 0 };
   for (let i = 0; i < pts.length; i++) {
     const rCtx = makeRasterCtx();
     try {
@@ -4977,7 +5014,10 @@ for (const c of clips) {
       } else {
         fn(rCtx, pts[i], dur, Number(c.zoom) || 1.0, { isSpeaking: i === 1, mouthOpen: i === 1, handle: handleStr });
       }
-      if (i === 1) midGrid = new Uint8Array(rCtx._grid);
+      if (i === 1) {
+        midGrid = new Uint8Array(rCtx._grid);
+        midStats = rCtx._stats;
+      }
     } catch (err) {
       errors.push('Dry-Run Throw [' + st + ' @ lt=' + pts[i].toFixed(2) + ']: ' + (err && err.name ? err.name + ': ' : '') + (err && err.message ? err.message : String(err)));
       failing.add(st);
@@ -4991,6 +5031,9 @@ for (const c of clips) {
     }
     if (buckets.size < 2) {
       errors.push('Blank/Single-Color Scene detected in "' + st + '" (unique grid colors=' + buckets.size + ').');
+      failing.add(st);
+    } else if (midStats.ops < 25 || midStats.colors < 6) {
+      errors.push('Primitive/Sparse Scene detected in "' + st + '" (drawOps=' + midStats.ops + ', colors=' + midStats.colors + '). Upgrade to rich 2D layered environment + grounded full-body characters + foreground props.');
       failing.add(st);
     } else {
       signatures[st] = midGrid;

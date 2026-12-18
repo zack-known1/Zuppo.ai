@@ -445,19 +445,36 @@ def _is_pass_expired(rec: Optional[dict[str, Any]]) -> bool:
         return False
 
 
+def _resolve_pass_plan_and_limit(rec: Optional[dict[str, Any]]) -> tuple[str, int, list[str]]:
+    if not isinstance(rec, dict):
+        return "free", 5, ["classic_2d"]
+    raw_plan = str(rec.get("plan") or "").strip().lower()
+    raw_lim = int(rec.get("daily_limit") or 0)
+    if raw_plan == "premium" or (not raw_plan and raw_lim >= 10):
+        plan = "premium"
+    else:
+        plan = "free"
+    default_lim = 10 if plan == "premium" else 5
+    daily_limit = max(1, raw_lim or default_lim)
+    style_access = ["classic_2d", "premium"] if plan == "premium" else ["classic_2d"]
+    return plan, daily_limit, style_access
+
+
 def _get_pass_quota_info(rec: Optional[dict[str, Any]]) -> dict[str, Any]:
+    plan, daily_limit, style_access = _resolve_pass_plan_and_limit(rec)
     if not isinstance(rec, dict):
         return {
+            "plan": plan,
+            "style_access": style_access,
             "daily_used": 0,
-            "daily_limit": 10,
-            "remaining_today": 10,
+            "daily_limit": daily_limit,
+            "remaining_today": daily_limit,
             "total_used": 0,
             "expires_at": None,
             "days_left": 30,
             "expired": False,
         }
     today = datetime.now().strftime("%Y-%m-%d")
-    daily_limit = max(1, int(rec.get("daily_limit") or 10))
     daily_used = int(rec.get("daily_used") or 0) if rec.get("usage_date") == today else 0
     remaining_today = max(0, daily_limit - daily_used)
     exp_str = str(rec.get("expires_at") or "").strip() or None
@@ -471,6 +488,8 @@ def _get_pass_quota_info(rec: Optional[dict[str, Any]]) -> dict[str, Any]:
         except Exception:
             pass
     return {
+        "plan": plan,
+        "style_access": style_access,
         "daily_used": daily_used,
         "daily_limit": daily_limit,
         "remaining_today": remaining_today,
@@ -509,7 +528,8 @@ def _try_heal_pass_from_cookies(
                 "bound_email": email,
                 "status": "locked",
                 "revoked": False,
-                "daily_limit": max(1, int(snap.get("daily_limit") or 10)),
+                "plan": str(snap.get("plan") or ("premium" if int(snap.get("daily_limit") or 5) >= 10 else "free")),
+                "daily_limit": max(1, int(snap.get("daily_limit") or 5)),
                 "validity_days": max(1, int(snap.get("validity_days") or 30)),
                 "daily_used": 0,
                 "usage_date": "",
@@ -580,7 +600,8 @@ def is_user_access_verified(request: Request, user: Optional[dict[str, Any]]) ->
     return not _is_pass_expired(rec)
 
 
-def check_user_generation_quota(user: dict[str, Any]) -> dict[str, Any]:
+def _require_active_pass_unblocked(user: dict[str, Any], style_tier: str = "classic_2d") -> dict[str, Any]:
+    """Verify user's pass is active and allows style_tier — NEVER deducts download quota on generate/edit."""
     email = str(user.get("email") or "").strip().lower()
     store = load_access_store()
     code_norm = str(store.get("email_to_code", {}).get(email) or "").strip().upper()
@@ -592,30 +613,69 @@ def check_user_generation_quota(user: dict[str, Any]) -> dict[str, Any]:
     if _is_pass_expired(rec):
         raise HTTPException(status_code=403, detail="Your 1-month access has expired. Contact the administrator to renew your ID.")
     q = _get_pass_quota_info(rec)
-    if q["daily_used"] >= q["daily_limit"]:
+    req_tier = str(style_tier or "classic_2d").strip().lower()
+    if req_tier == "premium" and "premium" not in (q.get("style_access") or []):
         raise HTTPException(
-            status_code=429,
-            detail=f"Daily limit reached ({q['daily_limit']}/{q['daily_limit']} videos used today). Please try again tomorrow.",
+            status_code=403,
+            detail="Premium Characters requires a Premium plan (10 downloads/day). Switch to 2D Classic (Free) or upgrade your plan.",
         )
     return q
 
 
-def increment_user_generation_quota(user: dict[str, Any]) -> dict[str, Any]:
+def consume_user_download_quota(
+    user: dict[str, Any],
+    *,
+    run_id: str,
+    quality: str = "1080p",
+    export_sig: str = "",
+) -> tuple[bool, dict[str, Any]]:
+    """Consume 1 download credit idempotently per finalized export version; never deducts on generate/edit."""
     email = str(user.get("email") or "").strip().lower()
     store = load_access_store()
     code_norm = str(store.get("email_to_code", {}).get(email) or "").strip().upper()
     rec = store.get("passes", {}).get(code_norm) if code_norm else None
     if not isinstance(rec, dict):
-        return _get_pass_quota_info(None)
+        raise HTTPException(status_code=403, detail="Access locked: please verify your Name and Unique ID.")
+    if rec.get("revoked"):
+        raise HTTPException(status_code=403, detail="Your access has been blocked by the administrator.")
+    if _is_pass_expired(rec):
+        raise HTTPException(status_code=403, detail="Your 1-month access has expired. Contact the administrator to renew your ID.")
+
     today = datetime.now().strftime("%Y-%m-%d")
     if rec.get("usage_date") != today:
         rec["usage_date"] = today
         rec["daily_used"] = 0
+        rec["downloaded_exports"] = []
+    exported_list = [str(x) for x in (rec.get("downloaded_exports") or []) if str(x)]
+    export_key = f"{run_id}:{export_sig or quality}"
+    if export_key in exported_list:
+        rec["last_login_at"] = datetime.now().isoformat(timespec="seconds")
+        save_access_store(store)
+        return True, _get_pass_quota_info(rec)
+
+    q = _get_pass_quota_info(rec)
+    if q["daily_used"] >= q["daily_limit"]:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily download limit reached ({q['daily_limit']}/{q['daily_limit']} downloads used today). You can still edit existing projects or download again tomorrow.",
+        )
     rec["daily_used"] = int(rec.get("daily_used") or 0) + 1
     rec["total_used"] = int(rec.get("total_used") or 0) + 1
+    exported_list.append(export_key)
+    rec["downloaded_exports"] = exported_list[-60:]
     rec["last_login_at"] = datetime.now().isoformat(timespec="seconds")
     save_access_store(store)
-    return _get_pass_quota_info(rec)
+    return False, _get_pass_quota_info(rec)
+
+
+def check_user_generation_quota(user: dict[str, Any]) -> dict[str, Any]:
+    """Legacy wrapper: verify active pass without deducting generation/edit quota."""
+    return _require_active_pass_unblocked(user)
+
+
+def increment_user_generation_quota(user: dict[str, Any]) -> dict[str, Any]:
+    """Legacy no-op for quota deduction: quota is now deducted ONLY on video download."""
+    return _require_active_pass_unblocked(user)
 
 
 def get_current_user(request: Request) -> Optional[dict[str, Any]]:
@@ -1031,8 +1091,14 @@ class VerifyAccessReq(BaseModel):
 class AdminCreatePassReq(BaseModel):
     name: str = Field(..., min_length=2, max_length=80)
     code: Optional[str] = Field(None, max_length=64)
-    daily_limit: int = Field(10, ge=1, le=500)
+    plan: str = Field("free", pattern="^(free|premium)$")
+    daily_limit: Optional[int] = Field(None, ge=1, le=500)
     validity_days: int = Field(30, ge=1, le=3650)
+
+
+class AdminSetPlanReq(BaseModel):
+    plan: str = Field("free", pattern="^(free|premium)$")
+    daily_limit: Optional[int] = Field(None, ge=1, le=500)
 
 
 class AdminRenewPassReq(BaseModel):
@@ -1074,11 +1140,18 @@ class GenerateVideoReq(BaseModel):
     use_base_template: bool = False
     reference_ids: list[str] = Field(default_factory=list)
     selected_characters: list[dict[str, Any]] = Field(default_factory=list)
+    style_tier: str = "classic_2d"
     mode: str = "auto"
     active_run_id: Optional[str] = None
     resume_run_id: Optional[str] = None
     selected_clip_id: str = ""
     playhead_sec: Optional[float] = None
+
+
+class ConsumeDownloadReq(BaseModel):
+    run_id: str = Field(..., min_length=3, max_length=120)
+    quality: str = "1080p"
+    export_sig: str = ""
 
 
 class HistoryStepReq(BaseModel):
@@ -1225,6 +1298,8 @@ async def api_auth_status(request: Request, response: Response = None):
         "authenticated": user is not None,
         "user": sanitize_public_user(user),
         "access_verified": verified,
+        "plan": quota.get("plan", "free") if quota else "free",
+        "style_access": quota.get("style_access", ["classic_2d"]) if quota else ["classic_2d"],
         "quota": quota,
         "google_oauth_configured": bool(cid and csec),
         "google_project_configured": bool(gcp_proj),
@@ -1486,7 +1561,9 @@ async def api_verify_access_pass(
         rec["status"] = "locked"
         rec["activated_at"] = now_iso
         rec["expires_at"] = (now_dt + timedelta(days=validity_days)).isoformat(timespec="seconds")
-        rec["daily_limit"] = max(1, int(rec.get("daily_limit") or 10))
+        plan_eff = str(rec.get("plan") or ("premium" if int(rec.get("daily_limit") or 5) >= 10 else "free"))
+        rec["plan"] = plan_eff
+        rec["daily_limit"] = max(1, int(rec.get("daily_limit") or (10 if plan_eff == "premium" else 5)))
         email_to_code[email] = code_norm
     elif not rec.get("expires_at"):
         validity_days = max(1, int(rec.get("validity_days") or 30))
@@ -1503,7 +1580,8 @@ async def api_verify_access_pass(
     pass_snap = {
         "name": rec.get("name"),
         "name_norm": rec.get("name_norm"),
-        "daily_limit": rec.get("daily_limit", 10),
+        "plan": rec.get("plan", "free"),
+        "daily_limit": rec.get("daily_limit", 5),
         "validity_days": rec.get("validity_days", 30),
         "total_used": rec.get("total_used", 0),
         "created_at": rec.get("created_at"),
@@ -1704,7 +1782,7 @@ async def admin_page(request: Request):
     <div class="grid-2">
       <section class="card">
         <h2>➕ Generate User Pass (Name + Unique ID)</h2>
-        <p class="sub">1 ID = 1 Google Account forever. Default limit is <strong>10 videos/day</strong> and <strong>30 days (1 month)</strong> validity from first activation until Admin renews.</p>
+        <p class="sub">1 ID = 1 Google Account forever. <strong>Free Plan</strong> = 2D Classic (5 downloads/day); <strong>Premium Plan</strong> = All Styles (10 downloads/day). Editing &amp; regenerating are free.</p>
         <div class="row">
           <input type="text" id="newUserName" placeholder="User full name (e.g. John Doe)" />
         </div>
@@ -1713,11 +1791,17 @@ async def admin_page(request: Request):
           <button class="btn sec" id="genCodeBtn" type="button">🎲 Generate ID</button>
         </div>
         <div class="row">
-          <label style="font-size:12px;color:#94a3b8;">Daily Limit:
-            <input type="number" id="newDailyLimit" value="10" min="1" max="500" style="width:76px;min-width:76px;margin-left:4px;" />
+          <label style="font-size:12px;color:#94a3b8;">Plan:
+            <select id="newPlanSelect" style="background:#090d18;color:#f8fafc;border:1px solid rgba(148,163,184,0.28);border-radius:8px;padding:7px 9px;font-size:12px;margin-left:4px;">
+              <option value="free" selected>Free (2D Classic • 5/day)</option>
+              <option value="premium">Premium (All Styles • 10/day)</option>
+            </select>
+          </label>
+          <label style="font-size:12px;color:#94a3b8;">Downloads/Day:
+            <input type="number" id="newDailyLimit" value="5" min="1" max="500" style="width:72px;min-width:72px;margin-left:4px;" />
           </label>
           <label style="font-size:12px;color:#94a3b8;">Validity (days):
-            <input type="number" id="newValidityDays" value="30" min="1" max="3650" style="width:80px;min-width:80px;margin-left:4px;" />
+            <input type="number" id="newValidityDays" value="30" min="1" max="3650" style="width:76px;min-width:76px;margin-left:4px;" />
           </label>
           <button class="btn amber" id="createPassBtn" type="button" style="margin-left:auto;">Create Pass</button>
         </div>
@@ -1945,11 +2029,28 @@ async def admin_page(request: Request):
         tdSt.appendChild(pill);
         const tdMail = document.createElement('td'); tdMail.textContent = p.bound_email || '— (Available for first user)';
         const tdQuota = document.createElement('td');
-        tdQuota.textContent = `${p.daily_used || 0} / ${p.daily_limit || 10} today`;
+        const planTag = (p.plan || 'free').toUpperCase();
+        tdQuota.textContent = `${p.daily_used || 0} / ${p.daily_limit || 5} dl/day (${planTag})`;
         const tdExp = document.createElement('td');
         tdExp.textContent = p.expires_at ? `${p.expires_at.slice(0, 10)} (${p.days_left}d left)` : `${p.validity_days || 30}d on first login`;
         const tdAct = document.createElement('td');
         tdAct.className = 'row';
+
+        const planBtn = document.createElement('button');
+        const isPrem = (p.plan || 'free') === 'premium';
+        planBtn.className = 'btn sm ' + (isPrem ? 'sec' : 'amber');
+        planBtn.textContent = isPrem ? '→ Free (5/d)' : '★ Premium (10/d)';
+        planBtn.onclick = async () => {
+          const nextPlan = isPrem ? 'free' : 'premium';
+          await api(`/api/admin/passes/${encodeURIComponent(p.code)}/plan`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ plan: nextPlan })
+          });
+          showMsg(`Updated ${p.name} to ${nextPlan.toUpperCase()} plan.`, 'ok');
+          loadAll();
+        };
+        tdAct.appendChild(planBtn);
 
         const cpBtn = document.createElement('button');
         cpBtn.className = 'btn sec sm'; cpBtn.textContent = '📋 Copy';
@@ -2003,21 +2104,26 @@ async def admin_page(request: Request):
       });
     }
 
+    $('newPlanSelect').onchange = () => {
+      $('newDailyLimit').value = $('newPlanSelect').value === 'premium' ? '10' : '5';
+    };
+
     $('createPassBtn').onclick = async () => {
       const name = $('newUserName').value.trim();
       const code = $('newUserCode').value.trim();
-      const daily_limit = parseInt($('newDailyLimit').value || '10', 10);
+      const plan = $('newPlanSelect').value || 'free';
+      const daily_limit = parseInt($('newDailyLimit').value || (plan === 'premium' ? '10' : '5'), 10);
       const validity_days = parseInt($('newValidityDays').value || '30', 10);
       if (name.length < 2) return showMsg('Please enter a user name (at least 2 characters).', 'err');
       try {
         const res = await api('/api/admin/passes', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, code: code || null, daily_limit, validity_days })
+          body: JSON.stringify({ name, code: code || null, plan, daily_limit, validity_days })
         });
         $('newUserName').value = '';
         $('newUserCode').value = '';
-        showMsg(`✓ Created: Name="${res.pass.name}" | ID="${res.pass.code}" (${res.pass.daily_limit}/day, ${res.pass.validity_days}d)`, 'ok');
+        showMsg(`✓ Created (${res.pass.plan}): Name="${res.pass.name}" | ID="${res.pass.code}" (${res.pass.daily_limit} dl/day, ${res.pass.validity_days}d)`, 'ok');
         await loadAll();
       } catch (e) {
         showMsg(e.message, 'err');
@@ -2112,6 +2218,8 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
         q = _get_pass_quota_info(p)
         passes.append({
             **p,
+            "plan": q["plan"],
+            "style_access": q["style_access"],
             "daily_used": q["daily_used"],
             "daily_limit": q["daily_limit"],
             "days_left": q["days_left"],
@@ -2230,6 +2338,8 @@ async def api_admin_create_pass(req: AdminCreatePassReq, admin: dict = Depends(r
         raise HTTPException(status_code=400, detail="Unique ID must be at least 4 characters.")
     if code in passes:
         raise HTTPException(status_code=409, detail=f"Unique ID '{code}' already exists (already issued/burned).")
+    plan_clean = "premium" if str(req.plan or "free").strip().lower() == "premium" else "free"
+    eff_limit = max(1, int(req.daily_limit or (10 if plan_clean == "premium" else 5)))
     rec = {
         "code": code,
         "name": name_clean,
@@ -2237,10 +2347,12 @@ async def api_admin_create_pass(req: AdminCreatePassReq, admin: dict = Depends(r
         "bound_email": None,
         "status": "unused",
         "revoked": False,
-        "daily_limit": max(1, int(req.daily_limit or 10)),
+        "plan": plan_clean,
+        "daily_limit": eff_limit,
         "validity_days": max(1, int(req.validity_days or 30)),
         "daily_used": 0,
         "usage_date": "",
+        "downloaded_exports": [],
         "total_used": 0,
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "created_by": admin["admin_id"],
@@ -2253,6 +2365,20 @@ async def api_admin_create_pass(req: AdminCreatePassReq, admin: dict = Depends(r
     store["deleted_codes"] = deleted_list
     save_access_store(store)
     return {"ok": True, "pass": rec}
+
+
+@app.post("/api/admin/passes/{code}/plan")
+async def api_admin_set_pass_plan(code: str, req: AdminSetPlanReq, _admin: dict = Depends(require_admin)):
+    code_norm = _normalize_access_code(code)
+    store = load_access_store()
+    rec = store["passes"].get(code_norm)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Pass not found.")
+    plan_clean = "premium" if str(req.plan or "free").strip().lower() == "premium" else "free"
+    rec["plan"] = plan_clean
+    rec["daily_limit"] = max(1, int(req.daily_limit or (10 if plan_clean == "premium" else 5)))
+    save_access_store(store)
+    return {"ok": True, "plan": rec["plan"], "daily_limit": rec["daily_limit"]}
 
 
 @app.post("/api/admin/passes/{code}/renew")
@@ -3263,21 +3389,86 @@ def _extract_audio_with_pyav(video_path: Path, wav_path: Path) -> tuple[bool, fl
         return False, 0.0
 
 
-def _extract_video_keyframes(video_path: Path, out_dir: Path, max_frames: int = 5) -> list[Path]:
+def _extract_video_keyframes(
+    video_path: Path,
+    out_dir: Path,
+    max_frames: int = 12,
+    duration_sec: float = 0.0,
+) -> list[tuple[Path, float]]:
     ffmpeg_bin = _find_ffmpeg_cmd()
+    fp_bin = _find_ffprobe_cmd(ffmpeg_bin)
     if not ffmpeg_bin:
         return []
+    if duration_sec <= 0.1:
+        info = _inspect_media_streams(video_path, ffmpeg_bin, fp_bin)
+        duration_sec = float(info.get("duration") or 0.0)
+    # Sample cleanly every 1.5-2.0s across up to 60s
+    step_sec = 1.6 if duration_sec <= 20 else max(1.8, min(3.0, duration_sec / float(max_frames)))
     frame_tpl = str(out_dir / "kf_%02d.png")
     cmd = [
         ffmpeg_bin, "-nostdin", "-y", "-i", str(video_path),
-        "-vf", "fps=1/2,scale='min(540,iw)':-2",
+        "-vf", f"fps=1/{step_sec:.2f},scale='min(540,iw)':-2",
         "-frames:v", str(max_frames),
         frame_tpl,
     ]
     res = _run_subprocess(cmd, timeout=60)
     if res.returncode != 0:
         return []
-    return sorted(out_dir.glob("kf_*.png"))
+    files = sorted(out_dir.glob("kf_*.png"))
+    return [(f, round(i * step_sec, 2)) for i, f in enumerate(files)]
+
+
+async def _upload_video_to_gemini_file_api(
+    video_path: Path,
+    mime: str,
+    api_key: str,
+) -> Optional[str]:
+    """Upload full reference video via Gemini File API (x-goog-api-key) and poll until ACTIVE."""
+    if not api_key or not video_path.exists():
+        return None
+    try:
+        raw = video_path.read_bytes()
+        if not raw or len(raw) > 85 * 1024 * 1024:
+            return None
+        headers = {
+            "x-goog-api-key": api_key,
+            "X-Goog-Upload-Command": "start, upload, finalize",
+            "X-Goog-Upload-Header-Content-Length": str(len(raw)),
+            "X-Goog-Upload-Header-Content-Type": mime,
+            "Content-Type": mime,
+        }
+        async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=15.0)) as client:
+            up = await client.post(
+                "https://generativelanguage.googleapis.com/upload/v1beta/files",
+                headers=headers,
+                content=raw,
+            )
+            if up.status_code not in {200, 201}:
+                return None
+            fobj = (up.json() or {}).get("file") or up.json() or {}
+            file_uri = str(fobj.get("uri") or "").strip()
+            file_name = str(fobj.get("name") or "").strip()
+            state = str(fobj.get("state") or "ACTIVE").upper()
+            if not file_uri or not file_name:
+                return None
+            # Poll until File API marks the video ACTIVE (up to ~24s)
+            deadline = time.time() + 24.0
+            while state == "PROCESSING" and time.time() < deadline:
+                await asyncio.sleep(1.5)
+                chk = await client.get(
+                    f"https://generativelanguage.googleapis.com/v1beta/{file_name}",
+                    headers={"x-goog-api-key": api_key},
+                    timeout=15.0,
+                )
+                if chk.status_code == 200:
+                    finfo = chk.json() or {}
+                    state = str(finfo.get("state") or "").upper()
+                    file_uri = str(finfo.get("uri") or file_uri).strip()
+                    if state == "FAILED":
+                        return None
+            return file_uri if state == "ACTIVE" else None
+    except Exception:
+        return None
 
 
 def _build_media_parts_for_refs(
@@ -3303,27 +3494,37 @@ def _build_media_parts_for_refs(
         raw = fpath.read_bytes()
 
         if kind == "video":
-            if provider == "gemini" and not force_keyframes and len(raw) <= 18 * 1024 * 1024:
+            kfs = _extract_video_keyframes(fpath, rdir, max_frames=12)
+            if provider == "gemini" and not force_keyframes:
                 parts.append({
                     "kind": "video",
                     "mime": mime,
-                    "b64": base64.b64encode(raw).decode("ascii"),
+                    "path": str(fpath),
+                    "b64": base64.b64encode(raw).decode("ascii") if len(raw) <= 18 * 1024 * 1024 else "",
                     "name": meta["filename"],
                 })
+                # Also pass evenly-spaced timestamped keyframes alongside full video so every cut/prop is grounded!
+                for kf, ts_sec in kfs:
+                    parts.append({
+                        "kind": "image",
+                        "mime": "image/png",
+                        "b64": base64.b64encode(kf.read_bytes()).decode("ascii"),
+                        "name": f"{meta['filename']}@{ts_sec:.1f}s",
+                        "ts_sec": ts_sec,
+                    })
                 continue
-            # Extract keyframes if video > 18MB, force_keyframes=True, or non-Gemini model
-            kfs = _extract_video_keyframes(fpath, rdir, max_frames=5)
             if not kfs:
                 raise HTTPException(
                     status_code=400,
                     detail="Could not extract keyframes from the video (keep videos under 18MB or attach image screenshots).",
                 )
-            for kf in kfs:
+            for kf, ts_sec in kfs:
                 parts.append({
                     "kind": "image",
                     "mime": "image/png",
                     "b64": base64.b64encode(kf.read_bytes()).decode("ascii"),
-                    "name": f"{meta['filename']}:{kf.name}",
+                    "name": f"{meta['filename']}@{ts_sec:.1f}s",
+                    "ts_sec": ts_sec,
                 })
         else:
             if len(raw) > 12 * 1024 * 1024:
@@ -3365,10 +3566,26 @@ async def _call_single_provider_with_key(
     expect_json: bool = False,
 ) -> tuple[dict[str, Any], str]:
     if provider == "gemini":
+        # Upload any reference video via Gemini File API when API key is available
+        resolved_media: list[dict[str, Any]] = []
+        for mp in media_list:
+            if mp.get("kind") == "video" and api_key and mp.get("path"):
+                f_uri = await _upload_video_to_gemini_file_api(Path(mp["path"]), mp["mime"], api_key)
+                if f_uri:
+                    resolved_media.append({**mp, "file_uri": f_uri})
+                    continue
+            if mp.get("b64"):
+                resolved_media.append(mp)
+
         def _gem_payload(mp_list: list[dict[str, Any]]) -> dict[str, Any]:
             gp: list[dict[str, Any]] = [{"text": user_msg}]
             for mp in mp_list:
-                gp.append({"inline_data": {"mime_type": mp["mime"], "data": mp["b64"]}})
+                if mp.get("file_uri"):
+                    gp.append({"file_data": {"mime_type": mp["mime"], "file_uri": mp["file_uri"]}})
+                elif mp.get("b64"):
+                    if mp.get("ts_sec") is not None:
+                        gp.append({"text": f"[Reference Keyframe @ {float(mp['ts_sec']):.1f}s]"})
+                    gp.append({"inline_data": {"mime_type": mp["mime"], "data": mp["b64"]}})
             is_thinking_model = ("2.5" in use_model) or ("3." in use_model) or ("gemini-3" in use_model)
             gen_cfg: dict[str, Any] = {
                 "temperature": 0.45,
@@ -3388,7 +3605,7 @@ async def _call_single_provider_with_key(
             }
 
         try:
-            data, used_m = await _call_gemini_raw(use_model, _gem_payload(media_list), user, override_keys=[api_key])
+            data, used_m = await _call_gemini_raw(use_model, _gem_payload(resolved_media), user, override_keys=[api_key])
         except HTTPException as exc:
             has_video_mp = any(mp.get("kind") == "video" for mp in media_list)
             if exc.status_code == 400 and has_video_mp and reference_ids:
@@ -3984,7 +4201,8 @@ async def _run_studio_generate_pipeline(
         if progress_cb is not None:
             await progress_cb({"pct": pct, "stage": stage, "message": message})
 
-    check_user_generation_quota(user)
+    style_tier = "premium" if str(req.style_tier or "classic_2d").strip().lower() == "premium" else "classic_2d"
+    _require_active_pass_unblocked(user, style_tier=style_tier)
     is_resuming = bool(req.resume_run_id)
     run_id = (
         re.sub(r"[^a-zA-Z0-9_-]", "", str(req.resume_run_id))
@@ -4160,6 +4378,7 @@ async def _run_studio_generate_pipeline(
                         has_media=bool(media_parts),
                         ref_duration_sec=ref_duration_sec,
                         selected_characters=sel_chars,
+                        style_tier=style_tier,
                     )
                     raw_res, provider_used, model_used = await call_connected_model(
                         req.provider, req.model or "", sys_p, user_p, user,
@@ -4361,6 +4580,7 @@ async def _run_studio_generate_pipeline(
         "provider": provider_used,
         "model": model_used,
         "prompt": (req.story.strip() or req.prompt.strip())[:1000] if not req.use_base_template else "Sample Animation Story",
+        "style_tier": style_tier,
         "owner": user["email"],
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "audio_file": auto_audio_name,
@@ -4368,7 +4588,7 @@ async def _run_studio_generate_pipeline(
         "backup_notice": backup_notice,
     }
     (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    quota = increment_user_generation_quota(user)
+    quota = _require_active_pass_unblocked(user, style_tier=style_tier)
     if response is not None:
         maybe_update_oauth_cookie(response, user, request)
 
@@ -4378,6 +4598,7 @@ async def _run_studio_generate_pipeline(
         "title": meta["title"],
         "mode": mode,
         "detected_mode": mode,
+        "style_tier": style_tier,
         "duration": meta["duration"],
         "aspect_ratio": meta["aspect_ratio"],
         "clips_count": meta["clips_count"],
@@ -4395,6 +4616,26 @@ async def _run_studio_generate_pipeline(
     }
     await _emit(100, "done", "Finalizing preview...")
     return result
+
+
+@app.post("/api/quota/consume-download")
+async def api_quota_consume_download(
+    req: ConsumeDownloadReq,
+    user: dict = Depends(require_verified_access),
+):
+    rdir = safe_run_dir(req.run_id)
+    verify_dir_owner(rdir, "meta.json", user)
+    already_counted, quota = consume_user_download_quota(
+        user,
+        run_id=req.run_id,
+        quality=req.quality,
+        export_sig=req.export_sig,
+    )
+    return {
+        "allowed": True,
+        "already_counted": already_counted,
+        "quota": quota,
+    }
 
 
 @app.post("/api/studio/generate")
@@ -4673,6 +4914,7 @@ async def preview_run_html(run_id: str, request: Request):
 <body oncontextmenu="return false;">
   <script>
     window.__STUDIO_EMBEDDED__ = true;
+    window.__STUDIO_RUN_ID__ = {json.dumps(run_id)};
     window.__SANDBOX_MODULE_URL__ = {json.dumps(sandbox_url)};
     {audio_script}
   </script>

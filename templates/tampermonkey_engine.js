@@ -2274,19 +2274,19 @@ __RENDER_SCENES_JS__
     // =========================================================================
     // 7. SUBTITLE CANVAS RENDERER
     // =========================================================================
-    function wrapLines(ctx, words, maxW) {
+    function wrapLines(ctx, words, maxW, spW = 6, popScale = 1.07) {
         const lines = [];
         let cur = [], curW = 0;
-        const spW = ctx.measureText(' ').width;
+        const safeSp = Math.max(spW || 0, 5);
         words.forEach((word, idx) => {
-            const ww = ctx.measureText(word).width;
-            if (cur.length > 0 && curW + spW + ww > maxW) {
+            const ww = ctx.measureText(word).width * popScale;
+            if (cur.length > 0 && curW + safeSp + ww > maxW) {
                 lines.push(cur);
                 cur = [{ word, idx }];
                 curW = ww;
             } else {
                 cur.push({ word, idx });
-                curW += (cur.length > 1 ? spW : 0) + ww;
+                curW += (cur.length > 1 ? safeSp : 0) + ww;
             }
         });
         if (cur.length) lines.push(cur);
@@ -2315,6 +2315,10 @@ __RENDER_SCENES_JS__
         ctx.save();
         ctx.translate(vW * 0.5, posY);
 
+        const hlWord = String(beat.highlightWord || beat.goldWord || '').trim().toLowerCase();
+        const st = studioState.subtitleStyle || 'classicGold';
+        const popScale = 1.07;
+
         let allLines = [];
         let visLines = [];
         let lineWidths = [];
@@ -2325,8 +2329,8 @@ __RENDER_SCENES_JS__
         // Shrink font step-by-step if any token/line would exceed safe pill width
         for (let attempt = 0; attempt < 6; attempt++) {
             ctx.font = `900 ${fs}px "Segoe UI", "Noto Sans Devanagari", Impact, sans-serif`;
-            spW = ctx.measureText(' ').width;
-            allLines = wrapLines(ctx, words, maxTextW);
+            spW = Math.max(ctx.measureText(' ').width, fs * 0.30);
+            allLines = wrapLines(ctx, words, maxTextW, spW, popScale);
             activeLine = 0;
             allLines.forEach((ln, i) => {
                 if (ln.some(tk => tk.idx === activeWordIdx)) activeLine = i;
@@ -2334,7 +2338,11 @@ __RENDER_SCENES_JS__
             const startLine = Math.max(0, Math.min(allLines.length - 2, activeLine - (activeLine % 2)));
             visLines = allLines.slice(startLine, startLine + 2);
             lineWidths = visLines.map(ln =>
-                ln.reduce((sum, tk, i) => sum + ctx.measureText(tk.word).width + (i > 0 ? spW : 0), 0)
+                ln.reduce((sum, tk, i) => {
+                    const isHl = tk.idx === activeWordIdx || (hlWord && tk.word.toLowerCase().includes(hlWord));
+                    const wMul = (isHl && popScale > 1.0) ? popScale : 1.0;
+                    return sum + ctx.measureText(tk.word).width * wMul + (i > 0 ? spW : 0);
+                }, 0)
             );
             maxLineW = Math.max(...lineWidths, 60);
             if (maxLineW <= maxTextW || fs <= 11) break;
@@ -2346,8 +2354,6 @@ __RENDER_SCENES_JS__
 
         const lineStep = fs * 1.32;
         const firstY = visLines.length === 1 ? 0 : -(visLines.length - 1) * lineStep * 0.5;
-        const hlWord = String(beat.highlightWord || beat.goldWord || '').trim().toLowerCase();
-        const st = studioState.subtitleStyle || 'classicGold';
         const boxW = Math.min(maxBoxW, maxLineW + 26);
         const boxH = visLines.length === 1 ? (fs + 16) : (visLines.length * lineStep + 14);
         const halfW = boxW * 0.5;
@@ -2363,11 +2369,13 @@ __RENDER_SCENES_JS__
                 ln.forEach(tk => {
                     const isHl = tk.idx === activeWordIdx || (hlWord && tk.word.toLowerCase().includes(hlWord));
                     const ww = ctx.measureText(tk.word).width;
+                    const isPop = Boolean(textCfg.popActive && isHl);
+                    const drawW = isPop ? ww * popScale : ww;
                     ctx.save();
-                    if (textCfg.popActive && isHl) {
-                        ctx.translate(cx + ww * 0.5, dy);
-                        ctx.scale(1.10, 1.10);
-                        ctx.translate(-(cx + ww * 0.5), -dy);
+                    if (isPop) {
+                        ctx.translate(cx, dy);
+                        ctx.scale(popScale, popScale);
+                        ctx.translate(-cx, -dy);
                     }
                     if (textCfg.glowColor) {
                         ctx.shadowColor = isHl ? (textCfg.activeGlow || textCfg.glowColor) : textCfg.glowColor;
@@ -2383,7 +2391,7 @@ __RENDER_SCENES_JS__
                         : (isHl ? (textCfg.activeColor || '#facc15') : (textCfg.baseColor || '#ffffff'));
                     ctx.fillText(tk.word, cx, dy);
                     ctx.restore();
-                    cx += ww + spW;
+                    cx += drawW + spW;
                 });
             });
         };
@@ -3446,7 +3454,7 @@ __RENDER_SCENES_JS__
             const mb = (blob.size / 1048576).toFixed(1);
             const msg = check.ok ? `✓ Ready (${engineName}): ${check.info} • ${mb} MB` : `⚠ ${check.info}`;
             cachedBlob = blob; cachedQuality = qKey;
-            notifyParent('EXPORT_DONE', { ext: recordedExt, sizeMb: mb, message: msg });
+            lastExportMsg = msg;
             return blob;
         } catch (err) {
             const errMsg = `Export Error: ${err.message || 'Encoding failed'}`;
@@ -3975,16 +3983,71 @@ __RENDER_SCENES_JS__
         highlightCurrentSubtitleRow();
     };
 
+    let lastExportMsg = '';
+
+    function computeCurrentExportSig() {
+        const sigSrc = JSON.stringify({
+            ar: studioState.aspectRatio,
+            st: studioState.subtitleStyle,
+            lg: studioState.lang,
+            mm: studioState.musicMood,
+            clips: (STORY.clips || []).map(c => [c.sceneType, c.srcDuration, c.speed, c.overrideCharacter || '']),
+            beats: (STORY.beats || []).map(b => [b.start, b.end, b.customText || b[studioState.lang] || ''])
+        });
+        let h = 2166136261;
+        for (let i = 0; i < sigSrc.length; i++) {
+            h ^= sigSrc.charCodeAt(i);
+            h = Math.imul(h, 16777619);
+        }
+        return (h >>> 0).toString(36);
+    }
+
+    async function consumeDownloadQuotaIfEmbedded(qKey) {
+        if (!window.__STUDIO_EMBEDDED__) return true;
+        const m = String(window.location.pathname || '').match(/^\/preview\/([a-zA-Z0-9_-]+)/);
+        const runId = String(window.__STUDIO_RUN_ID__ || (m && m[1]) || STORY.id || '').trim();
+        if (!runId) return true;
+        try {
+            const resp = await fetch('/api/quota/consume-download', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    run_id: runId,
+                    quality: qKey || '1080p',
+                    export_sig: computeCurrentExportSig()
+                })
+            });
+            const raw = await resp.text();
+            let data = {};
+            try { data = JSON.parse(raw); } catch {}
+            if (!resp.ok || !data.allowed) {
+                notifyParent('EXPORT_ERROR', { message: data.detail || `Download blocked (${resp.status}).` });
+                return false;
+            }
+            if (data.quota) notifyParent('QUOTA_UPDATE', { quota: data.quota });
+            return true;
+        } catch (err) {
+            notifyParent('EXPORT_ERROR', { message: `Download quota check failed: ${err.message || err}` });
+            return false;
+        }
+    }
+
     async function handleDownloadQuality(q) {
         if (isExporting) return;
         setQuality(q || selectedQuality);
-        if (cachedBlob && cachedQuality === selectedQuality) {
-            saveBlobToDisk(cachedBlob, selectedQuality);
-            notifyParent('EXPORT_DONE', { ext: recordedExt, sizeMb: (cachedBlob.size / 1048576).toFixed(1), message: '✓ Saved!' });
-            return;
-        }
-        const blob = await exportStoryVideo(selectedQuality);
-        if (blob) saveBlobToDisk(blob, selectedQuality);
+        const isCached = Boolean(cachedBlob && cachedQuality === selectedQuality);
+        const blob = isCached ? cachedBlob : await exportStoryVideo(selectedQuality);
+        if (!blob) return;
+        notifyParent('EXPORT_PROGRESS', { pct: 99, text: 'Verifying download quota...' });
+        const ok = await consumeDownloadQuotaIfEmbedded(selectedQuality);
+        if (!ok) return;
+        saveBlobToDisk(blob, selectedQuality);
+        const mb = (blob.size / 1048576).toFixed(1);
+        notifyParent('EXPORT_DONE', {
+            ext: recordedExt,
+            sizeMb: mb,
+            message: (!isCached && lastExportMsg) ? lastExportMsg : '✓ Saved!'
+        });
     }
 
     if ($('hudEditBtn')) {
