@@ -1576,6 +1576,21 @@ async def api_auth_status(request: Request, response: Response = None):
         response.headers["Cache-Control"] = "no-store, private"
     user = get_current_user(request)
     needs_google_reauth = False
+    user_email = (user.get("email") or "").strip().lower() if user else ""
+    cfg_snap = load_config()
+    saved_user_gem = str(cfg_snap.get("user_models", {}).get(user_email, {}).get("gemini", {}).get("api_key") or "").strip() if user_email else ""
+    saved_admin_gem = _get_saved_provider_keys(cfg_snap, "gemini")
+    env_gem_present = any(bool(os.environ.get(en, "").strip()) for en in ("GEMINI_APIS", "GEMINI_API_KEYS", "GEMINI_API_KEY"))
+    if saved_user_gem:
+        gemini_key_source = "user_key"
+    elif saved_admin_gem:
+        gemini_key_source = "admin_pool"
+    elif env_gem_present:
+        gemini_key_source = "env"
+    else:
+        gemini_key_source = "none"
+    gemini_api_key_configured = gemini_key_source != "none"
+
     if user:
         if response is not None:
             set_session_cookie(response, user, secure=is_https_request(request))
@@ -1586,9 +1601,9 @@ async def api_auth_status(request: Request, response: Response = None):
                     ref = await refresh_google_access_token(user["sid"], tok_rec, user=user)
                     if ref:
                         maybe_update_oauth_cookie(response, user, request)
-                    elif user.get("_oauth_revoked") and not os.environ.get("GEMINI_API_KEY", "").strip():
+                    elif user.get("_oauth_revoked") and not gemini_api_key_configured:
                         needs_google_reauth = True
-                elif not os.environ.get("GEMINI_API_KEY", "").strip():
+                elif not gemini_api_key_configured:
                     needs_google_reauth = True
     cid, csec, gcp_proj = get_google_oauth_creds()
     redirect_uri = get_public_base_url(request) + "/api/auth/google/callback"
@@ -1600,11 +1615,14 @@ async def api_auth_status(request: Request, response: Response = None):
         "user": sanitize_public_user(user),
         "access_verified": verified,
         "plan": quota.get("plan", "free") if quota else "free",
-        "style_access": quota.get("style_access", ["classic_2d"]) if quota else ["classic_2d"],
+        "style_access": quota.get("style_access", ["2d_classic", "classic_2d"]) if quota else ["2d_classic", "classic_2d"],
         "quota": quota,
         "google_oauth_configured": bool(cid and csec),
         "google_project_configured": bool(gcp_proj),
         "needs_google_reauth": needs_google_reauth,
+        "gemini_api_key_configured": gemini_api_key_configured,
+        "gemini_key_source": gemini_key_source,
+        "gemini_auth_mode": "api_key",
         "redirect_uri": redirect_uri,
     }
 
@@ -3468,14 +3486,17 @@ async def api_admin_test_pool_key(req: AdminTestPoolKeyReq, _admin: dict = Depen
         msg = await verify_provider_connection(pid, raw_key, MODEL_CATALOG[pid]["models"][0], MODEL_CATALOG[pid]["default_base_url"])
         return {"ok": True, "message": msg}
 
-    # Live tiny generateContent test strictly with x-goog-api-key header (never Authorization Bearer)
+    # Live tiny generateContent test strictly through centralized Gemini API-key helper (never Authorization Bearer)
     test_model = normalize_gemini_model_name(MODEL_CATALOG["gemini"]["models"][0])
     ep = f"https://generativelanguage.googleapis.com/v1beta/models/{test_model}:generateContent"
     async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(
+        resp = await _gemini_http_request(
+            client,
+            "POST",
             ep,
-            headers={"x-goog-api-key": raw_key, "Content-Type": "application/json"},
-            json={"contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}], "generationConfig": {"maxOutputTokens": 8}},
+            api_key=raw_key,
+            json_body={"contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}], "generationConfig": {"maxOutputTokens": 8}},
+            timeout=20.0,
         )
         if resp.status_code == 200:
             _record_pool_key_usage("gemini", raw_key, tokens_est=8)
@@ -3485,16 +3506,19 @@ async def api_admin_test_pool_key(req: AdminTestPoolKeyReq, _admin: dict = Depen
             avail = await _list_available_gemini_models(client, raw_key, {}, force_refresh=True)
             if avail:
                 alt = avail[0]
-                r2 = await client.post(
+                r2 = await _gemini_http_request(
+                    client,
+                    "POST",
                     f"https://generativelanguage.googleapis.com/v1beta/models/{alt}:generateContent",
-                    headers={"x-goog-api-key": raw_key, "Content-Type": "application/json"},
-                    json={"contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}], "generationConfig": {"maxOutputTokens": 8}},
+                    api_key=raw_key,
+                    json_body={"contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}], "generationConfig": {"maxOutputTokens": 8}},
+                    timeout=20.0,
                 )
                 if r2.status_code == 200:
                     _record_pool_key_usage("gemini", raw_key, tokens_est=8)
                     return {"ok": True, "status": 200, "message": f"Key verified on {alt} ({len(avail)} models available)."}
         _record_pool_key_error("gemini", raw_key, resp.status_code, resp.text)
-        raise HTTPException(status_code=resp.status_code, detail=f"Key test failed (HTTP {resp.status_code}): {resp.text[:260]}")
+        raise HTTPException(status_code=resp.status_code, detail=f"Key test failed: {_format_gemini_error(resp.status_code, resp.text)}")
 
 
 @app.post("/api/admin/gemini-key")
@@ -3557,12 +3581,15 @@ async def api_models_catalog(user: dict = Depends(require_verified_access), resp
 async def verify_provider_connection(provider: str, api_key: str, model: str, base_url: str) -> str:
     async with httpx.AsyncClient(timeout=20.0) as client:
         if provider == "gemini":
-            resp = await client.get(
+            resp = await _gemini_http_request(
+                client,
+                "GET",
                 "https://generativelanguage.googleapis.com/v1beta/models",
-                headers={"x-goog-api-key": api_key},
+                api_key=api_key,
+                timeout=20.0,
             )
             if resp.status_code != 200:
-                raise HTTPException(status_code=400, detail=f"Gemini connection failed ({resp.status_code}): {resp.text[:250]}")
+                raise HTTPException(status_code=400, detail=f"Gemini connection failed: {_format_gemini_error(resp.status_code, resp.text)}")
             return f"Connected to Gemini ({model})"
 
         if provider == "claude":
@@ -3780,6 +3807,90 @@ _LIST_MODELS_CACHE: dict[str, tuple[float, list[str]]] = {}
 _GEMINI_RETRY_DELAYS: tuple[float, ...] = (1.5, 3.5, 7.0)
 
 
+def _redact_secrets(text: str) -> str:
+    s = str(text or "")
+    s = re.sub(r"AIza[0-9A-Za-z_-]{16,}", "AIza[REDACTED]", s)
+    s = re.sub(r"(Bearer\s+)[A-Za-z0-9._-]+", r"\1[REDACTED]", s, flags=re.I)
+    s = re.sub(r"([?&]key=)[^&\s]+", r"\1[REDACTED]", s, flags=re.I)
+    return s
+
+
+def _format_gemini_error(status_code: int, raw_text: str) -> str:
+    """Return full sanitized message, reason, and metadata from Gemini errors without arbitrary slicing."""
+    clean_raw = _redact_secrets(raw_text or "")
+    try:
+        parsed = json.loads(clean_raw)
+        err_obj = parsed.get("error") if isinstance(parsed, dict) else None
+        if isinstance(err_obj, dict):
+            msg = _redact_secrets(str(err_obj.get("message") or "").strip())
+            status_lbl = str(err_obj.get("status") or "").strip()
+            reasons: list[str] = []
+            meta_parts: list[str] = []
+            for d in (err_obj.get("details") or []):
+                if not isinstance(d, dict):
+                    continue
+                if d.get("reason"):
+                    reasons.append(str(d["reason"]))
+                if d.get("metadata"):
+                    meta_parts.append(_redact_secrets(json.dumps(d["metadata"], ensure_ascii=False)))
+            pieces = [f"HTTP {status_code}" + (f" ({status_lbl})" if status_lbl else "")]
+            if msg:
+                pieces.append(msg)
+            if reasons:
+                pieces.append(f"reason={','.join(reasons)}")
+            if meta_parts:
+                pieces.append(f"metadata={'; '.join(meta_parts)}")
+            return ": ".join(pieces[:2]) + (" | " + " | ".join(pieces[2:]) if len(pieces) > 2 else "")
+    except Exception:
+        pass
+    return f"HTTP {status_code}: {clean_raw}" if clean_raw else f"HTTP {status_code}"
+
+
+async def _gemini_http_request(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    api_key: str = "",
+    oauth_headers: Optional[dict[str, str]] = None,
+    json_body: Any = None,
+    content: Any = None,
+    extra_headers: Optional[dict[str, str]] = None,
+    timeout: Optional[float] = None,
+) -> httpx.Response:
+    """Centralized auth helper for EVERY generativelanguage.googleapis.com call.
+
+    When an API key is supplied, attaches ONLY `x-goog-api-key` + `Content-Type`
+    (strictly strips `Authorization` and `x-goog-user-project` to prevent HTTP 403 clashes).
+    """
+    hdrs: dict[str, str] = {}
+    if api_key:
+        hdrs["x-goog-api-key"] = api_key
+        hdrs["Content-Type"] = "application/json"
+    else:
+        for k, v in (oauth_headers or {}).items():
+            hdrs[k] = v
+        hdrs.setdefault("Content-Type", "application/json")
+    for k, v in (extra_headers or {}).items():
+        if api_key and k.lower() in {"authorization", "x-goog-user-project"}:
+            continue
+        hdrs[k] = v
+
+    req_kw: dict[str, Any] = {"headers": hdrs}
+    if json_body is not None:
+        req_kw["json"] = json_body
+    if content is not None:
+        req_kw["content"] = content
+    if timeout is not None:
+        req_kw["timeout"] = timeout
+    m_up = method.upper()
+    if m_up == "GET":
+        return await client.get(url, **req_kw)
+    if m_up == "POST":
+        return await client.post(url, **req_kw)
+    return await client.request(m_up, url, **req_kw)
+
+
 async def _list_available_gemini_models(
     client: httpx.AsyncClient,
     api_key: str,
@@ -3792,10 +3903,12 @@ async def _list_available_gemini_models(
     if not force_refresh and cached and (now - cached[0]) < 300.0 and cached[1]:
         return list(cached[1])
     try:
-        req_hdrs = {"x-goog-api-key": api_key} if api_key else dict(headers or {})
-        r = await client.get(
+        r = await _gemini_http_request(
+            client,
+            "GET",
             "https://generativelanguage.googleapis.com/v1beta/models",
-            headers=req_hdrs,
+            api_key=api_key,
+            oauth_headers=headers,
             timeout=20.0,
         )
         if r.status_code != 200:
@@ -4093,16 +4206,18 @@ async def _call_gemini_raw(
             async def _post_with_retries(target_model: str, *, api_key: str = "", headers: Optional[dict[str, str]] = None, max_attempts: int = 3) -> Optional[httpx.Response]:
                 nonlocal last_resp, last_exc, transient_exhausted
                 ep = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
-                # Strictly NEVER mix Authorization: Bearer with x-goog-api-key!
-                if api_key:
-                    req_hdrs = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
-                else:
-                    req_hdrs = {"Content-Type": "application/json", **dict(headers or {})}
 
                 for att in range(max_attempts):
                     _check_job_not_cancelled()
                     try:
-                        resp = await client.post(ep, headers=req_hdrs, json=payload)
+                        resp = await _gemini_http_request(
+                            client,
+                            "POST",
+                            ep,
+                            api_key=api_key,
+                            oauth_headers=headers,
+                            json_body=payload,
+                        )
                         last_resp = resp
                     except (JobCancelledError, asyncio.CancelledError):
                         raise
@@ -4123,7 +4238,14 @@ async def _call_gemini_raw(
                     if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "maxoutputtokens", "systeminstruction", "developer instruction", "thinking", "thinkingbudget", "includethoughts")):
                         adapted = _adapt_gemini_payload_for_retry(payload, resp.text)
                         try:
-                            resp2 = await client.post(ep, headers=req_hdrs, json=adapted)
+                            resp2 = await _gemini_http_request(
+                                client,
+                                "POST",
+                                ep,
+                                api_key=api_key,
+                                oauth_headers=headers,
+                                json_body=adapted,
+                            )
                             last_resp = resp2
                             if resp2.status_code == 200:
                                 return resp2
@@ -4179,14 +4301,14 @@ async def _call_gemini_raw(
                         models_note = f" | Active ListModels on key: {', '.join(last_live_models[:12])}" if last_live_models else ""
                         raise HTTPException(
                             status_code=resp.status_code,
-                            detail=f"Gemini API ({requested_model}) HTTP {resp.status_code}: {resp.text[:260]}{models_note}",
+                            detail=f"Gemini API ({requested_model}) {_format_gemini_error(resp.status_code, resp.text)}{models_note}",
                         )
                     if _is_quota_limit_error(resp.status_code, resp.text) or resp.status_code in {401, 403}:
                         if is_user_key:
                             user_key_failed_quota = True
                             user["_user_key_exhausted"] = True
                             _mark_key_cooldown(api_key, 120.0)
-                            _record_user_key_stats(user, "gemini", False, f"HTTP {resp.status_code}: {resp.text[:120]}")
+                            _record_user_key_stats(user, "gemini", False, _format_gemini_error(resp.status_code, resp.text))
                         else:
                             _record_pool_key_error("gemini", api_key, resp.status_code, resp.text)
                         continue
@@ -4222,7 +4344,7 @@ async def _call_gemini_raw(
                             models_note = f" | Active ListModels on OAuth: {', '.join(last_live_models[:12])}" if last_live_models else ""
                             raise HTTPException(
                                 status_code=resp.status_code,
-                                detail=f"Gemini API ({requested_model}) HTTP {resp.status_code}: {resp.text[:260]}{models_note}",
+                                detail=f"Gemini API ({requested_model}) {_format_gemini_error(resp.status_code, resp.text)}{models_note}",
                             )
 
             # 3. Healthy backup model failover ONLY when no external fallback keys remain and primary model hit transient overload/quota
@@ -4257,10 +4379,10 @@ async def _call_gemini_raw(
                             return b_resp.json(), backup_model
 
             _check_job_not_cancelled()
-            err_txt = last_resp.text[:350] if last_resp is not None else (str(last_exc) or "No active Gemini key")
+            err_txt = _format_gemini_error(last_resp.status_code, last_resp.text) if last_resp is not None else (_redact_secrets(str(last_exc)) or "No active Gemini key")
             err_code = last_resp.status_code if last_resp is not None else 503
             models_note = f" | Active ListModels: {', '.join(last_live_models[:12])}" if last_live_models else ""
-            raise HTTPException(status_code=err_code, detail=f"Gemini API ({requested_model}) HTTP {err_code}: {err_txt}{models_note}")
+            raise HTTPException(status_code=err_code, detail=f"Gemini API ({requested_model}) {err_txt}{models_note}")
         finally:
             _register_job_client(client, register=False)
 
@@ -4746,9 +4868,17 @@ async def _upload_video_to_gemini_file_api(
             _register_job_client(client, register=True)
             try:
                 _check_job_not_cancelled()
-                up = await client.post(
+                up = await _gemini_http_request(
+                    client,
+                    "POST",
                     "https://generativelanguage.googleapis.com/upload/v1beta/files",
-                    headers=headers,
+                    api_key=api_key,
+                    extra_headers={
+                        "X-Goog-Upload-Command": "start, upload, finalize",
+                        "X-Goog-Upload-Header-Content-Length": str(len(raw)),
+                        "X-Goog-Upload-Header-Content-Type": mime,
+                        "Content-Type": mime,
+                    },
                     content=raw,
                 )
                 if up.status_code not in {200, 201}:
@@ -4765,9 +4895,11 @@ async def _upload_video_to_gemini_file_api(
                     _check_job_not_cancelled()
                     await asyncio.sleep(1.5)
                     _check_job_not_cancelled()
-                    chk = await client.get(
+                    chk = await _gemini_http_request(
+                        client,
+                        "GET",
                         f"https://generativelanguage.googleapis.com/v1beta/{file_name}",
-                        headers={"x-goog-api-key": api_key},
+                        api_key=api_key,
                         timeout=15.0,
                     )
                     if chk.status_code == 200:
@@ -5328,6 +5460,10 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
   {clean_mod}
 
   const mod = (typeof STORY_MODULE !== 'undefined' && STORY_MODULE) ? STORY_MODULE : null;
+  if (mod && mod.SCENE_HELPERS) {{
+    mod.SCENE_HELPERS.drawSpeechBubble = function () {{}};
+    mod.SCENE_HELPERS.drawTypedSpeechBubble = function () {{}};
+  }}
   const renderers = (mod && mod.SCENE_RENDERERS) ? mod.SCENE_RENDERERS : {{}};
   const renderSceneFn = (mod && typeof mod.renderScene === 'function') ? mod.renderScene : null;
   const defaultHandle = (mod && mod.STORY && mod.STORY.handle) ? mod.STORY.handle : '@zuppo.ai4';
@@ -6392,6 +6528,108 @@ async def api_get_run_blueprint(run_id: str, _user: dict = Depends(require_verif
         "can_undo": h_idx > 0,
         "can_redo": bool(history) and h_idx < len(history) - 1,
     }
+
+
+@app.post("/api/studio/import-script")
+async def api_import_user_script(req: ImportUserJsReq, user: dict = Depends(require_verified_access)):
+    """Import a standalone Tampermonkey .user.js / STORY_MODULE script into the sandboxed studio after verification."""
+    _require_active_pass_unblocked(user, style_tier="2d_classic")
+    parsed = parse_imported_tampermonkey_userjs(req.script)
+    handle = (req.handle or parsed.get("handle") or "@zuppo.ai4").strip() or "@zuppo.ai4"
+    lang = req.lang if req.lang in {"english", "hinglish", "hindi"} else "english"
+    aspect_ratio = req.aspect_ratio if req.aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else str(parsed.get("aspectRatio") or "9:16")
+
+    if "STORY_MODULE" in req.script:
+        raw_mod = req.script
+    else:
+        run_id_tmp = f"imp_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+        story_obj = {
+            "title": parsed.get("title") or "Imported Story",
+            "handle": handle,
+            "totalDuration": parsed.get("totalDuration") or 12.0,
+            "fps": 30,
+            "clips": parsed.get("clips") or [],
+            "beats": parsed.get("beats") or [],
+            "sfx": parsed.get("sfx") or [],
+        }
+        r_entries = [f"{k}: {v}" for k, v in (parsed.get("sceneRenderersMap") or {}).items()]
+        raw_mod = (
+            "const STORY_MODULE = (function () {\n  'use strict';\n"
+            "  function drawArm(ctx,sx,sy,ex,ey,hx,hy,sc,sk,o){o=o||{};ctx.save();ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle=o.outline||'#14100c';ctx.lineWidth=(o.width||9)+3.6;ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(ex,ey);ctx.lineTo(hx,hy);ctx.stroke();ctx.strokeStyle=sc;ctx.lineWidth=o.width||9;ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(ex,ey);ctx.lineTo(hx,hy);ctx.stroke();ctx.fillStyle=sk;ctx.beginPath();ctx.arc(hx,hy,5,0,Math.PI*2);ctx.fill();ctx.restore();}\n"
+            f"  const CHARACTERS = {json.dumps(parsed.get('characters') or {}, ensure_ascii=False)};\n"
+            f"  const STORY = {json.dumps(story_obj, ensure_ascii=False)};\n"
+            f"  const SCENE_HELPERS = Object.assign({{ drawArm }}, ({parsed.get('sceneHelpersSource') or '{}'}));\n"
+            "  const SCENE_RENDERERS = {\n" + ",\n".join(r_entries) + "\n  };\n"
+            "  function renderScene(ctx,st,lt,d,z,s){const fn=SCENE_RENDERERS[st];if(!fn)throw new Error('Missing '+st);fn(ctx,lt,d,z,s||{});}\n"
+            "  return { CHARACTERS, STORY, SCENE_HELPERS, SCENE_RENDERERS, renderScene };\n})();\n"
+        )
+    raw_mod = inject_handle_and_clean_story_in_module(raw_mod, handle)
+    ver = await asyncio.to_thread(inspect_and_verify_story_module, raw_mod, handle, True, "2d_classic")
+    if not ver.get("ok") or not ver.get("extracted"):
+        raise HTTPException(status_code=400, detail=f"Imported script validation failed: {' | '.join(ver.get('errors') or ['Invalid script'])}")
+
+    run_id = f"imp_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    story_meta = build_sanitized_story_meta(
+        ver["extracted"], run_id=run_id, lang=lang, handle=handle, aspect_ratio=aspect_ratio, mode="new",
+    )
+    compiled_js = compile_runner_js(story_meta, hide_script_in_runner=True)
+    rdir = PROJECTS_DIR / run_id
+    rdir.mkdir(parents=True, exist_ok=True)
+    (rdir / "runner.js").write_text(compiled_js, encoding="utf-8")
+    _save_hidden_job_state(
+        rdir,
+        plan_text="Imported .user.js module",
+        script_source=raw_mod,
+        story_meta=story_meta,
+        history=[{"plan": "Imported .user.js module", "scriptSource": raw_mod, "storyMeta": story_meta, "createdAt": datetime.now().isoformat(timespec="seconds")}],
+        history_index=0,
+    )
+    meta = {
+        "run_id": run_id, "title": story_meta["title"], "mode": "new", "handle": handle, "lang": lang,
+        "aspect_ratio": aspect_ratio, "duration": story_meta["duration"],
+        "clips_count": len(story_meta["clips"]), "beats_count": len(story_meta["beats"]),
+        "provider": "imported", "model": "tampermonkey-userjs", "owner": user["email"],
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {
+        "run_id": run_id, "title": meta["title"], "duration": meta["duration"],
+        "clips_count": meta["clips_count"], "preview_url": f"/preview/{run_id}", "story_meta": story_meta,
+    }
+
+
+@app.get("/api/studio/runs/{run_id}/export-userscript")
+async def api_export_standalone_userjs(run_id: str, user: dict = Depends(require_verified_access)):
+    """Download standalone Tampermonkey .user.js bundle for an owned run."""
+    rdir = safe_run_dir(run_id)
+    meta = verify_dir_owner(rdir, "meta.json", user)
+    job_state = _load_hidden_job_state(rdir)
+    story_meta = dict(job_state.get("story_meta") or {})
+    if not story_meta:
+        raise HTTPException(status_code=404, detail="Run metadata not found.")
+    script_src = str(job_state.get("script_source") or "")
+    if script_src:
+        story_meta["stage2ModuleJs"] = strip_js_comments(script_src)
+    runner_body = compile_runner_js(story_meta, hide_script_in_runner=False)
+    safe_title = strip_markdown_text(meta.get("title") or "Zuppo Story Video")[:60]
+    header = (
+        "// ==UserScript==\n"
+        f"// @name         {safe_title} — Zuppo AI Studio\n"
+        "// @namespace    https://zuppo.studio\n"
+        "// @version      1.0\n"
+        "// @description  Standalone 9:16 Canvas 2D Story Engine\n"
+        "// @match        *://*/*\n"
+        "// @grant        none\n"
+        "// ==/UserScript==\n\n"
+    )
+    return Response(
+        content=header + runner_body,
+        media_type="application/javascript; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{run_id}.user.js"',
+            "Cache-Control": "no-store, private",
+        },
+    )
 
 
 @app.get("/api/studio/sandbox-module/{run_id}")

@@ -597,7 +597,6 @@
             cachedBlob = cachedQuality = null;
             updateDownloadLabel();
             renderInShotTimeline();
-            if ('speechSynthesis' in window) window.speechSynthesis.cancel();
             if (!isPaused && !isEnded) playLoadedBufferFrom(elapsed);
         }
 
@@ -668,14 +667,6 @@
                 const segKey = `seg_${activeBeat.uid}`;
                 if (!cueState.triggered.has(segKey)) {
                     cueState.triggered.add(segKey);
-                    if (!isMuted && 'speechSynthesis' in window) {
-                        try {
-                            window.speechSynthesis.cancel();
-                            const u = new SpeechSynthesisUtterance(getBeatText(activeBeat));
-                            u.lang = 'hi-IN'; u.rate = 0.94;
-                            window.speechSynthesis.speak(u);
-                        } catch (e) {}
-                    }
                 }
             }
         }
@@ -1507,7 +1498,6 @@
             $('q1080Btn').disabled = $('q4kBtn').disabled = $('replayBtn').disabled = $('downloadBtn').disabled = true;
             $('validationNote').textContent = '';
             stopLoadedBufferPlayback();
-            if ('speechSynthesis' in window) window.speechSynthesis.cancel();
             try {
                 let blob = await exportWithWebCodecsMP4(qKey);
                 let engineName = 'Standard H.264+AAC MP4';
@@ -1673,7 +1663,7 @@
         $('downloadSrtEndBtn').onclick = downloadSRTFile;
         $('addLineNowBtn').onclick = () => {
             const totalDur = getTotalVideoDuration(), startT = Math.min(totalDur - 0.5, roundTenth(elapsed)), endT = Math.min(totalDur, roundTenth(startT + 3.0));
-            const newBeat = { uid: nextUid('b'), start: startT, end: Math.max(startT + 0.5, endT), hindi: 'नई पंक्ति...', customText: 'नई पंक्ति...' };
+            const newBeat = { uid: nextUid('b'), start: startT, end: Math.max(startT + 0.5, endT), english: 'New subtitle line...', hinglish: 'New subtitle line...', hindi: 'New subtitle line...', customText: 'New subtitle line...' };
             STORY.beats.push(newBeat); STORY.beats.sort((a, b) => a.start - b.start);
             renderSubtitleLinesEditor(); renderInShotTimeline(); refreshNow();
         };
@@ -1685,13 +1675,12 @@
             e.stopPropagation(); isMuted = !isMuted; ensureAudio(); updateLiveAudioGain();
             $('muteBtn').textContent = isMuted ? '🔇' : '🔊';
             if (!isMuted && loadedAudioBuffer && !isPaused && !isEnded) playLoadedBufferFrom(elapsed);
-            else if (isMuted && 'speechSynthesis' in window) window.speechSynthesis.cancel();
         };
         const togglePause = () => {
             if (isEnded || isExporting) return;
             ensureAudio(); isPaused = !isPaused;
             adCard.classList.toggle('is-paused', isPaused); $('pauseBtn').textContent = isPaused ? '▶' : '⏸';
-            if (isPaused) { stopLoadedBufferPlayback(); if ('speechSynthesis' in window) window.speechSynthesis.cancel(); }
+            if (isPaused) { stopLoadedBufferPlayback(); }
             else { lastWall = performance.now(); if (loadedAudioBuffer) playLoadedBufferFrom(elapsed); }
         };
         $('pauseBtn').onclick = e => { e.stopPropagation(); togglePause(); };
@@ -1723,7 +1712,6 @@
         };
         const closeStudio = () => {
             isAlive = false; stopLoadedBufferPlayback();
-            if ('speechSynthesis' in window) window.speechSynthesis.cancel();
             if (audioCtx && audioCtx.state !== 'closed') audioCtx.close().catch(() => {});
             host.remove();
         };

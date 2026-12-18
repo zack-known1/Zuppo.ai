@@ -105,7 +105,10 @@
     el.classList.remove('ok', 'error', 'warn', 'hidden');
     if (mode) el.classList.add(mode);
 
-    const needsReauth = isToast && mode === 'error' && /oauth|expire|permission|unauthenticated|reconnect/i.test(str);
+    const needsReauth = isToast && mode === 'error' && (
+      /invalid_grant|needs_google_reauth|reconnect google/i.test(str) ||
+      (/oauth.*(expire|revok|unauth)/i.test(str) && !/api[ _-]?key|x-goog-api-key|403/i.test(str))
+    );
     if (needsReauth) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -2441,6 +2444,7 @@
     $('previewEditorBtn').disabled = !enabled;
     $('previewDownload1080Btn').disabled = !enabled;
     $('previewDownload4kBtn').disabled = !enabled;
+    if ($('previewExportUserJsBtn')) $('previewExportUserJsBtn').disabled = !enabled;
     if ($('actionsPopupHint')) $('actionsPopupHint').classList.toggle('hidden', enabled);
     if (!enabled && $('studioActionsWrap')) {
       $('studioActionsWrap').style.setProperty('--editor-offset', '0px');
@@ -2497,6 +2501,49 @@
     $('exportBarFill').style.width = '3%';
     sendToPreview({ type: 'EXPORT_MP4', quality: '4k' });
   };
+  if ($('previewExportUserJsBtn')) {
+    $('previewExportUserJsBtn').onclick = () => {
+      closeActionsPopup();
+      if (!state.activeRunId) return;
+      const a = document.createElement('a');
+      a.href = `/api/studio/runs/${encodeURIComponent(state.activeRunId)}/export-userscript`;
+      a.download = `${state.activeRunId}.user.js`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => a.remove(), 5000);
+    };
+  }
+  if ($('openImportScriptBtn') && $('importScriptFileInput')) {
+    $('openImportScriptBtn').onclick = () => {
+      closeActionsPopup();
+      $('importScriptFileInput').click();
+    };
+    $('importScriptFileInput').onchange = async e => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      const text = await f.text();
+      if (!window.confirm(`Mount verified script "${f.name}" into the sandboxed preview & timeline?`)) return;
+      try {
+        const res = await apiJson('/api/studio/import-script', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            script: text,
+            handle: $('storyHandleInput')?.value.trim() || '@zuppo.ai4',
+            lang: $('storyLangSelect')?.value || 'english',
+            aspect_ratio: $('storyAspectSelect')?.value || '9:16'
+          })
+        });
+        updateDetectedVideoCharacters(res.story_meta);
+        loadPreviewRun(res);
+        await loadRunsHistory();
+        setStatusLog($('promptStatusLog'), `✓ Imported "${res.title}" (${res.clips_count} scenes)`, 'ok', 4500);
+      } catch (err) {
+        setStatusLog($('promptStatusLog'), `Import failed: ${err.message}`, 'error');
+      }
+    };
+  }
   window.addEventListener('message', e => {
     const msg = e.data;
     if (!msg || msg.source !== 'zuppo-studio-preview') return;

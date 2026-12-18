@@ -1524,23 +1524,28 @@ for (const c of clips) {
   }
 }
 
-// Style-lock validation: reject armless pill stubs when styleTier === 'premium'
-if (checkRenderers && styleTier === 'premium') {
+// Style-lock + connected-arm validation when checkRenderers === true
+if (checkRenderers) {
   const helperKeys = Object.keys(mod.SCENE_HELPERS || {});
-  const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
   const srcAll = helperKeys.map(k => typeof mod.SCENE_HELPERS[k] === 'function' ? mod.SCENE_HELPERS[k].toString() : '').join('\\n');
-  if (humanHelperFn) {
-    const tCtx = makeRasterCtx();
-    const sampleChar = Object.values(chars)[0] || { id: 'lead', species: 'human', palette: { top: '#78350f', skin: '#e5a773', bottom: '#1e293b' }, traits: ['glasses'] };
-    try {
-      humanHelperFn(tCtx, sampleChar, { x: 180, y: 450, facing: 1, pose: 'idle', emotion: 'happy', holdProp: 'glass' }, 0.5);
-    } catch (_) {}
-    const hStats = tCtx._stats;
-    if (hStats.ops < 10 || !mod.SCENE_HELPERS.drawPremiumCharacter) {
-      errors.push('Premium Style Lock Failed: SCENE_HELPERS must define drawPremiumCharacter with articulated filled sleeves, hands gripping props, filled trousers & shoes (not bare armless capsule pills).');
+  if (typeof mod.SCENE_HELPERS?.drawArm !== 'function' && !srcAll.includes('drawArm')) {
+    errors.push('Connected Arm Helper Missing: SCENE_HELPERS must define drawArm(ctx, sx, sy, ex, ey, hx, hy, sleeveColor, skinColor, opts) for clean shoulder->elbow->hand->prop attachment.');
+  }
+  if (styleTier === 'premium') {
+    const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
+    if (humanHelperFn) {
+      const tCtx = makeRasterCtx();
+      const sampleChar = Object.values(chars)[0] || { id: 'lead', species: 'human', palette: { top: '#78350f', skin: '#e5a773', bottom: '#1e293b' }, traits: ['glasses'] };
+      try {
+        humanHelperFn(tCtx, sampleChar, { x: 180, y: 450, facing: 1, pose: 'idle', emotion: 'happy', holdProp: 'glass' }, 0.5);
+      } catch (_) {}
+      const hStats = tCtx._stats;
+      if (hStats.ops < 10 || !mod.SCENE_HELPERS.drawPremiumCharacter) {
+        errors.push('Premium Style Lock Failed: SCENE_HELPERS must define drawPremiumCharacter with articulated filled sleeves, hands gripping props, filled trousers & shoes (not bare armless capsule pills).');
+      }
+    } else if (!srcAll.includes('drawPremiumCharacter')) {
+      errors.push('Premium Style Lock Failed: missing SCENE_HELPERS.drawPremiumCharacter.');
     }
-  } else if (!srcAll.includes('drawPremiumCharacter')) {
-    errors.push('Premium Style Lock Failed: missing SCENE_HELPERS.drawPremiumCharacter.');
   }
 }
 
@@ -4283,7 +4288,12 @@ Inside this block, reason freely and thoroughly before coding:
 - Map EVERY narrative beat/line to a UNIQUE scene entry with:
   * exact start -> end seconds (sum of clip durations = totalDuration; audio-synced in clone mode)
   * unique sceneType key (never reuse the same visual room/location for different story locations!)
-  * exact location & environment details (village night with mud huts/banyan/diyas; sunny park with bench/footpath/birds/trees; sleeping haveli night bedroom/mansion exterior; open safe with shining golden watch; empty safe at 7 AM; haveli garden with flowerbeds & watering arc; ironing table with folded clothes & steam puffs; iron gate + stool + steaming tea cup; executive office with skyline window/clock/desk; final 3-card riddle showing miniature portraits inside ALL 3 numbered cards `1, 2, 3` + "1, 2 or 3?" above y=472!)
+  * exact full-bleed `360 x 640` environment details matched to that story setting (NEVER draw a generic empty dark navy rounded-rect room box, NEVER place outdoor trunk-trees inside interior rooms):
+    - Cafe / Cafe Lobby: warm cream/peach/terracotta wall gradient edge-to-edge, wooden wainscoting (`y=290..410`), wood/checkered perspective floor, espresso counter + pastry display + `MENU` board, framed wall paintings, arched window, tables/chairs/steaming cups, potted indoor plants, side pendant lamps (`x=28..72` or `288..332`).
+    - Office / Tech / Cyber Room: soft grey-blue or warm beige paneled walls, skyline/blinds window, framed paintings/certificates, wall clock, whiteboard with charts, bookshelves, wooden desk (monitor/laptop/mug/nameplate), potted indoor plant.
+    - Home / Living / Bedroom / Kitchen: sunlit walls, baseboard trim, framed photos/paintings, curtains & window, sofa/bed/wardrobe/kitchen shelves & appliances, cozy rug, lamp.
+    - Clinic / Courtroom / Classroom / Shop / Haveli Interior: location-authentic full-bleed walls, wall signage/medical cross/bookshelves/safe vault (6:00 AM glowing watch vs 7:00 AM empty vault), counters/furniture, potted plants.
+    - Outdoor (Park / Street / Village / Courtyard / Rooftop): multi-stop sky gradient (day/sunset/night matched to story time), sun/moon/clouds/birds/stars, distant skyline/hills, overlap-free tree canopies (fill ALL canopy circles first with NO internal black strokes), village mud huts/banyan/diyas, benches/footpaths/puddles/streetlamps.
   * exact camera angle & motion (zoom-in, subtle pan, shake, cut)
   * every custom story prop mentioned in that line
   * locked character identities (species + fixed color palette + traits across ALL scenes)
@@ -4325,7 +4335,7 @@ const STORY_MODULE = (function () {
     ]
   };
 
-  // 3. MATH, PROPS, SPEECH BUBBLES, SPECIES-LOCKED CHARACTER & ANIMAL HELPERS
+  // 3. MATH, CONNECTED ARMS, PROPS, SPECIES-LOCKED CHARACTER & ANIMAL HELPERS
   const lerp = (a, b, f) => a + (b - a) * f;
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
   const smoothstep = (e0, e1, x) => {
@@ -4333,18 +4343,41 @@ const STORY_MODULE = (function () {
     return u * u * (3 - 2 * u);
   };
 
+  function drawArm(ctx, sx, sy, ex, ey, hx, hy, sleeveColor, skinColor, opts = {}) {
+    const { width = 9, outline = '#14100c', propFn = null } = opts;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // Continuous outer outline: shoulder -> elbow -> wrist
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = width + 3.6;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
+    // Continuous inner filled sleeve
+    ctx.strokeStyle = sleeveColor;
+    ctx.lineWidth = width;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.lineTo(hx, hy); ctx.stroke();
+    // Rounded hand anchored EXACTLY at (hx, hy)
+    ctx.fillStyle = skinColor; ctx.strokeStyle = outline; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(hx, hy, Math.max(4.5, width * 0.55), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Held prop anchored strictly at hand (hx, hy)
+    if (typeof propFn === 'function') propFn(ctx, hx, hy);
+    ctx.restore();
+  }
+
   const SCENE_HELPERS = {
+    drawArm,
     // Build ALL reusable procedural Canvas 2D helpers needed for this story:
     // - drawWatermark(ctx, handle)
-    // - drawBadge(ctx, text, x, y, bgColor, textColor, maxW, fontSize) — MUST set ctx.font BEFORE ctx.measureText, step down font size if textW + 26 > maxW (maxW <= 316)!
+    // - drawAutoPill(ctx, text, x, y, bgColor, textColor, maxW, fontSize) — MUST set ctx.font BEFORE ctx.measureText, dynamically compute pillW (padX >= 10), step down fontSize until text fits inside maxW!
     // - drawPillRow(ctx, labels, y, maxTotalW, gap) — compute shared pill width (324 - gap*(n-1))/n centered at x=180!
-    // - drawCloud / drawTree (outer silhouette pass first, then green canopy fills — ZERO internal circle strokes!)
-    // - draw2DClassicCharacter(ctx, charDef, opts, t) — 2D Classic style (shaded round head, hair cap, thin wire glasses, capsule torso with two-tone split shading + collar/tie + dark shorts hem, thin black stick legs + oval shoes + stick arms).
-    // - drawPremiumCharacter(ctx, charDef, opts, t) — Premium style (full-body articulated illustrated characters: filled shirt/jacket sleeves, bent elbow joints, skin hands gripping props, filled trousers/dhoti, sculpted shoes, vest/coat/pagdi/scarf/belt accessories).
-    // - drawHuman(ctx, charDef, opts, t) — dispatches strictly to draw2DClassicCharacter or drawPremiumCharacter per active styleTier! Bottom-center feet anchor (x, y) on y=415..466 (respect `state.overrideCharacter && CHARACTERS[state.overrideCharacter]`).
+    // - drawTree (OUTDOOR SCENES ONLY! Fill all canopy circles first with NO internal intersecting black strokes — NEVER call inside indoor rooms!)
+    // - drawPottedPlant (for interior scenes: ceramic/terracotta pot + leafy fronds)
+    // - draw2DClassicCharacter(ctx, charDef, opts, t) — 2D Classic style using drawArm (shaded round head, hair cap, crisp eyes + thin wire glasses, capsule torso with two-tone split shading + dark hem + triangular white collar & tie, thin stick legs + oval shoes)
+    // - drawPremiumCharacter(ctx, charDef, opts, t) — Premium style using drawArm (thick filled sleeves + bent elbows + skin hands gripping props + filled trouser legs + sculpted shoes + layered outfits)
+    // - drawHuman(ctx, charDef, opts, t) — dispatches strictly to draw2DClassicCharacter or drawPremiumCharacter per active styleTier! Bottom-center feet anchor (x, y) on y=415..466
     // - drawAnimal / drawMonkey / drawDog / drawCat / drawLion / drawCow / drawBird / drawGhost / drawRobot as required
-    // - drawSpeechBubble / drawTypedSpeechBubble (anchor strictly ABOVE speaker head/hat: bubbleBottom <= characterHeadTop - 10, clamped y=86..245, x=16..344!)
-    // - drawFire / drawLightning / drawHeart / drawCustomProps
+    // - drawFire (organic multi-layered flame glow + S-curve outer/mid/core + rising embers, never giant flat triangles) / drawLightning / drawHeart / drawCustomProps
+    // NOTE: NO speech bubbles! Put ALL spoken lines strictly inside STORY.beats[] subtitles!
   };
 
   // 4. ONE UNIQUE DETAILED PROCEDURAL RENDERER PER sceneType IN STORY.clips
@@ -4377,7 +4410,8 @@ Strict Visual, Anatomy, Safe-Zone & Coding Quality Rules:
 1. **Strict Non-Overlapping Vertical Layout Zones (`360 x 640` virtual canvas):**
    - Top Banner Zone: `y = 36..82`, `x = 18..342` (`maxW <= 316px`).
    - Secondary Clock / Label Zone: `y = 92..145` (keep clear of top banners & safe/vault box).
-   - **Speech Bubbles (`drawSpeechBubble` / `drawTypedSpeechBubble`):** MUST anchor strictly ABOVE the speaker's head/hat (`bubbleBottom <= characterHeadTop - 10`, clamped inside `y = 86..245`, `x = 16..344`) with pointer triangle aimed down toward speaker — NEVER overlap faces/heads!
+   - **NO SPEECH BUBBLES — SUBTITLES ONLY:** COMPLETELY FORBID floating speech bubbles (`drawSpeechBubble`, `drawTypedSpeechBubble`, white dialogue balloons/clouds over heads)! Do NOT define or call speech bubbles anywhere. Put ALL spoken lines, thoughts, and narration strictly inside `STORY.beats[]` (`subtitleEnabled = true` by default). Keep only compact non-dialogue location/time pills (`CAFE LOBBY`, `6:00 AM`) strictly clear of ceiling lamps and character heads!
+   - **Lamp vs Banner Clearance:** Place hanging pendant lamp cords cleanly on the side margins (`x = 28..72`, `x = 288..332`) OR keep top header badges (`y = 36..82`) completely clear of lamps and heads!
    - **Lineup / Multi-Avatar Zone:** Center circular suspect portraits (`1`, `2`, `3`) at **`y = 268..290`** with radius `36-40px` so top question banners like `"JHOOTH KAUN BOL RAHA HAI?"` at `y = 92..126` and `"KAUN?"` badge below are 100% clear & unclipped!
    - **Outro Screen Composition:** Place `"JAWAB PART 2 MEIN!"` cleanly at top-center (`y = 130..185`), `"Follow @handle"` pill + animated cursor on LEFT (`x = 32..220`, `y = 345..385`), `"WARNA JAWAB CHHOOT JAYEGA!"` pill on LEFT (`x = 24..236`, `y = 415..452`), and the full-body Detective standing clear on the **RIGHT** (`x = 286`, `y = 466`) holding the magnifying glass without overlapping ANY text or bottom subtitles!
    - Main Visual Action Zone: `y = 110..468`, ground/feet baseline `y = 415..466`.
@@ -4387,18 +4421,17 @@ Strict Visual, Anatomy, Safe-Zone & Coding Quality Rules:
    - ALWAYS set `ctx.font` FIRST, call `ctx.measureText(text).width`, compute pill width dynamically `Math.min(maxW, textW + 26)` (`maxW <= 316`), and step down font size in a loop until text fits cleanly with >= 10px padding each side.
    - Multi-pill rows (`1. MALI | 2. DHOBI | 3. GUARD`) MUST compute shared width `(324 - gap * (n - 1)) / n` centered at `x = 180`.
    - Proofread ALL banners/bubbles/cards strictly against the source transcript/story BEFORE outputting JS (fix typos like `"IS CHOR KOK"` -> `"IS CHOR KO PAKAD LIYA?"` and avoid duplicated consecutive words).
-3. **Clean Grounded Character Anatomy & Face Alignment (NO FLOATING LEGLESS TORSOS!):**
-   - EVERY standing/walking human MUST draw head + neck + shaded capsule torso + BOTH arms & hands + BOTH legs & rounded shoes anchored strictly at **bottom-center feet point** on `y = 415..458`! NEVER omit legs or draw legless floating torsos (hide lower legs ONLY via `ctx.clip()` behind an actual drawn foreground desk/tabletop!).
-   - Connect neck, torso, shoulder joints, upper/lower arms, and hands seamlessly — NO detached floating arms/hands and NO floating neck ovals above the shirt.
+3. **Strict Connected Arms (`drawArm`), Grounded Legs & Face Alignment:**
+   - **MANDATORY `drawArm` HELPER:** EVERY character arm MUST use `SCENE_HELPERS.drawArm(ctx, sx, sy, ex, ey, hx, hy, sleeveColor, skinColor, opts)` starting EXACTLY at shoulder edges (`sx = torsoLeft + 2` or `torsoRight - 2`, `sy = torsoTop + 12`), flowing smoothly shoulder -> elbow -> wrist -> rounded skin hand `(hx, hy)` + held prop (`propFn`). STRICTLY FORBID loose crooked wire arms, sharp 90-degree insect elbows, crossing X/V wire triangles over the torso, and detached floating circle hands near hips! Use tested natural pose presets (`idle`, `holdPhone`, `holdTablet`, `holdFile`, `pointRight`, `pointLeft`, `raised`, `wave`, `shock`, `waterCan`, `chaiCup`, `magnify`).
+   - EVERY standing/walking human MUST draw head + neck + shaded torso + BOTH `drawArm` arms/hands + BOTH legs & shoes anchored at **bottom-center feet point** on `y = 415..458` (clip lower legs ONLY behind an actual foreground desk/tabletop).
    - Draw hats/caps/turbans cleanly above the brow line (`y <= -headR + 3`) so eyes are NEVER covered.
-   - Draw eyebrows, white sclera eyes + dark pupils, thin wire glasses frames (never black opaque rectangles hiding eyes!), **moustache strictly ABOVE the upper lip**, and a clean distinct mouth (`smile`, `neutral`, `surprised 'O'`, `worried/sad`, `talking` lip-sync when `state.isSpeaking`).
-   - Monkeys/Dogs/Cats/Lions/Cows/Robots: distinct authentic anatomy (fur/coat/metal, species ears/horns/whiskers, animated tail or chest LEDs) — never draw a human body labeled monkey/animal/robot. Support `state && state.overrideCharacter` when resolving the focal character if `CHARACTERS[state.overrideCharacter]` exists!
-4. **Rich Environments & Ban Bare Stub Props (NO PRIMITIVE RECTANGLE STUBS!):**
-   - ALWAYS paint multi-stop sky/wall gradients + architectural/environmental depth (at least 25+ rich canvas drawing operations & 6+ distinct colors per scene, NEVER bare `#0f172a` solid void + 2 rectangles!).
-   - 6:00 AM Safe vs 7:00 AM Theft: realistic steel vault frame + hinged door + red velvet cushion tray + detailed golden pocket watch with clock hands & sparkle at 6:00 AM; empty velvet tray + shocked raised-arms Thakur + `"GHADI GAYAB!"` red badge at 7:00 AM (never bare grey/red squares with a yellow dot!).
-   - Haveli Exterior: rainy night purple facade with side turrets, battlements, arched glowing yellow windows, wooden double door, clean overlap-free green bushes (fill circles together with NO internal black stroke lines), stone path, 5 rippling rain puddles, and animated rain streaks (switching to sunny ochre sky/walls with puddles for daytime arrival).
-   - Suspect Props: Maali (courtyard arched wall, blooming colorful tulips/plants, wet puddles & pouring green watering can), Dhobi (clothesline, folded colored clothes stack, ironing board, metallic iron & rising steam waves), Chowkidaar (tall brown slatted wooden gate, wooden stool flush on floor, puddles & steaming chai cup held in hand).
-   - 1. Sky/wall gradient, moon/sun, clouds, stars -> 2. Distant scenery, haveli/trees (draw tree canopy fills cleanly with NO internal intersecting black circle strokes!) -> 3. Midground furniture (chair back, iron gate bars, wooden stool flush on floor, park bench, table back) -> 4. Grounded characters -> 5. Foreground props -> 6. VFX, dynamically sized badges, and handle watermark.
+   - Draw eyebrows, crisp white sclera eyes + centered dark pupils (no giant bug-eye rings), clean thin wire glasses frames (never obscuring eyes), **moustache strictly ABOVE the upper lip**, and clean animated mouths + lip-sync (`state.isSpeaking`).
+   - Monkeys/Dogs/Cats/Lions/Cows/Robots: distinct species-locked anatomy (monkeys: fur body, tan belly, round ears, tan heart-shaped muzzle, animated curled tail, agile limbs — never a human body labeled monkey). Support `state && state.overrideCharacter` cleanly!
+4. **Rich Full-Bleed Environments, Props & NO Outdoor Trees Indoors:**
+   - ALWAYS paint the full `360 x 640` canvas edge-to-edge with multi-stop sky/wall gradients, wainscoting/flooring, windows, framed wall paintings/clocks/menus, counters/desks/furniture, potted plants/trees, and multi-part story props (at least 25+ canvas drawing ops, 4+ distinct environmental elements, 6+ colors — NEVER an empty dark navy rounded-rect outline as a room or solid `#0f172a` void!).
+   - **NO OUTDOOR TREES INDOORS:** Strictly FORBID giant brown-trunk outdoor trees (`drawTree`) inside ANY interior scene (`cafe`, `lobby`, `office`, `room`, `hall`, `kitchen`, `bedroom`, `clinic`, `courtroom`, `classroom`, `shop`) — use potted indoor plants (`drawPottedPlant`) instead!
+   - Render organic multi-layer fire (`glow + deep-red S-curve + amber mid + yellow-white core + rising embers`, never giant flat triangles), realistic safe/vault doors with watch vs empty velvet tray, blooming tulips/watering arcs, ironing tables with steam, and slatted gates/chai cups when mentioned in a story.
+   - Strict 6-layer Z-order: 1. Sky/walls/moon/clouds -> 2. Distant hills/buildings/windows/paintings/clocks/overlap-free outdoor trees -> 3. Midground furniture (chair back/bench/stool/gate) -> 4. Grounded characters -> 5. Foreground desks/counters/tables/props/potted plants -> 6. VFX, dynamically sized location badges, and handle watermark.
    - Multi-card riddle endings: render actual miniature suspect portraits INSIDE cards `1`, `2`, `3` (`y=105..345`), `"1, 2 or 3?"` (`y=376`), and CTA pills (`y=408..466`), strictly clear of subtitles (`y=492..575`).
 5. **Every `clip.sceneType` MUST have its own matching function in `SCENE_RENDERERS`** (NEVER use `Object.values(SCENE_RENDERERS)[0]` fallback).
 6. **Zero external dependencies:** pure Canvas 2D API (`ctx.*`) and standard JS math ONLY. Do NOT call fetch, DOM APIs, window, document, localStorage, cookies, or external URLs/images."""
@@ -4413,28 +4446,22 @@ def _build_style_tier_spec_block(style_tier: str) -> str:
     eff = _normalize_style_tier(style_tier)
     if eff == "2d_classic":
         return (
-            "\nCHARACTER & VISUAL STYLE TIER: `2d_classic` (STRICTLY LOCKED — MATCH CHARMING 2D CAPSULE+STICK CARTOON STYLE)\n"
-            "- Define `SCENE_HELPERS.draw2DClassicCharacter(ctx, charDef, opts, t)` and route `drawHuman` / `drawCharacter` through it:\n"
+            "\nCHARACTER & VISUAL STYLE TIER: `2d_classic` (STRICTLY LOCKED — EXACT 2D CAPSULE+STICK CARTOON REFERENCE + CONNECTED `drawArm`)\n"
+            "- Define BOTH `SCENE_HELPERS.drawArm` and `SCENE_HELPERS.draw2DClassicCharacter(ctx, charDef, opts, t)` and route `drawHuman` / `drawCharacter` through them:\n"
             "  * HEAD: Big round head with warm skin fill + vertical right-side shadow band (`skinShade`), simple curved dark hair cap cleanly at top, thick `#14100c` outline (`~2.4px`).\n"
-            "  * EYES & GLASSES: Crisp round white sclera eyes with dark pupils; thin wire glasses frames with a tiny nose bridge so eyes stay clear.\n"
-            "  * FACE: Clean moustache strictly above upper lip (if trait), expressive simple mouths (`smile`, dark-red `'O'` `shock`, `sad`, `laugh`), optional blue temple sweatdrop when shocked/nervous.\n"
-            "  * TORSO: Rounded capsule/pill torso with vertical two-tone split shading (`top` + `topShade` on right side), rounded dark bottom hem/shorts base (`#111827`/`#1e293b`), crisp white triangular collar + colored tie (`#dc2626`) / suit / kurta / saree / apron.\n"
-            "  * LIMBS: Thin black stick legs (`2.2-2.6px`) with small flat oval shoes anchored at bottom-center `(x, y)`, and thin black stick arms gesturing/pointing.\n"
-            "  * ANIMALS: Simplified thick-outlined cartoon animals (`monkey` with fur capsule body, tan belly & muzzle, round ears, curled stick tail — never a human body labeled monkey!)."
+            "  * EYES & GLASSES: Crisp round white sclera eyes with centered dark pupils; thin wire round glasses frames (`#14100c` with tiny nose bridge) — NEVER oversized colliding rings hiding pupils!\n"
+            "  * FACE: Clean moustache strictly above upper lip (`if trait`), expressive simple mouths (`smile`, dark-red `'O'` `shock`, `sad`, `laugh`, lip-sync when `state.isSpeaking`), optional blue temple sweatdrop when nervous/shocked.\n"
+            "  * TORSO: Rounded capsule/pill torso with vertical two-tone split shading (`top` + `topShade` on right side), rounded dark bottom shorts/hem (`#111827`/`#1e293b`), crisp white triangular collar + colored tie (`#dc2626`) / suit blazer V + red tie / kurta / saree / apron.\n"
+            "  * CONNECTED ARMS & STICK LEGS: Thin dark stick legs (`2.4px`) with flat dark oval shoes anchored at bottom-center `(x, y)` on `y=415..458`, AND connected arms rendered EXCLUSIVELY via `drawArm(ctx, sx, sy, ex, ey, hx, hy, opts.sleeveColor || '#14100c', skinColor, { width: 4.2, propFn })` starting at torso shoulder edges (ZERO X/V crossing wires across torso, ZERO floating detached hands!).\n"
+            "  * ANIMALS: Simplified thick-outlined cartoon animals (`monkey` with fur capsule body, tan belly & heart muzzle, round ears, curled tail — never a human body labeled monkey!)."
         )
     return (
-        "\nCHARACTER & VISUAL STYLE TIER: `premium` (STRICTLY LOCKED — FULL-BODY ARTICULATED ILLUSTRATED STYLE — ZERO ARMLESS/LEGLESS PILLS!)\n"
+        "\nCHARACTER & VISUAL STYLE TIER: `premium` (STRICTLY LOCKED — FULL-BODY ARTICULATED ILLUSTRATED STYLE + `drawArm` — ZERO ARMLESS PILLS!)\n"
         "- FORBIDDEN IN PREMIUM MODE: NEVER output bare armless/handless pill capsules or thin stick-figure legs! Reject any armless pill shortcut!\n"
-        "- Define `SCENE_HELPERS.drawPremiumCharacter(ctx, charDef, opts, t)` and route `drawHuman` / `drawCharacter` through it:\n"
-        "  * FULL ARTICULATED LIMBS: Thick filled shirt/jacket sleeves matching outfit (`#14100c` outline) with bent elbow joints when holding props, rounded skin-colored HANDS gripping props naturally (watering can, iron, chai cup, magnifying glass, phone, resume), filled trouser/dhoti legs (NOT stick lines!), and rounded sculpted shoes anchored at bottom-center `(x, y)`.\n"
-        "  * DETAILED LAYERED OUTFITS & PROPS (adapt per role):\n"
-        "    - `Thakur Sahab`: white kurta + tan Nehru vest + buttons, pink turban/pagdi with brooch, handlebar moustache above upper lip.\n"
-        "    - `Detective Dimag`: brown trench coat with lapels + buckled waist belt + gold buckle, cyan/teal scarf, green fedora with dark band, thin wire glasses, brass magnifying glass in hand.\n"
-        "    - `Maali`: bright green shirt, light cream trousers, orange pagdi, moustache, green watering can pouring animated blue water droplets onto blooming tulips/plants.\n"
-        "    - `Dhobi`: light-blue shirt, dark slate trousers, neat hair, standing beside/behind ironing board with colorful folded laundry stack, clothesline, metallic iron, and animated steam curls.\n"
-        "    - `Chowkidaar`: khaki security uniform with chest pockets, gold badge, dark belt & gold buckle, peaked cap strictly above brow line, seated on a wooden stool next to a slatted wooden gate holding a steaming chai cup.\n"
-        "    - Universal presets (`Doctor` white coat+stethoscope, `Nurse`, `Police`, `Lawyer`, `Chef`, `Teacher`, `Paji` turban+beard, `Businessman`, `Farmer`, `Seniors/Kids`) & rich detailed stylized animals (`Monkey`, `Dog`, `Lion`, `Bird`).\n"
-        "  * ENHANCED LIGHTING & DEPTH: Soft shadows, radial glow, animated rain droplets & rippling puddles, spinning golden medal light rays, glowing vault interior, atmospheric architectural depth."
+        "- Define BOTH `SCENE_HELPERS.drawArm` and `SCENE_HELPERS.drawPremiumCharacter(ctx, charDef, opts, t)` and route `drawHuman` / `drawCharacter` through them:\n"
+        "  * FULL ARTICULATED LIMBS: Thick filled shirt/jacket sleeves rendered EXCLUSIVELY via `drawArm(ctx, sx, sy, ex, ey, hx, hy, sleeveColor, skinColor, { width: 9.5, propFn })` with bent elbow joints, rounded skin HANDS gripping props naturally (phone, tablet, file, watering can, iron, chai cup, magnifying glass), filled trouser/dhoti legs (NOT stick lines!), and sculpted rounded shoes anchored at bottom-center `(x, y)`.\n"
+        "  * DETAILED LAYERED OUTFITS & PROPS: Adapt rich outfits to EVERY story role (`Doctor` coat+stethoscope, `Nurse`, `Police`, `Lawyer` robe, `Chef` toque+apron, `Teacher`, `Engineer` hard hat+vest, `Businessman` suit+tie, `Paji` turban+beard, `Thakur` vest+pagdi, `Detective` trench+fedora+magnifying glass, `Farmer`, `Seniors/Kids`) & rich detailed stylized animals (`Monkey`, `Dog`, `Cat`, `Lion`, `Cow`, `Bird`).\n"
+        "  * ENHANCED LIGHTING & DEPTH: Soft shadows, radial ambient glow, reflections, architectural wainscoting, framed paintings, and atmospheric depth."
     )
 
 
@@ -4588,10 +4615,11 @@ const SCENE_RENDERERS = {{
 ===SCRIPT_END===
 {style_spec_block}
 Rules:
-- Reuse the exact locked CHARACTERS and SCENE_HELPERS provided below (do NOT redefine SCENE_HELPERS or STORY).
-- Speech bubbles MUST sit strictly above character head/hat (`bubbleBottom <= headTop - 10`), never overlapping faces; proofread all banners for typos!
+- Reuse the exact locked CHARACTERS and SCENE_HELPERS (including `drawArm` and style helpers) provided below (do NOT redefine SCENE_HELPERS or STORY).
+- NEVER draw speech bubbles or white dialogue balloons over heads — put ALL spoken lines in `STORY.beats[]` subtitles only!
+- Keep hanging ceiling lamps strictly on side margins clear of top header badges and heads; NEVER place outdoor trunk-trees inside indoor rooms; proofread all banners for typos!
 - Do NOT call undefined helpers, DOM APIs, window, document, fetch, or external URLs.
-- Follow strict 6-layer Z-order, unique scene locations, proper species anatomy, and handle watermark via SCENE_HELPERS / state.handle."""
+- Follow strict 6-layer Z-order, unique full-bleed scene locations, proper species anatomy, and handle watermark via SCENE_HELPERS / state.handle."""
     user_msg = f"""HIDDEN SCENE PLAN:
 {plan_text[:12000]}
 
@@ -4695,8 +4723,8 @@ const SCENE_RENDERERS = {{
 ===SCRIPT_END===
 {style_spec_block}
 Rules:
-- Fix every syntax error, ReferenceError, blank/solid-color scene, primitive stub, style violation, speech-bubble/face overlap, or text typo.
-- Every scene must be visually rich (sky/wall, distinct props/furniture, clean full-body characters anchored on y=415..466, no text outside x=18..342, handle={handle} watermark at y=602..626).
+- Fix every syntax error, ReferenceError, blank/solid-color scene, empty flat room box, indoor outdoor-tree violation, lamp-vs-badge collision, speech-bubble violation, primitive stub, style violation, missing `drawArm`, or text typo.
+- Every scene must be full-bleed visually rich (gradient/wainscoted walls, distinct props/furniture, connected `drawArm` arms, grounded legs anchored on y=415..466, no text outside x=18..342, handle={handle} watermark at y=602..626).
 - Reuse CHARACTERS, STORY, and SCENE_HELPERS already defined in scope (do NOT call undefined helpers, DOM APIs, fetch, or external URLs)."""
 
     user_msg = f"""ERRORS DETECTED AT VERIFICATION STAGE:
@@ -4994,7 +5022,22 @@ function makeRasterCtx() {
   let pathPts = [];
   let opCount = 0;
   const usedColors = new Set();
+  const usedRegions = new Set();
   const capturedTexts = [];
+  const topBadgeBoxes = [];
+  const topLampBoxes = [];
+
+  function recordBox(x, y, w, h, kind) {
+    const bx = Number(x) || 0, by = Number(y) || 0, bw = Math.max(4, Number(w) || 0), bh = Math.max(4, Number(h) || 0);
+    if (by >= 0 && by <= 490 && bw < 320 && bh < 380) {
+      usedRegions.add(Math.floor(bx / 45) + ',' + Math.floor(by / 60));
+    }
+    if (kind === 'text' && by >= 12 && by <= 95 && bw >= 16) {
+      topBadgeBoxes.push({ x: bx, y: by, w: bw, h: bh });
+    } else if (kind === 'shape' && by >= 0 && by <= 35 && bh >= 16 && bh <= 105 && bw <= 70 && (bx + bw * 0.5) > 75 && (bx + bw * 0.5) < 285) {
+      topLampBoxes.push({ x: bx, y: by, w: bw, h: bh });
+    }
+  }
 
   function trackColor(col) {
     if (typeof col === 'object' && col && Array.isArray(col._stops)) {
@@ -5042,29 +5085,29 @@ function makeRasterCtx() {
     translate(x, y) { state.tx += Number(x) || 0; state.ty += Number(y) || 0; },
     scale(x, y) { state.sx *= Number(x) || 1; state.sy *= Number(y) || 1; },
     rotate: noop, transform: noop, setTransform: noop, clip: noop, setLineDash: noop,
-    clearRect() { grid.fill(0); opCount = 0; usedColors.clear(); },
-    fillRect(x, y, w, h) { opCount++; paintRectPx(Number(x)||0, Number(y)||0, Number(w)||0, Number(h)||0, state.fillStyle); },
-    strokeRect(x, y, w, h) { opCount++; paintRectPx(Number(x)||0, Number(y)||0, Math.max(8, Number(w)||0), 20, state.strokeStyle); },
+    clearRect() { grid.fill(0); opCount = 0; usedColors.clear(); usedRegions.clear(); capturedTexts.length = 0; topBadgeBoxes.length = 0; topLampBoxes.length = 0; },
+    fillRect(x, y, w, h) { opCount++; recordBox(x, y, w, h, 'shape'); paintRectPx(Number(x)||0, Number(y)||0, Number(w)||0, Number(h)||0, state.fillStyle); },
+    strokeRect(x, y, w, h) { opCount++; recordBox(x, y, w, h, 'shape'); paintRectPx(Number(x)||0, Number(y)||0, Math.max(8, Number(w)||0), 20, state.strokeStyle); },
     beginPath() { pathPts = []; },
     closePath: noop,
     moveTo(x, y) { opCount++; pathPts.push([Number(x)||0, Number(y)||0]); },
     lineTo(x, y) { opCount++; pathPts.push([Number(x)||0, Number(y)||0]); },
     quadraticCurveTo(cpx, cpy, x, y) { opCount++; pathPts.push([Number(x)||0, Number(y)||0]); },
     bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) { opCount++; pathPts.push([Number(x)||0, Number(y)||0]); },
-    arc(x, y, r) { opCount++; const rr = Math.max(4, Number(r)||0); pathPts.push([x - rr, y - rr], [x + rr, y + rr]); },
-    ellipse(x, y, rx, ry) { opCount++; pathPts.push([x - (rx||4), y - (ry||4)], [x + (rx||4), y + (ry||4)]); },
-    rect(x, y, w, h) { opCount++; pathPts.push([x, y], [x + w, y + h]); },
-    roundRect(x, y, w, h) { opCount++; pathPts.push([x, y], [x + w, y + h]); },
+    arc(x, y, r) { opCount++; const rr = Math.max(4, Number(r)||0); recordBox((x||0)-rr, (y||0)-rr, rr*2, rr*2, 'shape'); pathPts.push([x - rr, y - rr], [x + rr, y + rr]); },
+    ellipse(x, y, rx, ry) { opCount++; recordBox((x||0)-(rx||4), (y||0)-(ry||4), (rx||4)*2, (ry||4)*2, 'shape'); pathPts.push([x - (rx||4), y - (ry||4)], [x + (rx||4), y + (ry||4)]); },
+    rect(x, y, w, h) { opCount++; recordBox(x, y, w, h, 'shape'); pathPts.push([x, y], [x + w, y + h]); },
+    roundRect(x, y, w, h) { opCount++; recordBox(x, y, w, h, 'shape'); pathPts.push([x, y], [x + w, y + h]); },
     arcTo: noop,
     fill() { opCount++; paintPath(state.fillStyle); },
     stroke() { opCount++; paintPath(state.strokeStyle); },
-    fillText(t, x, y) { opCount++; capturedTexts.push(String(t || '')); paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.fillStyle); },
-    strokeText(t, x, y) { opCount++; capturedTexts.push(String(t || '')); paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.strokeStyle); },
+    fillText(t, x, y) { opCount++; capturedTexts.push(String(t || '')); const tw = Math.max(20, String(t||'').length * 7); recordBox((Number(x)||0) - tw * 0.4, (Number(y)||0) - 12, tw, 16, 'text'); paintRectPx(Number(x)||0, (Number(y)||0) - 10, tw, 16, state.fillStyle); },
+    strokeText(t, x, y) { opCount++; capturedTexts.push(String(t || '')); const tw = Math.max(20, String(t||'').length * 7); recordBox((Number(x)||0) - tw * 0.4, (Number(y)||0) - 12, tw, 16, 'text'); paintRectPx(Number(x)||0, (Number(y)||0) - 10, tw, 16, state.strokeStyle); },
     drawImage: noop,
     measureText: (t) => ({ width: String(t || '').length * 8 }),
     createLinearGradient() { opCount++; const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); trackColor(c); } }; return g; },
     createRadialGradient() { opCount++; const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); trackColor(c); } }; return g; },
-    get _stats() { return { ops: opCount, colors: usedColors.size, texts: capturedTexts }; },
+    get _stats() { return { ops: opCount, colors: usedColors.size, regions: usedRegions.size, texts: capturedTexts, topBadges: topBadgeBoxes, topLamps: topLampBoxes }; },
     _grid: grid
   };
   return ctx;
@@ -5114,42 +5157,93 @@ for (const c of clips) {
     for (let k = 0; k < midGrid.length; k += 3) {
       buckets.add((midGrid[k] >> 4) + ',' + (midGrid[k+1] >> 4) + ',' + (midGrid[k+2] >> 4));
     }
+    // Check flat upper-wall single-color ratio across y = 0..380 (rows 0..18 of 18x32)
+    const wallCounts = Object.create(null);
+    let maxWallCount = 0;
+    const wallCells = 18 * 19;
+    for (let k = 0; k < wallCells * 3; k += 3) {
+      const wk = (midGrid[k] >> 4) + ',' + (midGrid[k+1] >> 4) + ',' + (midGrid[k+2] >> 4);
+      const nc = (wallCounts[wk] || 0) + 1;
+      wallCounts[wk] = nc;
+      if (nc > maxWallCount) maxWallCount = nc;
+    }
+    const topWallFlatRatio = maxWallCount / wallCells;
+
     if (buckets.size < 2) {
       errors.push('Blank/Single-Color Scene detected in "' + st + '" (unique grid colors=' + buckets.size + ').');
       failing.add(st);
-    } else if (midStats.ops < 25 || midStats.colors < 6) {
-      errors.push('Primitive/Sparse Scene detected in "' + st + '" (drawOps=' + midStats.ops + ', colors=' + midStats.colors + '). Upgrade to rich 2D layered environment + grounded full-body characters + foreground props.');
+    } else if (midStats.ops < 25 || midStats.colors < 6 || midStats.regions < 4 || topWallFlatRatio > 0.55) {
+      errors.push('Primitive/Sparse or Empty-Wall Scene detected in "' + st + '" (drawOps=' + midStats.ops + ', colors=' + midStats.colors + ', regions=' + midStats.regions + ', flatWallRatio=' + topWallFlatRatio.toFixed(2) + '). Fill full edge-to-edge walls/sky with architectural details, 4+ environmental props, and grounded full-body characters.');
       failing.add(st);
     } else {
       signatures[st] = midGrid;
     }
+
+    // No speech bubbles — Subtitles Only check
+    const fnSrc = fn.toString();
+    const helperAllSrc = Object.keys(mod.SCENE_HELPERS || {}).map(k => typeof mod.SCENE_HELPERS[k] === 'function' ? mod.SCENE_HELPERS[k].toString() : '').join('\\n');
+    const hasBubbleCall = /draw(?:Typed)?SpeechBubble\\s*\\(/.test(fnSrc) || /draw(?:Typed)?SpeechBubble\\s*\\(/.test(helperAllSrc);
+    const bubbleHelper = mod.SCENE_HELPERS && (mod.SCENE_HELPERS.drawSpeechBubble || mod.SCENE_HELPERS.drawTypedSpeechBubble);
+    if (hasBubbleCall && typeof bubbleHelper === 'function' && /fill|stroke|roundRect|fillText/.test(bubbleHelper.toString())) {
+      errors.push('Speech Bubbles Disabled in "' + st + '": remove floating dialogue speech bubbles and put all spoken dialogue strictly in STORY.beats[] subtitles.');
+      failing.add(st);
+    }
+
+    // No outdoor trunk-tree inside indoor rooms check
+    const sceneCtxStr = (st + ' ' + String(c.title || '')).toLowerCase();
+    const isIndoorScene = /(?:^|[^a-z])(cafe|lobby|office|room|hall|kitchen|bedroom|bathroom|clinic|court|courtroom|classroom|shop|restaurant|studio|library|counter|waiting|exam|cabin|vault|interior)(?:$|[^a-z])/.test(sceneCtxStr)
+      && !/(?:^|[^a-z])(park|garden|yard|street|outside|outdoor|rooftop|balcony|village|forest|courtyard)(?:$|[^a-z])/.test(sceneCtxStr);
+    if (isIndoorScene && /drawTree\\s*\\(|drawCartoonTree\\s*\\(/.test(fnSrc)) {
+      errors.push('Indoor Tree Violation in "' + st + '": outdoor trunk-trees are forbidden inside interior rooms; use drawPottedPlant instead.');
+      failing.add(st);
+    }
+
+    // Ceiling lamp vs top header badge/text collision check (center zone y <= 95)
+    for (const lamp of (midStats.topLamps || [])) {
+      for (const bdg of (midStats.topBadges || [])) {
+        const hitX = lamp.x < (bdg.x + bdg.w + 4) && (lamp.x + lamp.w + 4) > bdg.x;
+        const hitY = lamp.y < (bdg.y + bdg.h + 4) && (lamp.y + lamp.h + 4) > bdg.y;
+        if (hitX && hitY) {
+          errors.push('Lamp vs Badge Collision in "' + st + '": keep ceiling pendant lamps on left/right side margins clear of top header pills/text.');
+          failing.add(st);
+          break;
+        }
+      }
+      if (failing.has(st)) break;
+    }
+
     for (const dt of (midStats.texts || [])) {
       const cleanT = String(dt || '').trim();
       if (/\\bKOK\\b/i.test(cleanT) || /\\b([a-zA-Z]{2,})\\s+\\1\\b/i.test(cleanT)) {
-        errors.push('Text Typo Detected in "' + st + '": "' + cleanT + '" (proofread banner/bubble text cleanly).');
+        errors.push('Text Typo Detected in "' + st + '": "' + cleanT + '" (proofread banner/badge text cleanly).');
         failing.add(st);
       }
     }
   }
 }
 
-// Style-lock validation: reject armless pill stubs when styleTier === 'premium'
-if (checkRenderers && styleTier === 'premium') {
+// Style-lock + connected-arm validation when checkRenderers === true
+if (checkRenderers) {
   const helperKeys = Object.keys(mod.SCENE_HELPERS || {});
-  const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
   const srcAll = helperKeys.map(k => typeof mod.SCENE_HELPERS[k] === 'function' ? mod.SCENE_HELPERS[k].toString() : '').join('\\n');
-  if (humanHelperFn) {
-    const tCtx = makeRasterCtx();
-    const sampleChar = Object.values(chars)[0] || { id: 'lead', species: 'human', palette: { top: '#78350f', skin: '#e5a773', bottom: '#1e293b' }, traits: ['glasses'] };
-    try {
-      humanHelperFn(tCtx, sampleChar, { x: 180, y: 450, facing: 1, pose: 'idle', emotion: 'happy', holdProp: 'glass' }, 0.5);
-    } catch (_) {}
-    const hStats = tCtx._stats;
-    if (hStats.ops < 10 || !mod.SCENE_HELPERS.drawPremiumCharacter) {
-      errors.push('Premium Style Lock Failed: SCENE_HELPERS must define drawPremiumCharacter with articulated filled sleeves, hands gripping props, filled trousers & shoes (not bare armless capsule pills).');
+  if (typeof mod.SCENE_HELPERS?.drawArm !== 'function' && !srcAll.includes('drawArm')) {
+    errors.push('Connected Arm Helper Missing: SCENE_HELPERS must define drawArm(ctx, sx, sy, ex, ey, hx, hy, sleeveColor, skinColor, opts) for clean shoulder->elbow->hand->prop attachment.');
+  }
+  if (styleTier === 'premium') {
+    const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
+    if (humanHelperFn) {
+      const tCtx = makeRasterCtx();
+      const sampleChar = Object.values(chars)[0] || { id: 'lead', species: 'human', palette: { top: '#78350f', skin: '#e5a773', bottom: '#1e293b' }, traits: ['glasses'] };
+      try {
+        humanHelperFn(tCtx, sampleChar, { x: 180, y: 450, facing: 1, pose: 'idle', emotion: 'happy', holdProp: 'glass' }, 0.5);
+      } catch (_) {}
+      const hStats = tCtx._stats;
+      if (hStats.ops < 10 || !mod.SCENE_HELPERS.drawPremiumCharacter) {
+        errors.push('Premium Style Lock Failed: SCENE_HELPERS must define drawPremiumCharacter with articulated filled sleeves, hands gripping props, filled trousers & shoes (not bare armless capsule pills).');
+      }
+    } else if (!srcAll.includes('drawPremiumCharacter')) {
+      errors.push('Premium Style Lock Failed: missing SCENE_HELPERS.drawPremiumCharacter.');
     }
-  } else if (!srcAll.includes('drawPremiumCharacter')) {
-    errors.push('Premium Style Lock Failed: missing SCENE_HELPERS.drawPremiumCharacter.');
   }
 }
 

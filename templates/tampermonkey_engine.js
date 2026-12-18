@@ -1873,6 +1873,8 @@
                         helpersObj = Object.freeze({
                             lerp, clamp, smoothstep, drawCharacter, drawAnimal, drawBird,
                             drawTree, drawCloud, drawBadge, drawHeart, drawFlame, drawLightning, drawWatermark,
+                            drawSpeechBubble: function(){}, drawTypedSpeechBubble: function(){},
+                            drawArm: function(c,sx,sy,ex,ey,hx,hy,sc,sk,o){o=o||{};c.save();c.lineCap='round';c.lineJoin='round';c.strokeStyle=o.outline||'#14100c';c.lineWidth=(o.width||9)+3.6;c.beginPath();c.moveTo(sx,sy);c.lineTo(ex,ey);c.lineTo(hx,hy);c.stroke();c.strokeStyle=sc;c.lineWidth=o.width||9;c.beginPath();c.moveTo(sx,sy);c.lineTo(ex,ey);c.lineTo(hx,hy);c.stroke();c.fillStyle=sk;c.strokeStyle=o.outline||'#14100c';c.lineWidth=2;c.beginPath();c.arc(hx,hy,Math.max(4.5,(o.width||9)*0.55),0,Math.PI*2);c.fill();c.stroke();if(typeof o.propFn==='function')o.propFn(c,hx,hy);c.restore();},
                             characters: msg.characters || {},
                             handle: msg.handle || '@zuppo.ai4'
                         });
@@ -1884,6 +1886,8 @@
                             );
                             const modOut = modFactory(helpersObj) || {};
                             stage2Helpers = modOut.helpers || {};
+                            stage2Helpers.drawSpeechBubble = function(){};
+                            stage2Helpers.drawTypedSpeechBubble = function(){};
                             stage2Renderers = modOut.renderers || {};
                             compiledFn = null;
                         } else {
