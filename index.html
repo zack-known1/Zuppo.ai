@@ -152,31 +152,6 @@
       </div>
     </div>
 
-    <!-- IMPORT TAMPERMONKEY .USER.JS MODAL -->
-    <div class="modal-backdrop hidden" id="importUserJsModal">
-      <div class="modal-card modal-wide">
-        <div class="modal-hdr">
-          <h2>📜 Import Standalone Tampermonkey Script (.user.js / .js)</h2>
-          <button class="icon-btn" id="closeImportUserJsBtn" title="Close">✕</button>
-        </div>
-        <p style="margin:0; font-size:12px; color:#94a3b8; line-height:1.45;">
-          Paste your standalone Tampermonkey Canvas video script below or upload a <code>.user.js</code> / <code>.js</code> file. It runs strictly inside our isolated sandbox iframe and mounts into Zuppo Studio's preview, InShot timeline, audio extractor, subtitle editor, and 1080p/4K MP4 exporter.
-        </p>
-        <div class="row-actions">
-          <button class="btn secondary sm" id="pickUserJsFileBtn" type="button">📂 Load .user.js File</button>
-          <input type="file" id="userJsFileInput" accept=".js,.user.js,.txt" style="display:none;" />
-          <label class="chk-label" style="font-size:11.5px; color:#fde047; display:flex; align-items:center; gap:6px; margin-left:auto;">
-            <input type="checkbox" id="confirmUserJsSandboxChk" checked /> Run safely in sandbox="allow-scripts"
-          </label>
-        </div>
-        <textarea id="importUserJsTextarea" rows="12" style="width:100%; background:#070a12; border:1px solid rgba(255,255,255,0.16); color:#e2e8f0; font-family:monospace; font-size:11.5px; padding:10px; border-radius:10px; resize:vertical;" placeholder="// ==UserScript==&#10;// @name ...&#10;const STORY = { ... };&#10;const SCENE_HELPERS = { ... };&#10;const SCENE_RENDERERS = { ... };"></textarea>
-        <div class="status-log hidden" id="importUserJsStatus"></div>
-        <div class="row-actions">
-          <button class="btn accent" id="runImportUserJsBtn" type="button" style="flex:1;">🚀 Verify &amp; Mount into Studio</button>
-        </div>
-      </div>
-    </div>
-
     <!-- CLEAN STUDIO HEADER WITH PROMINENT LOGO & RIGHT TOOLS POPUP -->
     <header class="studio-header">
       <div class="header-brand">
@@ -203,10 +178,6 @@
             <span>🔗</span>
             <span>URL Extractor (YT / Reel)</span>
           </button>
-          <button class="actions-popup-item" id="openImportUserJsBtn" type="button">
-            <span>📜</span>
-            <span>Import .user.js Script</span>
-          </button>
           <div class="actions-popup-sep"></div>
           <button class="actions-popup-item" id="previewEditorBtn" type="button" disabled>
             <span>✂</span>
@@ -219,10 +190,6 @@
           <button class="actions-popup-item green-item" id="previewDownload4kBtn" type="button" disabled>
             <span>⬇</span>
             <span>Download 4K MP4</span>
-          </button>
-          <button class="actions-popup-item" id="previewExportUserJsBtn" type="button" disabled>
-            <span>📦</span>
-            <span>Export Standalone .user.js</span>
           </button>
           <div class="actions-popup-hint" id="actionsPopupHint">Edit and Download unlock once a video is generated.</div>
         </div>

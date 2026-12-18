@@ -17,14 +17,11 @@
     selectedProvider: 'gemini',
     selectedModel: 'gemini-2.5-flash',
     mode: 'new',
-    currentBlueprint: null,
-    currentRenderSceneBody: '',
-    currentHelpersSource: '',
-    currentRenderersMap: {},
+    hasActiveVideo: false,
+    canUndo: false,
+    canRedo: false,
     selectedClipUid: '',
     playheadSec: 0,
-    historyStack: [],
-    historyIndex: -1,
     attachedAudioFile: null,
     attachedMediaRefs: [],
     activeRunId: null,
@@ -55,7 +52,7 @@
     return data;
   }
 
-  function setStatusLog(el, text, mode = '', autoHideMs = 0, fallbackFn = null) {
+  function setStatusLog(el, text, mode = '', autoHideMs = 0) {
     if (!el) return;
     const isToast = el.id === 'promptStatusLog';
     if (isToast && toastTimerId) {
@@ -102,20 +99,8 @@
       };
       el.appendChild(btn);
     }
-    if (isToast && typeof fallbackFn === 'function') {
-      const fbBtn = document.createElement('button');
-      fbBtn.type = 'button';
-      fbBtn.className = 'toast-fallback-btn';
-      fbBtn.textContent = '⚡ Use Zero-API Fallback';
-      fbBtn.onclick = ev => {
-        ev.stopPropagation();
-        el.classList.add('hidden');
-        fallbackFn();
-      };
-      el.appendChild(fbBtn);
-    }
 
-    const effectiveAutoMs = (needsReauth || typeof fallbackFn === 'function')
+    const effectiveAutoMs = needsReauth
       ? 16000
       : (autoHideMs > 0 ? autoHideMs : (isToast && (mode === 'ok' || mode === 'error' || mode === 'warn') ? (mode === 'ok' ? 4500 : 9500) : 0));
     if (isToast && effectiveAutoMs > 0) {
@@ -175,130 +160,32 @@
   }
 
   function updateHistoryButtonsUI() {
-    if ($('undoEditBtn')) $('undoEditBtn').disabled = state.historyIndex <= 0;
-    if ($('redoEditBtn')) $('redoEditBtn').disabled = state.historyIndex < 0 || state.historyIndex >= state.historyStack.length - 1;
+    if ($('undoEditBtn')) $('undoEditBtn').disabled = !state.canUndo;
+    if ($('redoEditBtn')) $('redoEditBtn').disabled = !state.canRedo;
     if ($('modeEditBtn')) {
-      $('modeEditBtn').title = state.currentBlueprint
+      $('modeEditBtn').title = state.hasActiveVideo && state.activeRunId
         ? 'Modify ONLY requested scenes/props/subtitles of current video'
         : 'Generate a video first to unlock Edit Current mode';
     }
   }
 
-  function _openHistoryIdb() {
-    return new Promise((resolve, reject) => {
-      if (!window.indexedDB) return reject(new Error('no-idb'));
-      const req = window.indexedDB.open('zuppo_project_state_v1', 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains('projectState')) db.createObjectStore('projectState');
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-  }
-
-  function persistProjectHistory() {
-    const trimmed = state.historyStack.slice(-12);
-    const offset = state.historyStack.length - trimmed.length;
-    const payload = {
-      stack: trimmed,
-      index: Math.max(-1, state.historyIndex - offset)
-    };
-    try {
-      localStorage.setItem('zuppo_project_history_v1', JSON.stringify(payload));
-    } catch {}
-    _openHistoryIdb().then(db => {
-      try {
-        const tx = db.transaction('projectState', 'readwrite');
-        tx.objectStore('projectState').put(payload, 'history');
-      } catch {}
-    }).catch(() => {});
-  }
-
-  function restoreProjectHistory() {
-    const applyParsed = parsed => {
-      if (parsed && Array.isArray(parsed.stack) && parsed.stack.length) {
-        state.historyStack = parsed.stack;
-        state.historyIndex = Math.max(0, Math.min(parsed.stack.length - 1, Number(parsed.index ?? parsed.stack.length - 1)));
-        const snap = state.historyStack[state.historyIndex];
-        if (snap && snap.blueprint) {
-          state.currentBlueprint = snap.blueprint;
-          state.currentRenderSceneBody = snap.renderSceneBody || '';
-          state.currentHelpersSource = snap.sceneHelpersSource || '';
-          state.currentRenderersMap = snap.sceneRenderersMap || {};
-        }
-      }
-      updateHistoryButtonsUI();
-    };
-    try {
-      const raw = localStorage.getItem('zuppo_project_history_v1');
-      if (raw) applyParsed(JSON.parse(raw));
-    } catch {}
-    _openHistoryIdb().then(db => {
-      const tx = db.transaction('projectState', 'readonly');
-      const r = tx.objectStore('projectState').get('history');
-      r.onsuccess = () => {
-        if (r.result && (!state.historyStack.length)) applyParsed(r.result);
-      };
-    }).catch(() => {});
-    updateHistoryButtonsUI();
-  }
-
-  function pushHistorySnapshot(res) {
-    if (!res || !res.blueprint || !Object.keys(res.blueprint).length) return;
-    const snap = {
-      blueprint: res.blueprint,
-      renderSceneBody: res.render_scene_body || '',
-      sceneHelpersSource: res.scene_helpers_source || '',
-      sceneRenderersMap: res.scene_renderers_map || {},
-      lang: $('storyLangSelect')?.value || 'hinglish',
-      aspectRatio: res.aspect_ratio || $('storyAspectSelect')?.value || '9:16',
-      handle: $('storyHandleInput')?.value.trim() || '@zuppo.ai4',
-      mode: res.mode || state.mode,
-      runId: res.run_id || null
-    };
-    state.currentBlueprint = snap.blueprint;
-    state.currentRenderSceneBody = snap.renderSceneBody;
-    state.currentHelpersSource = snap.sceneHelpersSource;
-    state.currentRenderersMap = snap.sceneRenderersMap;
-    state.historyStack = state.historyStack.slice(0, state.historyIndex + 1);
-    state.historyStack.push(snap);
-    if (state.historyStack.length > 15) state.historyStack.shift();
-    state.historyIndex = state.historyStack.length - 1;
-    persistProjectHistory();
-    updateHistoryButtonsUI();
-  }
-
   async function applyHistoryStep(delta) {
-    const targetIdx = state.historyIndex + delta;
-    if (targetIdx < 0 || targetIdx >= state.historyStack.length) return;
-    const snap = state.historyStack[targetIdx];
-    if (!snap || !snap.blueprint) return;
+    if (!state.activeRunId) return;
     if ($('undoEditBtn')) $('undoEditBtn').disabled = true;
     if ($('redoEditBtn')) $('redoEditBtn').disabled = true;
     setStatusLog($('promptStatusLog'), `${delta < 0 ? 'Undoing' : 'Redoing'} edit...`);
     try {
-      const res = await apiJson('/api/studio/runs/restore', {
+      const res = await apiJson(`/api/studio/runs/${encodeURIComponent(state.activeRunId)}/history`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          blueprint: snap.blueprint,
-          render_scene_body: snap.renderSceneBody || '',
-          scene_helpers_source: snap.sceneHelpersSource || '',
-          scene_renderers_map: snap.sceneRenderersMap || {},
-          lang: snap.lang || 'hinglish',
-          aspect_ratio: snap.aspectRatio || '9:16',
-          handle: snap.handle || '@zuppo.ai4',
-          mode: snap.mode || 'edit'
-        })
+        body: JSON.stringify({ delta })
       });
-      state.historyIndex = targetIdx;
-      state.currentBlueprint = res.blueprint || snap.blueprint;
-      state.currentRenderSceneBody = res.render_scene_body || snap.renderSceneBody || '';
-      state.currentHelpersSource = res.scene_helpers_source || snap.sceneHelpersSource || '';
-      state.currentRenderersMap = res.scene_renderers_map || snap.sceneRenderersMap || {};
-      persistProjectHistory();
+      state.activeRunId = res.run_id;
+      state.hasActiveVideo = true;
+      state.canUndo = Boolean(res.can_undo);
+      state.canRedo = Boolean(res.can_redo);
       loadPreviewRun(res);
+      await loadRunsHistory();
       setStatusLog($('promptStatusLog'), `✓ Restored "${res.title}" (${res.duration}s)`, 'ok');
     } catch (err) {
       setStatusLog($('promptStatusLog'), `Undo/Redo error: ${err.message}`, 'error');
@@ -338,7 +225,7 @@
     $('composerModeSwitch').addEventListener('click', e => {
       const btn = e.target.closest('.mode-pill-btn');
       if (!btn) return;
-      if (btn.dataset.mode === 'edit' && !state.currentBlueprint) {
+      if (btn.dataset.mode === 'edit' && (!state.hasActiveVideo || !state.activeRunId)) {
         setStatusLog($('promptStatusLog'), 'Generate or select a video from History first before switching to Edit Current mode.', 'warn');
         return;
       }
@@ -380,7 +267,8 @@
   ['storyTextInput', 'storyPromptInput'].forEach(id => {
     if ($(id)) $(id).addEventListener('input', checkConflictBadge);
   });
-  restoreProjectHistory();
+  try { localStorage.removeItem('zuppo_project_history_v1'); } catch {}
+  updateHistoryButtonsUI();
 
   // =========================================================================
   // 1. REAL GOOGLE OAUTH AUTH FLOW (NO FAKE LOGIN)
@@ -677,7 +565,8 @@
       p.models.forEach(m => {
         const opt = document.createElement('option');
         opt.value = `${p.id}::${m}`;
-        opt.textContent = `${p.connected ? '' : '🔒 '}${p.badge}: ${m}`;
+        opt.textContent = `${p.connected ? '' : '🔒 '}${m}`;
+        opt.title = `${p.badge}: ${m}`;
         if (opt.value === prevVal) matchedPrev = true;
         grp.appendChild(opt);
       });
@@ -988,11 +877,11 @@
     if (found) loadPreviewRun(found);
     try {
       const bp = await apiJson(`/api/studio/runs/${rid}/blueprint`);
-      if (bp && bp.blueprint && Object.keys(bp.blueprint).length) {
-        state.currentBlueprint = bp.blueprint;
-        state.currentRenderSceneBody = bp.render_scene_body || '';
-        state.currentHelpersSource = bp.scene_helpers_source || '';
-        state.currentRenderersMap = bp.scene_renderers_map || {};
+      if (bp && bp.run_id) {
+        state.activeRunId = bp.run_id;
+        state.hasActiveVideo = true;
+        state.canUndo = Boolean(bp.can_undo);
+        state.canRedo = Boolean(bp.can_redo);
         updateHistoryButtonsUI();
       }
     } catch {}
@@ -1022,10 +911,10 @@
     return null;
   }
 
-  async function runGeneration(allowFallback = false) {
+  async function runGeneration() {
     const story = ($('storyTextInput')?.value || '').trim();
     const prompt = ($('storyPromptInput')?.value || '').trim();
-    if (state.mode === 'edit' && !state.currentBlueprint) {
+    if (state.mode === 'edit' && (!state.hasActiveVideo || !state.activeRunId)) {
       setStatusLog($('promptStatusLog'), 'Generate or load a video first before using Edit Current mode.', 'error');
       return;
     }
@@ -1071,23 +960,16 @@
       use_base_template: false,
       reference_ids: state.attachedMediaRefs.map(x => x.ref_id),
       mode: state.mode,
-      current_blueprint: state.mode === 'edit' ? state.currentBlueprint : null,
-      current_render_scene_body: state.mode === 'edit' ? state.currentRenderSceneBody : null,
-      current_helpers_source: state.mode === 'edit' ? state.currentHelpersSource : null,
-      current_renderers_map: state.mode === 'edit' ? state.currentRenderersMap : null,
+      active_run_id: state.mode === 'edit' ? state.activeRunId : null,
       selected_clip_id: state.selectedClipUid || '',
-      playhead_sec: state.playheadSec || 0,
-      allow_fallback: Boolean(allowFallback)
+      playhead_sec: state.playheadSec || 0
     };
 
     $('generateVideoBtn').disabled = true;
-    const modeLabel = state.mode === 'edit' ? 'Applying surgical patch' : (state.mode === 'clone' ? 'Cloning reference video' : 'Generating Story Blueprint & scenes');
-    setStatusLog(
-      $('promptStatusLog'),
-      allowFallback
-        ? 'Generating via Zero-API Smart Engine...'
-        : `${modeLabel} via ${activeProv.badge} (${model})...`
-    );
+    const modeLabel = state.mode === 'edit'
+      ? 'Applying surgical scene edit'
+      : (state.mode === 'clone' ? 'Analyzing reference & building video' : 'Planning scenes & rendering video');
+    setStatusLog($('promptStatusLog'), `${modeLabel} via ${activeProv ? activeProv.badge : provider} (${model})...`);
 
     try {
       const res = await apiJson('/api/studio/generate', {
@@ -1104,7 +986,12 @@
       }
 
       if (res.quota) renderQuotaPill(res.quota);
-      pushHistorySnapshot(res);
+      state.activeRunId = res.run_id;
+      state.hasActiveVideo = true;
+      state.canUndo = Boolean(res.can_undo);
+      state.canRedo = Boolean(res.can_redo);
+      updateHistoryButtonsUI();
+
       const usedTag = res.provider === 'zuppo_local' ? 'Smart Engine (Zero-API)' : `${res.provider}/${res.model}`;
       const vrWarns = Array.isArray(res.validation_report?.warnings) ? res.validation_report.warnings.slice() : [];
       if (res.conflict_warning) vrWarns.unshift(res.conflict_warning);
@@ -1124,14 +1011,7 @@
       loadPreviewRun(res);
       await loadRunsHistory();
     } catch (err) {
-      const canOfferFallback = provider !== 'zuppo_local' && !allowFallback;
-      setStatusLog(
-        $('promptStatusLog'),
-        `Cloud Error: ${err.message}`,
-        'error',
-        0,
-        canOfferFallback ? () => runGeneration(true) : null
-      );
+      setStatusLog($('promptStatusLog'), `${err.message}`, 'error');
     } finally {
       $('generateVideoBtn').disabled = false;
     }
@@ -1190,7 +1070,6 @@
     $('previewEditorBtn').disabled = !enabled;
     $('previewDownload1080Btn').disabled = !enabled;
     $('previewDownload4kBtn').disabled = !enabled;
-    if ($('previewExportUserJsBtn')) $('previewExportUserJsBtn').disabled = !enabled;
     if ($('actionsPopupHint')) $('actionsPopupHint').classList.toggle('hidden', enabled);
     if (!enabled && $('studioActionsWrap')) {
       $('studioActionsWrap').style.setProperty('--editor-offset', '0px');
@@ -1199,6 +1078,10 @@
 
   function loadPreviewRun(run) {
     state.activeRunId = run.run_id;
+    state.hasActiveVideo = true;
+    if (typeof run.can_undo === 'boolean') state.canUndo = run.can_undo;
+    if (typeof run.can_redo === 'boolean') state.canRedo = run.can_redo;
+    updateHistoryButtonsUI();
     const ratio = run.aspect_ratio || $('storyAspectSelect').value || '9:16';
     $('storyAspectSelect').value = ratio;
     $('emptyPreviewState').classList.add('hidden');
@@ -1242,70 +1125,6 @@
     $('exportBarFill').style.width = '3%';
     sendToPreview({ type: 'EXPORT_MP4', quality: '4k' });
   };
-  if ($('previewExportUserJsBtn')) {
-    $('previewExportUserJsBtn').onclick = () => {
-      closeActionsPopup();
-      sendToPreview({ type: 'EXPORT_USERJS' });
-    };
-  }
-
-  // Import standalone .user.js modal
-  if ($('openImportUserJsBtn')) {
-    $('openImportUserJsBtn').onclick = () => {
-      closeActionsPopup();
-      $('importUserJsStatus')?.classList.add('hidden');
-      $('importUserJsModal')?.classList.remove('hidden');
-    };
-  }
-  if ($('closeImportUserJsBtn')) {
-    $('closeImportUserJsBtn').onclick = () => $('importUserJsModal')?.classList.add('hidden');
-  }
-  if ($('pickUserJsFileBtn') && $('userJsFileInput')) {
-    $('pickUserJsFileBtn').onclick = () => $('userJsFileInput').click();
-    $('userJsFileInput').onchange = async e => {
-      const f = e.target.files && e.target.files[0];
-      if (!f) return;
-      $('importUserJsTextarea').value = await f.text();
-      e.target.value = '';
-    };
-  }
-  if ($('runImportUserJsBtn')) {
-    $('runImportUserJsBtn').onclick = async () => {
-      if ($('confirmUserJsSandboxChk') && !$('confirmUserJsSandboxChk').checked) {
-        setStatusLog($('importUserJsStatus'), 'Enable sandboxed execution checkbox first to safely import external scripts.', 'error');
-        return;
-      }
-      const script = ($('importUserJsTextarea')?.value || '').trim();
-      if (script.length < 20) {
-        setStatusLog($('importUserJsStatus'), 'Paste a standalone .user.js animation script first.', 'error');
-        return;
-      }
-      $('runImportUserJsBtn').disabled = true;
-      setStatusLog($('importUserJsStatus'), 'Verifying scenes inside sandbox & mounting...');
-      try {
-        const res = await apiJson('/api/studio/import-userjs', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            script,
-            handle: $('storyHandleInput')?.value.trim() || '@zuppo.ai4',
-            lang: $('storyLangSelect')?.value || 'hinglish',
-            aspect_ratio: $('storyAspectSelect')?.value || '9:16'
-          })
-        });
-        pushHistorySnapshot(res);
-        loadPreviewRun(res);
-        await loadRunsHistory();
-        $('importUserJsModal')?.classList.add('hidden');
-        setStatusLog($('promptStatusLog'), `✓ Imported "${res.title}" (${res.duration}s • ${res.clips_count} scenes) into Sandbox Studio!`, 'ok');
-      } catch (err) {
-        setStatusLog($('importUserJsStatus'), `Import Error: ${err.message}`, 'error');
-      } finally {
-        $('runImportUserJsBtn').disabled = false;
-      }
-    };
-  }
-
   window.addEventListener('message', e => {
     const msg = e.data;
     if (!msg || msg.source !== 'zuppo-studio-preview') return;

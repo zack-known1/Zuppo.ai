@@ -3323,11 +3323,87 @@ def _has_balanced_syntax(js_code: str) -> bool:
     return not stack and in_str is None
 
 
+def strip_js_comments(js_code: str) -> str:
+    """Strip // line comments and /* ... */ block comments while preserving string/template literals."""
+    src = str(js_code or "")
+    out: list[str] = []
+    in_str: Optional[str] = None
+    in_line = False
+    in_block = False
+    esc = False
+    n = len(src)
+    i = 0
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if in_line:
+            if ch == "\n":
+                in_line = False
+                out.append(ch)
+            i += 1
+            continue
+        if in_block:
+            if ch == "*" and nxt == "/":
+                in_block = False
+                i += 2
+                continue
+            if ch == "\n":
+                out.append("\n")
+            i += 1
+            continue
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            in_line = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block = True
+            i += 2
+            continue
+        if ch in {"'", '"', "`"}:
+            in_str = ch
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _strip_comments_and_string_contents(js_code: str) -> str:
+    """Replace string literal interiors & comments with spaces so security regexes only inspect executable JS tokens."""
+    no_comments = strip_js_comments(js_code)
+    out: list[str] = []
+    in_str: Optional[str] = None
+    esc = False
+    for ch in no_comments:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == in_str:
+                in_str = None
+                out.append(ch)
+            continue
+        if ch in {"'", '"', "`"}:
+            in_str = ch
+        out.append(ch)
+    return "".join(out)
+
+
 def is_render_js_safe(js_code: str) -> bool:
     if not js_code or len(js_code.strip()) < 20:
         return False
+    code_only = _strip_comments_and_string_contents(js_code)
     for pat in FORBIDDEN_JS_PATTERNS:
-        if re.search(pat, js_code):
+        if re.search(pat, code_only):
             return False
     return _has_balanced_syntax(js_code)
 
@@ -3534,16 +3610,27 @@ def repair_invalid_scenes_in_spec(
     return repaired
 
 
-def compile_runner_js(spec: dict[str, Any]) -> str:
-    """Compile the Tampermonkey v38 sandboxed engine template with Stage 2 module or renderSceneBody."""
+def compile_runner_js(spec: dict[str, Any], hide_script_in_runner: bool = True) -> str:
+    """Compile the studio preview runner template with sanitized storyMeta.
+
+    When hide_script_in_runner=True (default for preview-only security), raw STORY_MODULE /
+    scene code is NOT embedded into runner.js; instead the isolated sandbox="allow-scripts"
+    iframe loads the comment-stripped script via a short-lived authenticated endpoint token.
+    Note: For even stronger source protection against DevTools inspection later, add an optional
+    server-side headless canvas/FFmpeg render mode that streams video frames/MP4 instead of
+    sending any JS to the browser at all.
+    """
     template = ENGINE_TEMPLATE_PATH.read_text(encoding="utf-8")
-    stage2_mod = str(spec.get("stage2ModuleJs") or "").strip()
-    body = str(spec.get("renderSceneBody") or "").strip()
-    if not stage2_mod and not body:
+    stage2_mod = "" if hide_script_in_runner else str(spec.get("stage2ModuleJs") or "").strip()
+    body = "" if hide_script_in_runner else str(spec.get("renderSceneBody") or "").strip()
+    render_js_code = "renderSafeFallbackScene(ctx, sceneType, lt);" if hide_script_in_runner else str(spec.get("renderScenesJs") or "")
+    bp_safe = {} if hide_script_in_runner else (spec.get("blueprint") or {})
+
+    if not hide_script_in_runner and not stage2_mod and not body:
         _h, _r, stage2_mod = build_local_stage2_module_for_clips(spec["clips"], spec["characters"], spec.get("handle", "@zuppo.ai4"))
         spec["stage2ModuleJs"] = stage2_mod
 
-    def _fill(render_js_code: str, scene_body: str, stg2_js: str) -> str:
+    def _fill(r_js_code: str, scene_body: str, stg2_js: str) -> str:
         out = template
         out = out.replace("__CHARACTERS_JSON__", json.dumps(spec["characters"], ensure_ascii=False))
         out = out.replace("__CHARACTERS_LIST_JSON__", json.dumps(spec.get("charactersList") or [], ensure_ascii=False))
@@ -3552,7 +3639,7 @@ def compile_runner_js(spec: dict[str, Any]) -> str:
         out = out.replace("__DEFAULT_BEATS_JSON__", json.dumps(spec["beats"], ensure_ascii=False))
         out = out.replace("__TTS_SEGMENTS_JSON__", json.dumps(spec.get("ttsSegments") or [], ensure_ascii=False))
         out = out.replace("__SUBTITLE_ENABLED_JSON__", json.dumps(bool(spec.get("subtitleEnabled", True))))
-        out = out.replace("__BLUEPRINT_JSON__", json.dumps(spec.get("blueprint") or {}, ensure_ascii=False))
+        out = out.replace("__BLUEPRINT_JSON__", json.dumps(bp_safe, ensure_ascii=False))
         out = out.replace("__VALIDATION_REPORT_JSON__", json.dumps(spec.get("validationReport") or {}, ensure_ascii=False))
         out = out.replace("__STAGE2_MODULE_JS_JSON__", json.dumps(stg2_js, ensure_ascii=False))
         out = out.replace("__RENDER_SCENE_BODY_JSON__", json.dumps(scene_body, ensure_ascii=False))
@@ -3563,17 +3650,13 @@ def compile_runner_js(spec: dict[str, Any]) -> str:
         out = out.replace("__STORY_SFX_JSON__", json.dumps(spec["sfx"], ensure_ascii=False))
         out = out.replace("__DEFAULT_LANG_JSON__", json.dumps(spec.get("lang", "hinglish"), ensure_ascii=False))
         out = out.replace("__DEFAULT_ASPECT_JSON__", json.dumps(spec.get("aspectRatio", "9:16"), ensure_ascii=False))
-        out = out.replace("__RENDER_SCENES_JS__", render_js_code)
+        out = out.replace("__RENDER_SCENES_JS__", r_js_code)
         return out
 
-    compiled = _fill(spec["renderScenesJs"], body, stage2_mod)
-    ok, _err = check_js_syntax_with_node(compiled)
+    compiled = _fill(render_js_code, body, stage2_mod)
+    ok, err = check_js_syntax_with_node(compiled)
     if not ok:
-        fallback_js = _build_safe_procedural_scenes_js(spec["clips"], spec["characters"])
-        _fh, _fr, fallback_mod = build_local_stage2_module_for_clips(spec["clips"], spec["characters"], spec.get("handle", "@zuppo.ai4"))
-        spec["renderScenesJs"] = fallback_js
-        spec["stage2ModuleJs"] = fallback_mod
-        compiled = _fill(fallback_js, "", fallback_mod)
+        raise ValueError(f"Compiled runner JS syntax check failed: {err}")
     return compiled
 
 
@@ -4130,3 +4213,854 @@ def generate_local_story_spec(
         instructions=instr_clean,
     )
     return repair_invalid_scenes_in_spec(spec, blueprint=blueprint, instructions=instr_clean)
+
+
+# ===========================================================================
+# NATURAL 2-PHASE GEMINI ENGINE (READ -> PLAN -> STANDALONE STORY_MODULE)
+# ===========================================================================
+
+NATURAL_GEMINI_SYSTEM_PROMPT = """You are Gemini acting as an expert 2D vector animation director and procedural Canvas 2D JavaScript coder (vertical 9:16 short videos, Tampermonkey userscript quality).
+
+Do NOT behave like a rigid template filler. Think and work naturally like you do in a real conversation:
+1. FIRST, carefully read everything the user gave you (Story text, Instructions, Reference Video/Audio if attached, or Follow-Up Edit prompt + previous script).
+2. SECOND, THINK and plan the full video step by step inside ===PLAN_START=== ... ===PLAN_END===.
+3. THIRD, write the COMPLETE, rich, bug-free standalone JavaScript video engine module inside ===SCRIPT_START=== ... ===SCRIPT_END===.
+
+Note: Both PLAN and SCRIPT are internal backend outputs. Users will ONLY see the rendered video preview. Never shorten, skip scenes, leave TODOs, or fall back to generic template rooms.
+
+=====================================================================
+PHASE 1: INTERNAL THINKING & SCENE PLAN (===PLAN_START=== ... ===PLAN_END===)
+=====================================================================
+Inside this block, reason freely and thoroughly before coding:
+- Understand the plot, emotional tone, language (Hindi / Hinglish / English), and target duration (default 15s-30s unless user specifies duration or attaches a reference video).
+- Strip Markdown noise (###, **, *, _, >, backticks) from story narration and subtitles.
+- If Story text and Instructions seem to conflict on plot, follow Story text for the plot/dialogue and follow Instructions for visual style, camera angles, pacing, character looks, and duration—unless the user explicitly asks to change/remix the plot.
+- If a reference video or audio is provided: analyze the exact spoken transcript, duration, timestamp of EVERY phrase/line, visual cuts, camera zooms, props, and mood. Replace any original channel watermark with the user's configured handle.
+- If this is a FOLLOW-UP EDIT ("fix/change something in the existing video"): inspect the previous script and plan, keep every untouched scene/character/timestamp intact, and plan ONLY the requested surgical fixes.
+- Map EVERY narrative beat/line to a UNIQUE scene entry with:
+  * exact start -> end seconds (sum of clip durations = totalDuration; audio-synced in clone mode)
+  * unique sceneType key (never reuse the same visual room/location for different story locations!)
+  * exact location & environment details (e.g., Indian village night with mud huts, banyan tree & diyas; sunny park with bench, footpath, birds & trees; executive office with panoramic city window, clock & swivel chair; rainy streetlamp road with puddles; rooftop terrace; modern kitchen; twilight skyline; railway track; etc.)
+  * exact camera angle & motion (zoom-in, subtle pan, shake, cut, fade)
+  * every custom story prop mentioned in that line (resume, laptop, mobile, axe, knife, salad bowl, broom, oil lamp, trophy, chessboard, slipper, lightning, fire, etc.)
+  * locked character identities (species + fixed color palette + traits across ALL scenes)
+  * strict 6-layer Z-order plan (1. Sky/Wall -> 2. Distant BG -> 3. Midground furniture -> 4. Characters -> 5. Foreground desks/tables/props -> 6. VFX, badges, speech bubbles, watermark).
+
+=====================================================================
+PHASE 2: COMPLETE SCRIPT CODE (===SCRIPT_START=== ... ===SCRIPT_END===)
+=====================================================================
+Output PURE, directly executable JavaScript ONLY (NO markdown code fences, NO JSON escaping, NO commentary outside the markers).
+
+Expose a single module object named `STORY_MODULE` with this exact structure so the studio preview, timeline, subtitles, audio, and MP4 exporter mount it seamlessly:
+
+const STORY_MODULE = (function () {
+  'use strict';
+
+  // 1. LOCKED CHARACTER PROFILES (consistent across all scenes)
+  const CHARACTERS = {
+    // Example: human, monkey, dog, lion, bird, ghost, etc.
+  };
+
+  // 2. EXACT STORY TIMELINE, SUBTITLES & SFX
+  const STORY = {
+    title: "Clean Title (no markdown)",
+    handle: "@zuppo.ai4", // override with injected userHandle
+    totalDuration: 30.0,
+    fps: 30,
+    clips: [
+      { uid: "c_1", sceneType: "sc1_unique_name", title: "Short Label", color: "#0284c7", srcStart: 0.0, srcDuration: 4.0, speed: 1.0, zoom: 1.0 }
+    ],
+    beats: [
+      { uid: "b_1", start: 0.0, end: 2.0, hindi: "...", hinglish: "...", english: "...", goldWord: "..." }
+    ],
+    sfx: [
+      { at: 0.5, type: "pop" }
+    ]
+  };
+
+  // 3. MATH, PROPS, SPEECH BUBBLES, SPECIES-LOCKED CHARACTER & ANIMAL HELPERS
+  const lerp = (a, b, f) => a + (b - a) * f;
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const smoothstep = (e0, e1, x) => {
+    const u = clamp((x - e0) / Math.max(0.0001, e1 - e0), 0, 1);
+    return u * u * (3 - 2 * u);
+  };
+
+  const SCENE_HELPERS = {
+    // Build ALL reusable procedural Canvas 2D helpers needed for this story:
+    // - drawWatermark(ctx, handle)
+    // - drawCloud / drawTree / drawVillageHut / drawBuilding / drawRoom / drawStreetlamp etc.
+    // - drawHuman(ctx, charDef, opts, t) — universal bottom-center feet anchor (x, y) on y=410..490
+    // - drawAnimal / drawMonkey / drawDog / drawLion / drawBird / drawGhost as required
+    // - drawBadge / drawSpeechBubble / drawFire / drawLightning / drawHeart / drawCustomProps
+  };
+
+  // 4. ONE UNIQUE DETAILED PROCEDURAL RENDERER PER sceneType IN STORY.clips
+  const SCENE_RENDERERS = {
+    sc1_unique_name(ctx, lt, clipSrcDur, zoom, state) {
+      // Virtual canvas: 360 x 640
+      // Sky/walls y=0..380 | Ground/feet y=410..490 | Subtitles y=495..565 | Watermark y=605..625
+      // Follow strict 6-layer Z-order. Every object, prop & emotion matches this exact beat!
+    }
+  };
+
+  function renderScene(ctx, sceneType, lt, clipSrcDur, zoom, state) {
+    const fn = SCENE_RENDERERS[sceneType] || Object.values(SCENE_RENDERERS)[0];
+    if (!fn) return;
+    ctx.save();
+    if (zoom && zoom !== 1.0) {
+      ctx.translate(180, 320);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-180, -320);
+    }
+    fn(ctx, Math.max(0, lt), Math.max(0.1, clipSrcDur), zoom || 1.0, state || {});
+    ctx.restore();
+  }
+
+  return { CHARACTERS, STORY, SCENE_HELPERS, SCENE_RENDERERS, renderScene };
+})();
+
+Strict Visual & Coding Quality Rules:
+- Every clip.sceneType MUST have its own matching function in SCENE_RENDERERS.
+- Every scene location MUST genuinely match the story text (never dump park/village/street scenes into an office box).
+- Keep exact locked character species, colors, and outfits across every scene:
+  * Humans: shaded round head, hair/cap/bun, expressive eyes (blink + sad/shocked/crying/laughing/happy), thin wire glasses (never opaque black rectangles covering the eyes), lip-sync mouth when state.isSpeaking is true, shaded capsule torso, collar/tie/apron/saree, clean stick limbs & shoes.
+  * Monkeys: distinct fur body, tan belly, round ears, tan muzzle, animated curled tail, agile limbs—never draw a human body labeled monkey.
+  * Dogs, lions, birds, ghosts, objects: authentic stylized shapes & animations.
+- Strict Z-order: sky/wall -> distant scenery -> midground furniture (chair back/bench/bed) -> characters (hide/clip lower legs behind foreground desk/table when seated!) -> foreground desks/tables/computers/bushes -> VFX, speech bubbles, tilted badges, and subtle handle watermark.
+- For fire/flames: draw compact, organic multi-layered flames (glow + deep red outer S-curve + amber mid + yellow-white core + rising embers), never giant flat triangles.
+- Clean subtitles: keep key faces/props above y=495 so bottom auto-wrapped subtitles never block the action. Do NOT render subtitle text inside SCENE_RENDERERS (the studio renders wrapped STORY.beats captions cleanly at y=495..565).
+- Zero external dependencies: pure Canvas 2D API (ctx.*) and standard JS math ONLY. Do NOT call fetch, DOM APIs, window, document, localStorage, cookies, or external URLs/images.
+- Always check helper definitions before calling them so no ReferenceError or freeze occurs at any timestamp (e.g., mid-video scene transitions)."""
+
+
+def build_natural_plan_script_prompt(
+    story_text: str,
+    instructions: str,
+    lang: str,
+    target_duration: float | None,
+    handle: str = "@zuppo.ai4",
+    aspect_ratio: str = "9:16",
+    mode: str = "new",
+    has_media: bool = False,
+    ref_duration_sec: float | None = None,
+    ref_transcript: str = "",
+) -> tuple[str, str]:
+    """Build natural 2-phase (PLAN -> STORY_MODULE) prompt without rigid JSON schema clamping."""
+    user_handle = (handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
+    eff_mode = "clone" if mode == "clone" else "new"
+    clean_story = strip_markdown_text(story_text)
+    clean_instr = strip_markdown_text(instructions)
+    lang_label = {
+        "hinglish": "Hinglish (Roman Hindi)",
+        "hindi": "Hindi (Devanagari)",
+        "english": "English",
+    }.get(lang, "Hinglish (Roman Hindi)")
+
+    capped_dur = min(MAX_VIDEO_DURATION_SEC, max(5.0, float(target_duration))) if target_duration else None
+    if eff_mode == "clone" and ref_duration_sec and ref_duration_sec > 0:
+        capped_dur = min(MAX_VIDEO_DURATION_SEC, max(3.0, float(ref_duration_sec)))
+
+    pure_hindi_only = any(
+        k in clean_instr.lower() for k in ("pure hindi", "only hindi", "no english", "keval hindi", "sirf hindi")
+    )
+    hindi_note = (
+        "\n- PURE HINDI REQUESTED: Write all on-screen text, badges, and primary narration in Hindi Devanagari."
+        if pure_hindi_only
+        else ""
+    )
+
+    if eff_mode == "clone":
+        dur_line = (
+            f"Reference audio/video exact duration: {capped_dur:.2f}s — sum(STORY.clips.srcDuration) MUST equal {capped_dur:.2f}s (±0.15s) and every scene cut + beat timestamp must match the reference audio timeline."
+            if capped_dur
+            else "Match the reference media's exact duration (<= 60.0s) and spoken audio timeline."
+        )
+        tr_section = f'\nReference Audio/Transcript Context:\n"""{ref_transcript[:4500]}"""' if ref_transcript else ""
+        user_msg = f"""MODE: CLONE REFERENCE VIDEO
+Watermark Handle (MUST replace any old channel name/watermark everywhere): {user_handle}
+Focus Language: {lang_label}
+Aspect Ratio Target: {aspect_ratio}
+{dur_line}
+{tr_section}
+{f'Additional Story Text (Markdown stripped):\n"""{clean_story}"""' if clean_story else ''}
+{f'Clone Instructions:\n"""{clean_instr}"""' if clean_instr else ''}
+{hindi_note}
+
+First write your thorough scene-by-scene plan inside ===PLAN_START=== ... ===PLAN_END===, then write the complete standalone `STORY_MODULE` JavaScript inside ===SCRIPT_START=== ... ===SCRIPT_END===."""
+    else:
+        dur_line = (
+            f"Target totalDuration: {capped_dur:.1f}s (strictly <= 60.0s; sum of clips.srcDuration / speed must match ~{capped_dur:.1f}s)."
+            if capped_dur
+            else "Choose a well-paced totalDuration between 18s and 45s (strictly <= 60.0s) matching the full story."
+        )
+        media_line = "\nReference media is attached — inspect its characters, palette, style, and framing." if has_media else ""
+        story_block = (
+            f'STORY PASTE AREA (Single Source of Truth for Plot & Narration — Markdown already stripped):\n"""{clean_story}"""'
+            if clean_story
+            else "NO STORY PASTE TEXT — create a rich multi-scene story based strictly on the Video Instructions below (never copy instruction meta-words into title or dialogues)."
+        )
+        instr_block = (
+            f'\nVIDEO INSTRUCTIONS (Visual Style, Camera Angles, Character Looks, Pacing, Duration):\n"""{clean_instr}"""'
+            if clean_instr
+            else ""
+        )
+        user_msg = f"""MODE: NEW VIDEO
+{story_block}
+{instr_block}
+
+Watermark Handle: {user_handle}
+Focus Subtitle Language: {lang_label} (fill `hindi`, `hinglish`, `english`, and `goldWord` cleanly on every beat)
+Aspect Ratio Target: {aspect_ratio}
+{dur_line}{media_line}{hindi_note}
+
+First think through every scene, location, prop, character species/palette, and 6-layer Z-order inside ===PLAN_START=== ... ===PLAN_END===.
+Then write the complete standalone `STORY_MODULE` JavaScript inside ===SCRIPT_START=== ... ===SCRIPT_END===."""
+
+    return NATURAL_GEMINI_SYSTEM_PROMPT, user_msg
+
+
+def build_natural_continuation_prompt(
+    plan_text: str,
+    characters_json: str,
+    story_json: str,
+    helpers_src: str,
+    missing_scene_types: list[str],
+    handle: str = "@zuppo.ai4",
+) -> tuple[str, str]:
+    """Behind-the-scenes Phase 2 continuation for long stories (>5-6 scenes / 30s-60s) when any sceneTypes remain."""
+    sys_p = """You are completing the remaining `SCENE_RENDERERS` methods for an existing `STORY_MODULE` Canvas 2D script.
+Output PURE executable JavaScript ONLY inside ===SCRIPT_START=== ... ===SCRIPT_END=== (NO markdown fences, NO commentary):
+===SCRIPT_START===
+const SCENE_RENDERERS = {
+  // Implement ONLY the requested missing sceneType functions using the locked CHARACTERS, STORY, and SCENE_HELPERS!
+};
+===SCRIPT_END===
+Rules:
+- Reuse the exact locked CHARACTERS and SCENE_HELPERS provided below (do NOT redefine SCENE_HELPERS or STORY).
+- Do NOT call undefined helpers, DOM APIs, window, document, fetch, or external URLs.
+- Follow strict 6-layer Z-order, unique scene locations, proper species anatomy, and handle watermark via SCENE_HELPERS / state.handle."""
+    user_msg = f"""HIDDEN SCENE PLAN:
+{plan_text[:12000]}
+
+LOCKED CHARACTERS:
+{characters_json}
+
+LOCKED STORY TIMELINE & CLIPS:
+{story_json}
+
+LOCKED SCENE_HELPERS (already defined in scope):
+{helpers_src}
+
+MISSING sceneTypes TO IMPLEMENT NOW ({len(missing_scene_types)} scenes):
+{json.dumps(missing_scene_types)}
+
+User Handle: {handle}
+
+Implement every missing sceneType cleanly inside ===SCRIPT_START=== ... ===SCRIPT_END===."""
+    return sys_p, user_msg
+
+
+def build_natural_followup_edit_prompt(
+    plan_text: str,
+    script_source: str,
+    edit_instruction: str,
+    selected_clip_id: str = "",
+    playhead_sec: float | None = None,
+    handle: str = "@zuppo.ai4",
+    lang: str = "hinglish",
+) -> tuple[str, str]:
+    """Follow-Up Edit prompt: inspect hidden plan + STORY_MODULE and patch ONLY what user asked."""
+    sys_p = NATURAL_GEMINI_SYSTEM_PROMPT + """
+
+FOLLOW-UP EDIT MODE INSTRUCTIONS:
+You are editing an EXISTING working `STORY_MODULE` script based on the user's follow-up request.
+1. Inside ===PLAN_START=== ... ===PLAN_END===, inspect the existing plan and script, identify ONLY the scene(s), prop(s), character detail(s), timing/speed, or subtitle line(s) that need changing, and preserve every untouched scene, character palette, and timestamp intact.
+2. Inside ===SCRIPT_START=== ... ===SCRIPT_END===, output the complete updated `const STORY_MODULE = (function () { ... })();` with ONLY the requested changes applied cleanly (all untouched scenes, helpers, characters, and beats preserved verbatim)."""
+
+    user_msg = f"""ACTIVE FOLLOW-UP EDIT REQUEST
+Selected Clip UID: {selected_clip_id or 'none'}
+Playhead Time: {f'{playhead_sec:.2f}s' if playhead_sec is not None else '0.00s'}
+Configured Handle: {handle}
+Focus Language: {lang}
+
+PREVIOUS INTERNAL PLAN:
+===PLAN_START===
+{plan_text[:12000]}
+===PLAN_END===
+
+PREVIOUS STORY_MODULE SCRIPT:
+===SCRIPT_START===
+{script_source}
+===SCRIPT_END===
+
+USER'S NEW EDIT REQUEST (Hindi / Hinglish / English):
+\"\"\"{strip_markdown_text(edit_instruction)}\"\"\"
+
+Think through ONLY the requested changes in ===PLAN_START=== ... ===PLAN_END===, then output the complete updated `STORY_MODULE` in ===SCRIPT_START=== ... ===SCRIPT_END===."""
+    return sys_p, user_msg
+
+
+def build_natural_repair_prompt(
+    plan_text: str,
+    broken_script: str,
+    errors: list[str],
+    handle: str = "@zuppo.ai4",
+) -> tuple[str, str]:
+    """Pre-flight auto-repair prompt sending hidden plan + exact verifier errors + broken script back to Gemini."""
+    sys_p = NATURAL_GEMINI_SYSTEM_PROMPT + f"""
+
+PRE-FLIGHT REPAIR MODE:
+The previous `STORY_MODULE` script failed automated Canvas 2D verification before preview.
+Fix EVERY listed error (syntax error, missing sceneType in SCENE_RENDERERS, undefined helper ReferenceError, blank/single-color scene, or identical duplicate scenes across distinct sceneTypes).
+Keep userHandle = "{handle}" and preserve all working scenes.
+Output ===PLAN_START=== ... ===PLAN_END=== (brief repair notes) followed by the COMPLETE repaired `const STORY_MODULE = (function () {{ ... }})();` inside ===SCRIPT_START=== ... ===SCRIPT_END===."""
+
+    user_msg = f"""PRE-FLIGHT VERIFICATION ERRORS:
+{chr(10).join('- ' + e for e in errors)}
+
+INTERNAL PLAN:
+{plan_text[:10000]}
+
+BROKEN STORY_MODULE SCRIPT:
+===SCRIPT_START===
+{broken_script[:45000]}
+===SCRIPT_END===
+
+Repair every error cleanly and output the complete fixed `STORY_MODULE` inside ===SCRIPT_START=== ... ===SCRIPT_END===."""
+    return sys_p, user_msg
+
+
+def parse_plan_and_script_output(raw_text: str) -> tuple[str, str]:
+    """Extract hidden Phase 1 plan and Phase 2 standalone JS from Gemini response."""
+    txt = str(raw_text or "").strip()
+    m_plan = re.search(r"===PLAN_START===\s*([\s\S]*?)\s*===PLAN_END===", txt)
+    plan_txt = m_plan.group(1).strip() if m_plan else ""
+
+    m_scr = re.search(r"===SCRIPT_START===\s*([\s\S]*?)\s*===SCRIPT_END===", txt)
+    if m_scr:
+        script_txt = m_scr.group(1).strip()
+    else:
+        # Tolerate responses where markers were omitted or truncated before ===SCRIPT_END===
+        m_start = re.search(r"===SCRIPT_START===\s*([\s\S]*)$", txt)
+        if m_start:
+            script_txt = m_start.group(1).strip()
+        else:
+            m_mod = re.search(r"((?:const|let|var)\s+STORY_MODULE\s*=[\s\S]*)$", txt)
+            script_txt = m_mod.group(1).strip() if m_mod else txt
+
+    script_txt = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", script_txt)
+    script_txt = re.sub(r"\s*```\s*$", "", script_txt).strip()
+    return plan_txt, script_txt
+
+
+def _extract_js_decl_span(src: str, var_name: str) -> tuple[int, int, str]:
+    """Locate `const|let|var <var_name> = { ... }` (or `(function(){...})()`) span."""
+    m = re.search(rf"(?:const|let|var)\s+{re.escape(var_name)}\s*=\s*\{{", src)
+    if not m:
+        return -1, -1, ""
+    open_b = src.find("{", m.start())
+    close_b = _find_matching_brace(src, open_b)
+    if close_b == -1:
+        return -1, -1, ""
+    return open_b, close_b + 1, src[open_b : close_b + 1]
+
+
+def merge_scene_renderers_into_story_module(script_source: str, batch_js: str) -> str:
+    """Merge additional/repaired `SCENE_RENDERERS` methods from a continuation batch into `STORY_MODULE`."""
+    clean_batch = re.sub(r"^```[a-zA-Z0-9_-]*\s*|\s*```$", "", str(batch_js or "").strip())
+    _, batch_renderers = parse_helpers_and_renderers_js(clean_batch)
+    if not batch_renderers:
+        return script_source
+
+    ro, rc, existing_obj_src = _extract_js_decl_span(script_source, "SCENE_RENDERERS")
+    if ro == -1:
+        return script_source
+
+    _, existing_renderers = parse_helpers_and_renderers_js(f"const SCENE_RENDERERS = {existing_obj_src};")
+    merged = dict(existing_renderers)
+    merged.update(batch_renderers)
+
+    entries = []
+    for key, fn_src in merged.items():
+        clean_k = re.sub(r"[^a-zA-Z0-9_$]", "", str(key))
+        fn_clean = str(fn_src or "").strip()
+        if not clean_k or not fn_clean:
+            continue
+        if fn_clean.startswith("function"):
+            entries.append(f"    {clean_k}: {fn_clean}")
+        elif fn_clean.startswith("("):
+            entries.append(f"    {clean_k}{fn_clean}")
+        else:
+            entries.append(f"    {clean_k}(ctx, lt, clipSrcDur, zoom, state) {fn_clean}")
+    new_obj = "{\n" + ",\n".join(entries) + "\n  }"
+    return script_source[:ro] + new_obj + script_source[rc:]
+
+
+def inject_handle_and_clean_story_in_module(script_source: str, handle: str) -> str:
+    """Ensure STORY.handle inside STORY_MODULE uses the user's configured handle."""
+    clean_h = (handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
+    escaped_h = json.dumps(clean_h, ensure_ascii=False)
+    ro, rc, story_obj_src = _extract_js_decl_span(script_source, "STORY")
+    if ro != -1 and story_obj_src:
+        patched = re.sub(
+            r'(\bhandle\s*:\s*)(?:"[^"]*"|\'[^\']*\')',
+            rf"\g<1>{escaped_h}",
+            story_obj_src,
+            count=1,
+        )
+        return script_source[:ro] + patched + script_source[rc:]
+    return script_source
+
+
+def inspect_and_verify_story_module(
+    script_source: str,
+    handle: str = "@zuppo.ai4",
+    check_renderers: bool = True,
+) -> dict[str, Any]:
+    """Compile STORY_MODULE in isolated Node VM, extract CHARACTERS + STORY, and run pre-flight verification."""
+    code = str(script_source or "").strip()
+    if len(code) < 40:
+        return {
+            "ok": False,
+            "errors": ["Generated STORY_MODULE script is empty or too short."],
+            "failingSceneTypes": [],
+            "missingSceneTypes": [],
+            "extracted": None,
+        }
+    if not is_render_js_safe(code):
+        return {
+            "ok": False,
+            "errors": ["Generated STORY_MODULE failed static safety/balance check (forbidden global API or unbalanced syntax)."],
+            "failingSceneTypes": [],
+            "missingSceneTypes": [],
+            "extracted": None,
+        }
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        return {
+            "ok": False,
+            "errors": ["Node.js runtime unavailable for pre-flight verification."],
+            "failingSceneTypes": [],
+            "missingSceneTypes": [],
+            "extracted": None,
+        }
+
+    harness = """
+'use strict';
+const vm = require('vm');
+const modCode = __MOD_JSON__;
+const handleStr = __HANDLE_JSON__;
+const checkRenderers = __CHECK_RENDERERS__;
+
+let mod;
+try {
+  const wrapped = '(function(){\\n' + modCode + '\\nreturn (typeof STORY_MODULE !== "undefined" ? STORY_MODULE : null);\\n})()';
+  mod = vm.runInNewContext(wrapped, Object.freeze({ Math, Object, Array, Number, String, Boolean, JSON }), { timeout: 1200 });
+} catch (err) {
+  console.log(JSON.stringify({ ok: false, errors: ['Compile Error: ' + (err && err.message ? err.message : String(err))], failingSceneTypes: [], missingSceneTypes: [], extracted: null }));
+  process.exit(0);
+}
+
+if (!mod || typeof mod !== 'object') {
+  console.log(JSON.stringify({ ok: false, errors: ['STORY_MODULE was not defined or returned null.'], failingSceneTypes: [], missingSceneTypes: [], extracted: null }));
+  process.exit(0);
+}
+
+const story = mod.STORY && typeof mod.STORY === 'object' ? mod.STORY : null;
+const chars = mod.CHARACTERS && typeof mod.CHARACTERS === 'object' ? mod.CHARACTERS : {};
+const renderers = mod.SCENE_RENDERERS && typeof mod.SCENE_RENDERERS === 'object' ? mod.SCENE_RENDERERS : {};
+const renderSceneFn = typeof mod.renderScene === 'function' ? mod.renderScene : null;
+
+const errors = [];
+const failing = new Set();
+const missing = [];
+
+if (!story) errors.push('STORY_MODULE.STORY object is missing.');
+const clips = story && Array.isArray(story.clips) ? story.clips : [];
+const beats = story && Array.isArray(story.beats) ? story.beats : [];
+if (!clips.length) errors.push('STORY.clips is empty.');
+if (!beats.length) errors.push('STORY.beats is empty.');
+if (!renderSceneFn) errors.push('STORY_MODULE.renderScene function is missing.');
+
+const extracted = {
+  characters: chars,
+  story: story ? {
+    title: story.title || 'AI Story Video',
+    handle: story.handle || handleStr,
+    totalDuration: Number(story.totalDuration) || 0,
+    fps: Number(story.fps) || 30,
+    clips: clips,
+    beats: beats,
+    sfx: Array.isArray(story.sfx) ? story.sfx : []
+  } : null,
+  rendererKeys: Object.keys(renderers).filter(k => typeof renderers[k] === 'function')
+};
+
+function parseRgb(col) {
+  const s = String(col || '#000000').trim();
+  if (s.startsWith('#')) {
+    let h = s.slice(1);
+    if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2];
+    if (h.length >= 6) {
+      return [parseInt(h.slice(0,2),16)||0, parseInt(h.slice(2,4),16)||0, parseInt(h.slice(4,6),16)||0];
+    }
+  }
+  const m = s.match(/rgba?\\((\\d+)\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)/i);
+  if (m) return [+m[1], +m[2], +m[3]];
+  let hash = 2166136261;
+  for (let i = 0; i < s.length; i++) hash = Math.imul(hash ^ s.charCodeAt(i), 16777619);
+  return [(hash >>> 16) & 255, (hash >>> 8) & 255, hash & 255];
+}
+
+function makeRasterCtx() {
+  const W = 18, H = 32;
+  const grid = new Uint8Array(W * H * 3);
+  const stack = [];
+  let state = { tx: 0, ty: 0, sx: 1, sy: 1, fillStyle: '#000000', strokeStyle: '#000000' };
+  let pathPts = [];
+
+  function paintCell(gx, gy, rgb) {
+    if (gx < 0 || gx >= W || gy < 0 || gy >= H) return;
+    const idx = (gy * W + gx) * 3;
+    grid[idx] = rgb[0]; grid[idx+1] = rgb[1]; grid[idx+2] = rgb[2];
+  }
+  function paintRectPx(x, y, w, h, col) {
+    const rgb = typeof col === 'object' && col && col._stops ? parseRgb(col._stops[0]) : parseRgb(col);
+    const x0 = Math.max(0, Math.floor((x * state.sx + state.tx) / 20));
+    const y0 = Math.max(0, Math.floor((y * state.sy + state.ty) / 20));
+    const x1 = Math.min(W - 1, Math.floor(((x + w) * state.sx + state.tx) / 20));
+    const y1 = Math.min(H - 1, Math.floor(((y + h) * state.sy + state.ty) / 20));
+    for (let gy = y0; gy <= y1; gy++) {
+      const altRgb = (typeof col === 'object' && col && col._stops && col._stops.length > 1 && gy > (y0 + y1) / 2) ? parseRgb(col._stops[1]) : rgb;
+      for (let gx = x0; gx <= x1; gx++) paintCell(gx, gy, altRgb);
+    }
+  }
+  function paintPath(col) {
+    if (!pathPts.length) return;
+    let minX = 360, maxX = 0, minY = 640, maxY = 0;
+    for (const p of pathPts) {
+      if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+    }
+    paintRectPx(minX, minY, Math.max(20, maxX - minX), Math.max(20, maxY - minY), col);
+  }
+  const noop = () => {};
+  const ctx = {
+    set fillStyle(v) { state.fillStyle = v; }, get fillStyle() { return state.fillStyle; },
+    set strokeStyle(v) { state.strokeStyle = v; }, get strokeStyle() { return state.strokeStyle; },
+    lineWidth: 1, font: '12px sans-serif', textAlign: 'left', textBaseline: 'alphabetic',
+    lineCap: 'butt', lineJoin: 'miter', globalAlpha: 1, shadowColor: 'transparent', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0,
+    save() { stack.push({ ...state }); },
+    restore() { if (stack.length) state = stack.pop(); },
+    translate(x, y) { state.tx += Number(x) || 0; state.ty += Number(y) || 0; },
+    scale(x, y) { state.sx *= Number(x) || 1; state.sy *= Number(y) || 1; },
+    rotate: noop, transform: noop, setTransform: noop, clip: noop, setLineDash: noop,
+    clearRect() { grid.fill(0); },
+    fillRect(x, y, w, h) { paintRectPx(Number(x)||0, Number(y)||0, Number(w)||0, Number(h)||0, state.fillStyle); },
+    strokeRect(x, y, w, h) { paintRectPx(Number(x)||0, Number(y)||0, Math.max(8, Number(w)||0), 20, state.strokeStyle); },
+    beginPath() { pathPts = []; },
+    closePath: noop,
+    moveTo(x, y) { pathPts.push([Number(x)||0, Number(y)||0]); },
+    lineTo(x, y) { pathPts.push([Number(x)||0, Number(y)||0]); },
+    quadraticCurveTo(cpx, cpy, x, y) { pathPts.push([Number(x)||0, Number(y)||0]); },
+    bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) { pathPts.push([Number(x)||0, Number(y)||0]); },
+    arc(x, y, r) { const rr = Math.max(4, Number(r)||0); pathPts.push([x - rr, y - rr], [x + rr, y + rr]); },
+    ellipse(x, y, rx, ry) { pathPts.push([x - (rx||4), y - (ry||4)], [x + (rx||4), y + (ry||4)]); },
+    rect(x, y, w, h) { pathPts.push([x, y], [x + w, y + h]); },
+    roundRect(x, y, w, h) { pathPts.push([x, y], [x + w, y + h]); },
+    arcTo: noop,
+    fill() { paintPath(state.fillStyle); },
+    stroke() { paintPath(state.strokeStyle); },
+    fillText(t, x, y) { paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.fillStyle); },
+    strokeText(t, x, y) { paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.strokeStyle); },
+    drawImage: noop,
+    measureText: (t) => ({ width: String(t || '').length * 8 }),
+    createLinearGradient() { const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); } }; return g; },
+    createRadialGradient() { const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); } }; return g; },
+    _grid: grid
+  };
+  return ctx;
+}
+
+const seen = new Set();
+const signatures = {};
+for (const c of clips) {
+  const st = String(c && c.sceneType || '');
+  if (!st || seen.has(st)) continue;
+  seen.add(st);
+  const fn = renderers[st];
+  if (typeof fn !== 'function') {
+    missing.push(st);
+    if (checkRenderers) {
+      errors.push('Missing sceneType renderer function in SCENE_RENDERERS: ' + st);
+      failing.add(st);
+    }
+    continue;
+  }
+  if (!checkRenderers) continue;
+  const dur = Math.max(0.5, Number(c.srcDuration) || 4.0);
+  const pts = [0, dur * 0.5, Math.max(0, dur - 0.1)];
+  let midGrid = null;
+  for (let i = 0; i < pts.length; i++) {
+    const rCtx = makeRasterCtx();
+    try {
+      const targetFn = renderSceneFn || fn;
+      if (renderSceneFn) {
+        renderSceneFn(rCtx, st, pts[i], dur, Number(c.zoom) || 1.0, { isSpeaking: i === 1, mouthOpen: i === 1, handle: handleStr });
+      } else {
+        fn(rCtx, pts[i], dur, Number(c.zoom) || 1.0, { isSpeaking: i === 1, mouthOpen: i === 1, handle: handleStr });
+      }
+      if (i === 1) midGrid = new Uint8Array(rCtx._grid);
+    } catch (err) {
+      errors.push('Dry-Run Throw [' + st + ' @ lt=' + pts[i].toFixed(2) + ']: ' + (err && err.name ? err.name + ': ' : '') + (err && err.message ? err.message : String(err)));
+      failing.add(st);
+      break;
+    }
+  }
+  if (midGrid && !failing.has(st)) {
+    const buckets = new Set();
+    for (let k = 0; k < midGrid.length; k += 3) {
+      buckets.add((midGrid[k] >> 4) + ',' + (midGrid[k+1] >> 4) + ',' + (midGrid[k+2] >> 4));
+    }
+    if (buckets.size < 2) {
+      errors.push('Blank/Single-Color Scene detected in "' + st + '" (unique grid colors=' + buckets.size + ').');
+      failing.add(st);
+    } else {
+      signatures[st] = midGrid;
+    }
+  }
+}
+
+if (checkRenderers) {
+  const sigKeys = Object.keys(signatures);
+  for (let i = 0; i < sigKeys.length; i++) {
+    for (let j = i + 1; j < sigKeys.length; j++) {
+      const a = signatures[sigKeys[i]];
+      const b = signatures[sigKeys[j]];
+      let diff = 0;
+      for (let k = 0; k < a.length; k++) diff += Math.abs(a[k] - b[k]);
+      const meanDelta = diff / a.length;
+      if (meanDelta < 1.2) {
+        errors.push('Duplicate Scene Visuals: "' + sigKeys[i] + '" and "' + sigKeys[j] + '" look identical (meanDelta=' + meanDelta.toFixed(2) + ').');
+        failing.add(sigKeys[j]);
+      }
+    }
+  }
+}
+
+console.log(JSON.stringify({ ok: errors.length === 0, errors, failingSceneTypes: Array.from(failing), missingSceneTypes: missing, extracted }));
+"""
+    script = (
+        harness
+        .replace("__MOD_JSON__", json.dumps(code, ensure_ascii=False))
+        .replace("__HANDLE_JSON__", json.dumps(handle, ensure_ascii=False))
+        .replace("__CHECK_RENDERERS__", "true" if check_renderers else "false")
+    )
+    try:
+        res = subprocess.run(
+            [node_bin, "--input-type=commonjs"],
+            input=script,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+        out_txt = (res.stdout or "").strip()
+        if out_txt:
+            return json.loads(out_txt.splitlines()[-1])
+        return {
+            "ok": False,
+            "errors": [(res.stderr or "Node pre-flight verification produced no output")[:400]],
+            "failingSceneTypes": [],
+            "missingSceneTypes": [],
+            "extracted": None,
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "errors": [f"Pre-flight verifier exception: {exc}"],
+            "failingSceneTypes": [],
+            "missingSceneTypes": [],
+            "extracted": None,
+        }
+
+
+def build_sanitized_story_meta(
+    extracted: dict[str, Any],
+    *,
+    run_id: str,
+    lang: str = "hinglish",
+    handle: str = "@zuppo.ai4",
+    aspect_ratio: str = "9:16",
+    target_duration: float | None = None,
+    instructions: str = "",
+    mode: str = "new",
+) -> dict[str, Any]:
+    """Normalize STORY_MODULE metadata into sanitized storyMeta for the frontend & InShot editor (zero raw script)."""
+    raw_story = (extracted or {}).get("story") or {}
+    raw_chars = (extracted or {}).get("characters") or {}
+
+    characters: dict[str, Any] = {}
+    if isinstance(raw_chars, dict):
+        for cid, cobj in raw_chars.items():
+            clean_cid = re.sub(r"[^a-zA-Z0-9_]", "", str(cid)) or f"char_{len(characters) + 1}"
+            if isinstance(cobj, dict):
+                characters[clean_cid] = _sanitize_character(clean_cid, cobj)
+    if not characters:
+        characters = {"char1": _sanitize_character("char1", {"name": "Hero", "species": "human"})}
+
+    characters_list = [
+        {"id": c["id"], "species": c["species"], "name": c["name"], "palette": c["palette"], "traits": c["traits"]}
+        for c in characters.values()
+    ]
+
+    palette = ["#0284c7", "#d97706", "#ea580c", "#db2777", "#4f46e5", "#15803d"]
+    raw_clips = raw_story.get("clips") if isinstance(raw_story.get("clips"), list) else []
+    clips: list[dict[str, Any]] = []
+    scene_templates: dict[str, Any] = {}
+    for idx, c in enumerate(raw_clips, start=1):
+        if not isinstance(c, dict):
+            continue
+        st = re.sub(r"[^a-zA-Z0-9_$]", "", str(c.get("sceneType") or f"sc_{idx}")) or f"sc_{idx}"
+        dur = _snap_to_frame(_to_float(c.get("srcDuration"), 4.0, 0.5, 30.0))
+        spd = _to_float(c.get("speed"), 1.0, 0.5, 2.0)
+        if abs(spd - 1.0) < 0.05:
+            spd = 1.0
+        sc_title = strip_markdown_text(c.get("title") or f"Scene {idx}")[:36] or f"Scene {idx}"
+        color = str(c.get("color") or palette[(idx - 1) % len(palette)])
+        if st not in scene_templates:
+            scene_templates[st] = {"label": sc_title[:28], "color": color, "defaultDur": dur}
+        trans = str(c.get("transition") or ("cut" if idx == 1 else "crossfade"))
+        if trans not in {"crossfade", "slideLeft", "zoomIn", "cut"}:
+            trans = "crossfade"
+        clips.append({
+            "uid": str(c.get("uid") or f"c_{idx}"),
+            "sceneType": st,
+            "title": sc_title,
+            "color": color,
+            "srcStart": round(_to_float(c.get("srcStart"), 0.0, 0.0, 60.0), 2),
+            "srcDuration": dur,
+            "speed": spd,
+            "zoom": _to_float(c.get("zoom"), 1.0, 1.0, 1.45),
+            "transition": trans,
+        })
+
+    if not clips:
+        raise ValueError("STORY.clips is empty.")
+
+    raw_total = sum(c["srcDuration"] / max(0.25, c["speed"]) for c in clips)
+    dur_scale = 1.0
+    if raw_total > MAX_VIDEO_DURATION_SEC:
+        dur_scale = MAX_VIDEO_DURATION_SEC / max(0.5, raw_total)
+        for c in clips:
+            c["srcDuration"] = _snap_to_frame(max(0.6, c["srcDuration"] * dur_scale))
+    elif target_duration is not None and mode == "clone" and raw_total > 0 and abs(raw_total - target_duration) > 0.5:
+        cap = min(MAX_VIDEO_DURATION_SEC, max(3.0, float(target_duration)))
+        dur_scale = cap / raw_total
+        for c in clips:
+            c["srcDuration"] = _snap_to_frame(max(0.5, c["srcDuration"] * dur_scale))
+
+    cursor = 0.0
+    clip_windows: list[tuple[float, float, dict[str, Any]]] = []
+    for c in clips:
+        play_d = _snap_to_frame(max(1.0 / MASTER_FPS, c["srcDuration"] / max(0.25, c["speed"])))
+        if cursor + play_d > MAX_VIDEO_DURATION_SEC and clip_windows:
+            play_d = _snap_to_frame(max(0.4, MAX_VIDEO_DURATION_SEC - cursor))
+            c["srcDuration"] = _snap_to_frame(play_d * max(0.25, c["speed"]))
+        st_w = _snap_to_frame(cursor)
+        en_w = _snap_to_frame(cursor + play_d)
+        clip_windows.append((st_w, en_w, c))
+        cursor = en_w
+    total_dur = min(MAX_VIDEO_DURATION_SEC, max(0.5, _snap_to_frame(cursor)))
+
+    raw_beats = raw_story.get("beats") if isinstance(raw_story.get("beats"), list) else []
+    beats: list[dict[str, Any]] = []
+    for idx, b in enumerate(raw_beats, start=1):
+        if not isinstance(b, dict):
+            continue
+        hing = strip_markdown_text(b.get("hinglish") or b.get("text") or "")
+        hind = strip_markdown_text(b.get("hindi") or hing)
+        eng = strip_markdown_text(b.get("english") or hing)
+        gw = strip_markdown_text(b.get("goldWord") or b.get("highlightWord") or "")
+        if not (hing or hind or eng):
+            continue
+        st_b = _snap_to_frame(_to_float(b.get("start"), 0.0, 0.0, 300.0) * dur_scale)
+        en_b = _snap_to_frame(max(st_b + 0.35, _to_float(b.get("end"), st_b + 2.0, st_b + 0.35, 320.0) * dur_scale))
+        st_b = max(0.0, min(total_dur - 0.3, st_b))
+        en_b = max(_snap_to_frame(st_b + 0.3), min(total_dur, en_b))
+        beats.append({
+            "uid": str(b.get("uid") or f"b_{idx}"),
+            "start": st_b,
+            "end": en_b,
+            "hindi": hind or hing or eng,
+            "hinglish": hing or hind or eng,
+            "english": eng or hing or hind,
+            "goldWord": gw,
+            "highlightWord": gw,
+        })
+    if not beats:
+        beats = [
+            {
+                "uid": f"b_{i + 1}",
+                "start": ws,
+                "end": we,
+                "hindi": c_obj["title"],
+                "hinglish": c_obj["title"],
+                "english": c_obj["title"],
+                "goldWord": "",
+                "highlightWord": "",
+            }
+            for i, (ws, we, c_obj) in enumerate(clip_windows)
+        ]
+    beats.sort(key=lambda item: (item["start"], item["end"]))
+    for i, b in enumerate(beats, start=1):
+        b["uid"] = f"b_{i}"
+
+    eff_lang = lang if lang in {"hinglish", "hindi", "english"} else "hinglish"
+    tts_segments = [
+        {
+            "start": b["start"],
+            "end": b["end"],
+            "speaker": "",
+            "text": b.get(eff_lang) or b.get("hinglish") or b.get("hindi") or "",
+        }
+        for b in beats
+    ]
+
+    raw_sfx = raw_story.get("sfx") if isinstance(raw_story.get("sfx"), list) else []
+    sfx = [
+        {
+            "at": max(0.0, min(total_dur, _snap_to_frame(_to_float(s.get("at"), 0.0, 0.0, 300.0) * dur_scale))),
+            "type": str(s.get("type") or "ting"),
+        }
+        for s in raw_sfx
+        if isinstance(s, dict)
+    ]
+
+    eff_handle = (handle or "@zuppo.ai4").strip()[:32] or "@zuppo.ai4"
+    eff_title = strip_markdown_text(raw_story.get("title") or "AI Story Video")[:80] or "AI Story Video"
+    valid_aspect = aspect_ratio if aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else "9:16"
+    sub_on = not _wants_no_subtitles(instructions)
+
+    return {
+        "id": run_id,
+        "title": eff_title,
+        "mode": mode if mode in {"new", "edit", "clone"} else "new",
+        "handle": eff_handle,
+        "lang": eff_lang,
+        "aspectRatio": valid_aspect,
+        "duration": total_dur,
+        "totalDuration": total_dur,
+        "fps": MASTER_FPS,
+        "subtitleEnabled": sub_on,
+        "characters": characters,
+        "charactersList": characters_list,
+        "sceneTemplates": scene_templates,
+        "clips": clips,
+        "beats": beats,
+        "ttsSegments": tts_segments,
+        "sfx": sfx,
+    }
+

@@ -182,11 +182,19 @@
         return `${m}:${rem}`;
     }
 
+    function stripSubMd(s) {
+        return String(s || '')
+            .replace(/(^|\n)\s{0,3}(?:#{1,6}|>+)\s*/g, '$1')
+            .replace(/(\*{1,3}|_{1,3}|`{1,3}|~~)/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
     function getBeatText(beat) {
-        if (beat.customText !== undefined) return beat.customText;
-        if (studioState.lang === 'hindi') return beat.hindi || beat.hinglish || beat.english || '';
-        if (studioState.lang === 'english') return beat.english || beat.hinglish || beat.hindi || '';
-        return beat.hinglish || beat.hindi || beat.english || '';
+        if (beat.customText !== undefined) return stripSubMd(beat.customText);
+        if (studioState.lang === 'hindi') return stripSubMd(beat.hindi || beat.hinglish || beat.english || '');
+        if (studioState.lang === 'english') return stripSubMd(beat.english || beat.hinglish || beat.hindi || '');
+        return stripSubMd(beat.hinglish || beat.hindi || beat.english || '');
     }
 
     function generateSRTString() {
@@ -240,13 +248,13 @@
             .hover-hud { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; opacity: 0; pointer-events: none; transition: opacity 0.2s ease; z-index: 4; }
             .ad-card:hover .hover-hud, .ad-card.is-paused .hover-hud { opacity: 1; }
             .ad-card.is-ended .hover-hud { opacity: 0 !important; pointer-events: none !important; }
-            .ctrl-btn { background: rgba(15,23,42,0.92); border: 1px solid rgba(255,255,255,0.22); color: #f8fafc; font-size: 10px; font-weight: 700; padding: 4px 7px; border-radius: 7px; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+            .ctrl-btn { background: rgba(15,23,42,0.92); border: 1px solid rgba(255,255,255,0.22); color: #f8fafc; font-size: 10px; font-weight: 700; padding: 4px 6px; border-radius: 7px; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
             .ctrl-btn:hover { background: rgba(30,41,59,0.98); }
-            .hud-bottom { background: linear-gradient(0deg, rgba(9,13,22,0.92) 0%, rgba(9,13,22,0.45) 65%, rgba(9,13,22,0) 100%); padding: 18px 12px 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: auto; }
-            .meta-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+            .hud-bottom { background: linear-gradient(0deg, rgba(9,13,22,0.92) 0%, rgba(9,13,22,0.45) 65%, rgba(9,13,22,0) 100%); padding: 16px 10px 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: auto; }
+            .meta-row { display: flex; align-items: center; justify-content: space-between; gap: 5px; min-width: 0; }
             .ad-title { flex: 1 1 0; min-width: 0; font-size: 11px; font-weight: 700; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-            .hud-right-btns { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-            .timer-pill { flex-shrink: 0; font-size: 10.5px; font-weight: 700; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+            .hud-right-btns { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
+            .timer-pill { flex-shrink: 0; font-size: 10px; font-weight: 700; color: #cbd5e1; font-variant-numeric: tabular-nums; }
             .timeline-hit { width: 100%; padding: 5px 0; cursor: pointer; }
             .progress-track { width: 100%; height: 4px; background: rgba(255,255,255,0.25); border-radius: 99px; overflow: hidden; }
             .timeline-hit:hover .progress-track { height: 7px; }
@@ -272,8 +280,8 @@
             .drawer-close { background: rgba(30,41,59,0.9); border: 1px solid rgba(255,255,255,0.18); color: #cbd5e1; width: 24px; height: 24px; border-radius: 6px; font-size: 12px; cursor: pointer; flex-shrink: 0; }
             .drawer-close:hover { background: #ef4444; color: #fff; }
 
-            .col-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: #070a12; border-bottom: 1px solid rgba(255,255,255,0.14); padding: 5px; gap: 4px; flex-shrink: 0; min-width: 0; }
-            .tab-btn { min-width: 0; background: transparent; border: 1px solid transparent; color: #94a3b8; font-size: 10.5px; font-weight: 800; padding: 6px 4px; border-radius: 8px; cursor: pointer; transition: all 0.15s ease; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+            .col-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: #070a12; border-bottom: 1px solid rgba(255,255,255,0.14); padding: 4px; gap: 3px; flex-shrink: 0; min-width: 0; }
+            .tab-btn { min-width: 0; background: transparent; border: 1px solid transparent; color: #94a3b8; font-size: 10px; font-weight: 800; padding: 6px 3px; border-radius: 8px; cursor: pointer; transition: all 0.15s ease; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
             .tab-btn:hover { background: rgba(30,41,59,0.65); color: #f8fafc; }
             .tab-btn.active { background: #1e293b; border-color: #38bdf8; color: #38bdf8; }
 
@@ -1397,10 +1405,11 @@
     const drawCharacterActor = __toolkitScope.drawCharacter;
 
     // =========================================================================
-    // 6B. ISOLATED sandbox="allow-scripts" IFRAME ENGINE (STAGE 2 + LEGACY BODY)
+    // 6B. ISOLATED sandbox="allow-scripts" IFRAME ENGINE (TOKEN-GATED MODULE)
     // =========================================================================
+    const SANDBOX_MODULE_URL = (typeof window.__SANDBOX_MODULE_URL__ === 'string') ? window.__SANDBOX_MODULE_URL__.trim() : '';
     const HAS_STAGE2_MODULE = typeof STAGE2_MODULE_JS === 'string' && STAGE2_MODULE_JS.trim().length > 10;
-    const USE_SANDBOX_RENDERER = HAS_STAGE2_MODULE || (typeof RENDER_SCENE_BODY === 'string' && RENDER_SCENE_BODY.trim().length > 10);
+    const USE_SANDBOX_RENDERER = Boolean(SANDBOX_MODULE_URL) || HAS_STAGE2_MODULE || (typeof RENDER_SCENE_BODY === 'string' && RENDER_SCENE_BODY.trim().length > 10);
     const sandboxStageCanvas = document.createElement('canvas');
     sandboxStageCanvas.width = 360;
     sandboxStageCanvas.height = 640;
@@ -1414,8 +1423,15 @@
     let sandboxIframe = null;
 
     if (USE_SANDBOX_RENDERER) {
-        const sandboxHelpersCode = createToolkitFactorySource().replace(/__TOOLKIT_HANDLE__/g, JSON.stringify(STORY.handle || '@zuppo.ai4'));
-        const sandboxHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"/></head><body style="margin:0;overflow:hidden;"><canvas id="c" width="360" height="640"></canvas><canvas id="sm" width="18" height="32"></canvas><script>
+        let sandboxHtml = '';
+        if (SANDBOX_MODULE_URL) {
+            const absModUrl = (SANDBOX_MODULE_URL.startsWith('http://') || SANDBOX_MODULE_URL.startsWith('https://'))
+                ? SANDBOX_MODULE_URL
+                : (window.location.origin + SANDBOX_MODULE_URL);
+            sandboxHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"/></head><body style="margin:0;overflow:hidden;"><script src="${escapeHtml(absModUrl)}"><\/script></body></html>`;
+        } else {
+            const sandboxHelpersCode = createToolkitFactorySource().replace(/__TOOLKIT_HANDLE__/g, JSON.stringify(STORY.handle || '@zuppo.ai4'));
+            sandboxHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"/></head><body style="margin:0;overflow:hidden;"><canvas id="c" width="360" height="640"></canvas><canvas id="sm" width="18" height="32"></canvas><script>
         (function(){
             'use strict';
             const canvas = document.getElementById('c');
@@ -1563,6 +1579,7 @@
             parent.postMessage({ source: 'zuppo-scene-sandbox', type: 'SANDBOX_BOOTED' }, '*');
         })();
         <\/script></body></html>`;
+        }
 
         sandboxIframe = document.createElement('iframe');
         sandboxIframe.setAttribute('sandbox', 'allow-scripts');
@@ -1576,8 +1593,8 @@
             if (msg.type === 'SANDBOX_BOOTED') {
                 sandboxIframe.contentWindow.postMessage({
                     type: 'INIT_SCRIPT',
-                    stage2ModuleJs: STAGE2_MODULE_JS || '',
-                    renderSceneBody: RENDER_SCENE_BODY || '',
+                    stage2ModuleJs: SANDBOX_MODULE_URL ? '' : (STAGE2_MODULE_JS || ''),
+                    renderSceneBody: SANDBOX_MODULE_URL ? '' : (RENDER_SCENE_BODY || ''),
                     characters: CHARACTERS,
                     handle: STORY.handle || '@zuppo.ai4',
                     clips: STORY.clips
@@ -1597,10 +1614,15 @@
                     pendingSandboxFrames.delete(msg.reqId);
                     resolver(msg);
                 } else if (msg.bmp) {
+                    const hadFrame = sandboxHasFrame;
                     sandboxStageCtx.drawImage(msg.bmp, 0, 0, 360, 640);
                     msg.bmp.close();
                     sandboxHasFrame = true;
                     sandboxFrameInFlight = false;
+                    if (!hadFrame || isPaused || isEnded) {
+                        const fmt = getCurrentFormat();
+                        try { renderCompositeFrame(previewCtx, fmt.pW, fmt.pH, elapsed, null, sandboxStageCanvas); } catch (e) {}
+                    }
                 } else {
                     sandboxFrameInFlight = false;
                 }
@@ -1608,29 +1630,41 @@
         });
     }
 
-    function requestSandboxPreviewBitmap(sceneType, lt, clipSrcDur, zoom = 1.0, isSpeaking = false, mouthOpen = false) {
+    function requestSandboxPreviewBitmap(sceneType, lt, clipSrcDur, zoom = 1.0, isSpeaking = false, mouthOpen = false, transOpts = null) {
         if (!sandboxReady || sandboxBroken || sandboxFrameInFlight || !sandboxIframe || !sandboxIframe.contentWindow) return;
         sandboxFrameInFlight = true;
         const reqId = ++sandboxReqCounter;
-        sandboxIframe.contentWindow.postMessage({
+        const payload = {
             type: 'RENDER_FRAME', reqId, sceneType, lt, clipSrcDur, zoom, scale: 1,
             isSpeaking, mouthOpen, handle: STORY.handle || '@zuppo.ai4'
-        }, '*');
+        };
+        if (transOpts) {
+            payload.prevScene = transOpts.prevScene;
+            payload.transType = transOpts.transType;
+            payload.transFrac = transOpts.transFrac;
+        }
+        sandboxIframe.contentWindow.postMessage(payload, '*');
     }
 
-    function awaitSandboxFrameBitmap(sceneType, lt, clipSrcDur, zoom = 1.0, scale = 2, isSpeaking = false, mouthOpen = false) {
+    function awaitSandboxFrameBitmap(sceneType, lt, clipSrcDur, zoom = 1.0, scale = 2, isSpeaking = false, mouthOpen = false, transOpts = null) {
         return new Promise(resolve => {
             if (!sandboxReady || sandboxBroken || !sandboxIframe || !sandboxIframe.contentWindow) return resolve(null);
             const reqId = ++sandboxReqCounter;
-            const timer = setTimeout(() => { pendingSandboxFrames.delete(reqId); resolve(null); }, 450);
+            const timer = setTimeout(() => { pendingSandboxFrames.delete(reqId); resolve(null); }, 2500);
             pendingSandboxFrames.set(reqId, msg => {
                 clearTimeout(timer);
                 resolve(msg && msg.ok && msg.bmp ? msg.bmp : null);
             });
-            sandboxIframe.contentWindow.postMessage({
+            const payload = {
                 type: 'RENDER_FRAME', reqId, sceneType, lt, clipSrcDur, zoom, scale,
                 isSpeaking, mouthOpen, handle: STORY.handle || '@zuppo.ai4'
-            }, '*');
+            };
+            if (transOpts) {
+                payload.prevScene = transOpts.prevScene;
+                payload.transType = transOpts.transType;
+                payload.transFrac = transOpts.transFrac;
+            }
+            sandboxIframe.contentWindow.postMessage(payload, '*');
         });
     }
 
@@ -1756,11 +1790,31 @@ __RENDER_SCENES_JS__
         const totalSrcEnd = c.srcStart + c.srcDuration;
         const transType = String(c.transition || 'crossfade');
         const transDur = 0.30;
+        const isSpeaking = STORY.beats.some(b => videoT >= b.start && videoT < b.end);
+        const mouthOpen = isSpeaking && ((videoT * 7.5) % 1 > 0.42);
+
+        if (overrideBmp) {
+            try {
+                ctx.drawImage(overrideBmp, 0, 0, 360, 640);
+                return;
+            } catch (e) {}
+        }
 
         if (!overrideBmp && info.prevClip && transType !== 'cut' && info.offsetInPlay < transDur) {
             const frac = Math.max(0, Math.min(1, info.offsetInPlay / transDur));
-            prevSceneCtx.clearRect(0, 0, 360, 640);
             const pEnd = info.prevClip.srcStart + info.prevClip.srcDuration;
+            if (USE_SANDBOX_RENDERER && !sandboxBroken) {
+                requestSandboxPreviewBitmap(c.sceneType, localSrcTime, totalSrcEnd, c.zoom || 1.0, isSpeaking, mouthOpen, {
+                    prevScene: { sceneType: info.prevClip.sceneType, lt: pEnd, clipSrcDur: pEnd, zoom: info.prevClip.zoom || 1.0 },
+                    transType,
+                    transFrac: frac
+                });
+                if (sandboxHasFrame) {
+                    try { ctx.drawImage(sandboxStageCanvas, 0, 0, 360, 640); return; } catch (e) {}
+                }
+                return;
+            }
+            prevSceneCtx.clearRect(0, 0, 360, 640);
             renderSceneByType(prevSceneCtx, info.prevClip.sceneType, pEnd, pEnd, info.prevClip.zoom || 1.0);
 
             if (transType === 'slideLeft') {
@@ -1771,7 +1825,6 @@ __RENDER_SCENES_JS__
                 renderSceneByType(ctx, c.sceneType, localSrcTime, totalSrcEnd, c.zoom || 1.0);
                 ctx.restore();
             } else {
-                // Smooth crossfade / zoom transition
                 ctx.drawImage(prevSceneCanvas, 0, 0);
                 ctx.save();
                 ctx.globalAlpha = frac;
@@ -1787,8 +1840,6 @@ __RENDER_SCENES_JS__
             return;
         }
 
-        const isSpeaking = STORY.beats.some(b => videoT >= b.start && videoT < b.end);
-        const mouthOpen = isSpeaking && ((videoT * 7.5) % 1 > 0.42);
         renderSceneByType(ctx, c.sceneType, localSrcTime, totalSrcEnd, c.zoom || 1.0, overrideBmp, isSpeaking, mouthOpen);
     }
 
@@ -1843,8 +1894,8 @@ __RENDER_SCENES_JS__
         let spW = 6;
         let activeLine = 0;
 
-        // Shrink font step-by-step only if any token/line would exceed safe pill width
-        for (let attempt = 0; attempt < 5; attempt++) {
+        // Shrink font step-by-step if any token/line would exceed safe pill width
+        for (let attempt = 0; attempt < 6; attempt++) {
             ctx.font = `900 ${fs}px "Segoe UI", "Noto Sans Devanagari", Impact, sans-serif`;
             spW = ctx.measureText(' ').width;
             allLines = wrapLines(ctx, words, maxTextW);
@@ -1858,8 +1909,11 @@ __RENDER_SCENES_JS__
                 ln.reduce((sum, tk, i) => sum + ctx.measureText(tk.word).width + (i > 0 ? spW : 0), 0)
             );
             maxLineW = Math.max(...lineWidths, 60);
-            if (maxLineW <= maxTextW || fs <= 13) break;
-            fs = Math.max(13, fs - 2);
+            if (maxLineW <= maxTextW || fs <= 11) break;
+            fs = Math.max(11, fs - 2);
+        }
+        if (maxLineW > maxTextW) {
+            ctx.scale(maxTextW / maxLineW, 1);
         }
 
         const lineStep = fs * 1.32;
@@ -2752,10 +2806,26 @@ __RENDER_SCENES_JS__
                 const localSrcTime = c.srcStart + info.offsetInPlay * (c.speed || 1.0);
                 const isSpk = STORY.beats.some(b => frameT >= b.start && frameT < b.end);
                 const mOpen = isSpk && ((frameT * 7.5) % 1 > 0.42);
-                sBmp = await awaitSandboxFrameBitmap(c.sceneType, localSrcTime, c.srcStart + c.srcDuration, c.zoom || 1.0, exportScale, isSpk, mOpen);
+                const transType = String(c.transition || 'crossfade');
+                const transDur = 0.30;
+                const transOpts = (info.prevClip && transType !== 'cut' && info.offsetInPlay < transDur)
+                    ? {
+                        prevScene: {
+                            sceneType: info.prevClip.sceneType,
+                            lt: info.prevClip.srcStart + info.prevClip.srcDuration,
+                            clipSrcDur: info.prevClip.srcStart + info.prevClip.srcDuration,
+                            zoom: info.prevClip.zoom || 1.0
+                        },
+                        transType,
+                        transFrac: Math.max(0, Math.min(1, info.offsetInPlay / transDur))
+                    }
+                    : null;
+                sBmp = await awaitSandboxFrameBitmap(c.sceneType, localSrcTime, c.srcStart + c.srcDuration, c.zoom || 1.0, exportScale, isSpk, mOpen, transOpts);
             }
             try {
                 renderCompositeFrame(exportCtx, preset.width, preset.height, frameT, null, sBmp);
+            } catch (frameErr) {
+                // Single-frame guard so export never stalls
             } finally {
                 if (sBmp && typeof sBmp.close === 'function') sBmp.close();
             }
@@ -2816,24 +2886,46 @@ __RENDER_SCENES_JS__
         recorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
         const stopped = new Promise(r => { recorder.onstop = r; });
 
-        renderCompositeFrame(exportCtx, preset.width, preset.height, 0, null);
+        if (USE_SANDBOX_RENDERER && sandboxReady && !sandboxBroken) {
+            const first = getClipAtVideoTime(0).clip;
+            const sBmp0 = await awaitSandboxFrameBitmap(first.sceneType, first.srcStart, first.srcStart + first.srcDuration, first.zoom || 1.0, 2, false, false);
+            try { renderCompositeFrame(exportCtx, preset.width, preset.height, 0, null, sBmp0); } catch (e) {} finally { if (sBmp0 && sBmp0.close) sBmp0.close(); }
+        } else {
+            try { renderCompositeFrame(exportCtx, preset.width, preset.height, 0, null); } catch (e) {}
+        }
         if (canManualPush) videoTrack.requestFrame();
         recorder.start(500);
         const audioStartTime = audioCtx.currentTime;
         audioSrc.start(audioStartTime);
 
         const totalFrames = Math.max(1, Math.round(totalDur * STORY.fps));
+        let lastFrameIdx = -1;
+        let frameBusy = false;
         await new Promise(resolve => {
-            let lastFrameIdx = -1;
-            const pump = () => {
+            const timerId = setInterval(async () => {
                 const el = Math.max(0, audioCtx.currentTime - audioStartTime);
                 const clamped = Math.min(totalDur, el);
                 const fIdx = Math.min(totalFrames - 1, Math.floor(clamped * STORY.fps));
-                if (fIdx !== lastFrameIdx) {
+                if (fIdx !== lastFrameIdx && !frameBusy) {
+                    frameBusy = true;
                     lastFrameIdx = fIdx;
+                    const frameT = fIdx / STORY.fps;
+                    let sBmp = null;
                     try {
-                        renderCompositeFrame(exportCtx, preset.width, preset.height, fIdx / STORY.fps, null);
-                    } catch (e) {}
+                        if (USE_SANDBOX_RENDERER && sandboxReady && !sandboxBroken) {
+                            const info = getClipAtVideoTime(frameT);
+                            const c = info.clip;
+                            const localSrcTime = c.srcStart + info.offsetInPlay * (c.speed || 1.0);
+                            const isSpk = STORY.beats.some(b => frameT >= b.start && frameT < b.end);
+                            const mOpen = isSpk && ((frameT * 7.5) % 1 > 0.42);
+                            sBmp = await awaitSandboxFrameBitmap(c.sceneType, localSrcTime, c.srcStart + c.srcDuration, c.zoom || 1.0, 2, isSpk, mOpen);
+                        }
+                        renderCompositeFrame(exportCtx, preset.width, preset.height, frameT, null, sBmp);
+                    } catch (e) {
+                    } finally {
+                        if (sBmp && typeof sBmp.close === 'function') sBmp.close();
+                        frameBusy = false;
+                    }
                     if (canManualPush) videoTrack.requestFrame();
                     const pct = Math.min(100, Math.round(((fIdx + 1) / totalFrames) * 100));
                     const label = `Recording ${recordedExt.toUpperCase()} (${studioState.aspectRatio} • ${qKey.toUpperCase()}): ${pct}%`;
@@ -2843,8 +2935,7 @@ __RENDER_SCENES_JS__
                     clearInterval(timerId);
                     resolve();
                 }
-            };
-            const timerId = setInterval(pump, Math.floor(1000 / STORY.fps));
+            }, Math.floor(1000 / STORY.fps));
         });
 
         await new Promise(r => setTimeout(r, 150));
@@ -3401,53 +3492,6 @@ __RENDER_SCENES_JS__
         notifyParent('PLAY_STATE', { isPaused: true, isEnded: false });
     };
 
-    function downloadStandaloneUserJs() {
-        const totalDur = getTotalVideoDuration().toFixed(1);
-        const slug = String(STORY.id || 'zuppo-video').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 32);
-        const stageCode = HAS_STAGE2_MODULE
-            ? STAGE2_MODULE_JS
-            : `const SCENE_HELPERS = {};\nconst SCENE_RENDERERS = {\n  // Compiled from blueprint renderSceneBody\n};`;
-        const userScript = [
-            '// ==UserScript==',
-            `// @name         Zuppo Studio - ${String(STORY.title || 'Story Video').replace(/\r?\n/g, ' ')} (${STORY.handle || '@zuppo.ai4'})`,
-            '// @namespace    https://zuppo.studio/',
-            '// @version      40.0',
-            `// @description  Standalone 9:16 2D Canvas animation export (${totalDur}s) generated by Zuppo AI Video Studio`,
-            '// @match        *://*/*',
-            '// @grant        none',
-            '// ==/UserScript==',
-            '',
-            '(function () {',
-            "  'use strict';",
-            `  const STORY_CONFIG = ${JSON.stringify({
-                id: STORY.id,
-                title: STORY.title,
-                handle: STORY.handle,
-                fps: STORY.fps,
-                aspectRatio: studioState.aspectRatio,
-                lang: studioState.lang,
-                characters: CHARACTERS,
-                clips: STORY.clips,
-                beats: STORY.beats,
-                sfx: STORY.sfx
-            }, null, 2)};`,
-            '',
-            stageCode,
-            '',
-            '  window.__ZUPPO_USERJS_DATA__ = { STORY_CONFIG, SCENE_HELPERS, SCENE_RENDERERS };',
-            '})();',
-            ''
-        ].join('\n');
-        const blob = new Blob([userScript], { type: 'text/javascript;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${slug}-${totalDur}s.user.js`;
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 10000);
-    }
-
     window.addEventListener('message', e => {
         const msg = e.data;
         if (!msg || typeof msg !== 'object') return;
@@ -3462,8 +3506,6 @@ __RENDER_SCENES_JS__
             toggleSettingsPanel();
         } else if (msg.type === 'DOWNLOAD_SRT') {
             downloadSRTFile();
-        } else if (msg.type === 'EXPORT_USERJS') {
-            downloadStandaloneUserJs();
         } else if (msg.type === 'SET_ASPECT' && FORMAT_PRESETS[msg.aspectRatio]) {
             studioState.aspectRatio = msg.aspectRatio;
             applyAspectRatioUI();

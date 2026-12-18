@@ -41,23 +41,25 @@ from pydantic import BaseModel, Field
 
 from engine_builder import (
     BASE_STORY_SPEC,
+    _extract_js_decl_span,
     assemble_stage2_module,
     build_local_stage2_module_for_clips,
-    build_stage1_repair_prompt,
-    build_stage1_storyboard_prompt,
-    build_stage2_code_prompt,
-    build_stage2_repair_prompt,
-    build_stage_patch_prompt,
+    build_natural_continuation_prompt,
+    build_natural_followup_edit_prompt,
+    build_natural_plan_script_prompt,
+    build_natural_repair_prompt,
+    build_sanitized_story_meta,
     compile_runner_js,
     detect_story_instruction_conflict,
-    extract_story_js_block,
     generate_local_story_spec,
+    inject_handle_and_clean_story_in_module,
+    inspect_and_verify_story_module,
+    merge_scene_renderers_into_story_module,
     normalize_and_validate_spec,
-    parse_and_apply_patch,
-    parse_helpers_and_renderers_js,
     parse_imported_tampermonkey_userjs,
+    parse_plan_and_script_output,
+    strip_js_comments,
     strip_markdown_text,
-    validate_stage1_storyboard,
     validate_story_spec,
     verify_stage2_module_in_node,
 )
@@ -1065,13 +1067,13 @@ class GenerateVideoReq(BaseModel):
     use_base_template: bool = False
     reference_ids: list[str] = Field(default_factory=list)
     mode: str = "new"
-    current_blueprint: Optional[dict[str, Any]] = None
-    current_render_scene_body: Optional[str] = None
-    current_helpers_source: Optional[str] = None
-    current_renderers_map: Optional[dict[str, str]] = None
+    active_run_id: Optional[str] = None
     selected_clip_id: str = ""
     playhead_sec: Optional[float] = None
-    allow_fallback: bool = False
+
+
+class HistoryStepReq(BaseModel):
+    delta: int = -1
 
 
 class RestoreSnapshotReq(BaseModel):
@@ -2709,8 +2711,11 @@ def _adapt_gemini_payload_for_retry(payload: dict[str, Any], err_text: str) -> d
     if isinstance(gen_cfg, dict):
         if "responsemimetype" in low or "json" in low or "mime" in low:
             gen_cfg.pop("responseMimeType", None)
+        if "thinking" in low or "thinkingbudget" in low or "includethoughts" in low:
+            gen_cfg.pop("thinkingConfig", None)
         if "maxoutputtokens" in low or "token" in low:
-            gen_cfg["maxOutputTokens"] = 8192
+            cur_max = int(gen_cfg.get("maxOutputTokens") or 16384)
+            gen_cfg["maxOutputTokens"] = 16384 if cur_max > 16384 else 8192
     if "systeminstruction" in low or "developer instruction" in low:
         sys_inst = clone.pop("systemInstruction", None)
         if isinstance(sys_inst, dict):
@@ -2758,7 +2763,7 @@ async def _call_gemini_raw(
         if m and m not in base_candidates:
             base_candidates.append(m)
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with httpx.AsyncClient(timeout=180.0) as client:
         last_resp: Optional[httpx.Response] = None
         last_cand: str = normalized_requested
 
@@ -2778,7 +2783,7 @@ async def _call_gemini_raw(
                     return resp.json(), candidate
 
                 err_low = (resp.text or "").lower()
-                if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "maxoutputtokens", "systeminstruction", "developer instruction")):
+                if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "maxoutputtokens", "systeminstruction", "developer instruction", "thinking", "thinkingbudget", "includethoughts")):
                     adapted = _adapt_gemini_payload_for_retry(payload, resp.text)
                     resp2 = await client.post(ep, params={"key": api_key}, json=adapted)
                     last_resp = resp2
@@ -3258,7 +3263,8 @@ def _extract_gemini_text(data: dict[str, Any]) -> tuple[str, str]:
         raise HTTPException(status_code=502, detail=f"Gemini returned no candidates ({block_reason}).")
     finish_reason = str(cands[0].get("finishReason") or "STOP")
     parts = (cands[0].get("content") or {}).get("parts") or []
-    txt = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
+    # Strip native thinking/thought parts server-side so raw reasoning tokens never leak out
+    txt = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict) and not p.get("thought"))
     if not txt.strip():
         raise HTTPException(status_code=502, detail=f"Gemini returned empty text (finishReason={finish_reason}).")
     return txt, finish_reason
@@ -3274,14 +3280,23 @@ async def _call_single_provider_with_key(
     user: dict[str, Any],
     media_list: list[dict[str, Any]],
     reference_ids: Optional[list[str]],
-    expect_json: bool = True,
+    expect_json: bool = False,
 ) -> tuple[dict[str, Any], str]:
     if provider == "gemini":
         def _gem_payload(mp_list: list[dict[str, Any]]) -> dict[str, Any]:
             gp: list[dict[str, Any]] = [{"text": user_msg}]
             for mp in mp_list:
                 gp.append({"inline_data": {"mime_type": mp["mime"], "data": mp["b64"]}})
-            gen_cfg: dict[str, Any] = {"temperature": 0.35, "maxOutputTokens": 16384}
+            is_thinking_model = ("2.5" in use_model) or ("gemini-3" in use_model)
+            gen_cfg: dict[str, Any] = {
+                "temperature": 0.45,
+                "maxOutputTokens": 65536 if is_thinking_model else 16384,
+            }
+            if is_thinking_model and not expect_json:
+                gen_cfg["thinkingConfig"] = {
+                    "thinkingBudget": 4096,
+                    "includeThoughts": False,
+                }
             if expect_json:
                 gen_cfg["responseMimeType"] = "application/json"
             return {
@@ -3308,7 +3323,7 @@ async def _call_single_provider_with_key(
             extra = " [truncated by MAX_TOKENS]" if finish_reason == "MAX_TOKENS" else ""
             raise LLMParseError(f"{used_m}: {exc.reason}{extra}", exc.raw_text) from exc
 
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    async with httpx.AsyncClient(timeout=180.0) as client:
         if provider == "claude":
             claude_content: Any = user_msg
             if media_list:
@@ -3429,7 +3444,7 @@ async def call_connected_model(
         if not keys_to_try and not (pid == "gemini" and conn.get("google_oauth_token")):
             raise HTTPException(
                 status_code=400,
-                detail=f"{MODEL_CATALOG[pid]['name']} has no configured API key. Add your key in ⚙ API Keys / Models, ask admin to configure the server pool, or switch to Zuppo Smart Engine (Zero-API).",
+                detail=f"Model config error: {MODEL_CATALOG[pid]['name']} has no configured API key. Add your key in ⚙ API Keys / Models or ask admin to configure the server pool.",
             )
 
         if not keys_to_try and pid == "gemini" and conn.get("google_oauth_token"):
@@ -3536,6 +3551,273 @@ def _inspect_reference_video_for_clone(reference_ids: list[str], user: dict[str,
     return None, None
 
 
+def _save_hidden_job_state(
+    rdir: Path,
+    *,
+    plan_text: str,
+    script_source: str,
+    story_meta: dict[str, Any],
+    history: list[dict[str, Any]],
+    history_index: int,
+) -> None:
+    """Persist hidden plan, STORY_MODULE script, sanitized storyMeta, and Undo/Redo history on backend only."""
+    rdir.mkdir(parents=True, exist_ok=True)
+    (rdir / "plan.txt").write_text(plan_text or "", encoding="utf-8")
+    (rdir / "story_module.js").write_text(script_source or "", encoding="utf-8")
+    (rdir / "story_meta.json").write_text(json.dumps(story_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    (rdir / "history.json").write_text(
+        json.dumps({"index": history_index, "items": history[-15:]}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def _load_hidden_job_state(rdir: Path) -> dict[str, Any]:
+    plan_text = (rdir / "plan.txt").read_text(encoding="utf-8") if (rdir / "plan.txt").exists() else ""
+    script_source = (rdir / "story_module.js").read_text(encoding="utf-8") if (rdir / "story_module.js").exists() else ""
+    story_meta: dict[str, Any] = {}
+    if (rdir / "story_meta.json").exists():
+        try:
+            story_meta = json.loads((rdir / "story_meta.json").read_text(encoding="utf-8"))
+        except Exception:
+            story_meta = {}
+    history: list[dict[str, Any]] = []
+    history_index = 0
+    if (rdir / "history.json").exists():
+        try:
+            hraw = json.loads((rdir / "history.json").read_text(encoding="utf-8"))
+            history = list(hraw.get("items") or [])
+            history_index = int(hraw.get("index") or 0)
+        except Exception:
+            history = []
+            history_index = 0
+    return {
+        "plan_text": plan_text,
+        "script_source": script_source,
+        "story_meta": story_meta,
+        "history": history,
+        "history_index": history_index,
+    }
+
+
+def _mint_sandbox_token(run_id: str, owner_email: str, ttl_sec: int = 300) -> str:
+    return sign_token({
+        "purpose": "sandbox_module",
+        "run_id": run_id,
+        "owner": (owner_email or "").strip().lower(),
+        "exp": int(time.time()) + max(30, ttl_sec),
+    })
+
+
+def _verify_sandbox_token(token: str, run_id: str) -> dict[str, Any]:
+    payload = verify_token(token)
+    if not payload or payload.get("purpose") != "sandbox_module":
+        raise HTTPException(status_code=403, detail="Invalid sandbox token.")
+    if payload.get("run_id") != run_id:
+        raise HTTPException(status_code=403, detail="Sandbox token mismatch.")
+    if int(payload.get("exp") or 0) < int(time.time()):
+        raise HTTPException(status_code=403, detail="Sandbox token expired; reload preview.")
+    return payload
+
+
+def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
+    """Wrap comment-stripped STORY_MODULE inside a closed IIFE for sandbox='allow-scripts' iframe execution."""
+    clean_mod = strip_js_comments(story_module_js)
+    return f"""(function () {{
+  'use strict';
+  {clean_mod}
+
+  const mod = (typeof STORY_MODULE !== 'undefined' && STORY_MODULE) ? STORY_MODULE : null;
+  const renderers = (mod && mod.SCENE_RENDERERS) ? mod.SCENE_RENDERERS : {{}};
+  const renderSceneFn = (mod && typeof mod.renderScene === 'function') ? mod.renderScene : null;
+  const defaultHandle = (mod && mod.STORY && mod.STORY.handle) ? mod.STORY.handle : '@zuppo.ai4';
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 360;
+  canvas.height = 640;
+  const ctx = canvas.getContext('2d');
+  const prevCanvas = document.createElement('canvas');
+  prevCanvas.width = 360;
+  prevCanvas.height = 640;
+  const prevCtx = prevCanvas.getContext('2d');
+  const smCanvas = document.createElement('canvas');
+  smCanvas.width = 18;
+  smCanvas.height = 32;
+  const smCtx = smCanvas.getContext('2d');
+
+  function sampleThumb() {{
+    smCtx.clearRect(0, 0, 18, 32);
+    smCtx.drawImage(canvas, 0, 0, 18, 32);
+    const d = smCtx.getImageData(0, 0, 18, 32).data;
+    let rMin = 255, rMax = 0, gMin = 255, gMax = 0, bMin = 255, bMax = 0;
+    const vec = new Uint8Array(18 * 32 * 3);
+    for (let i = 0, j = 0; i < d.length; i += 4, j += 3) {{
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      vec[j] = r; vec[j + 1] = g; vec[j + 2] = b;
+      if (r < rMin) rMin = r; if (r > rMax) rMax = r;
+      if (g < gMin) gMin = g; if (g > gMax) gMax = g;
+      if (b < bMin) bMin = b; if (b > bMax) bMax = b;
+    }}
+    return {{ vec, variance: (rMax - rMin) + (gMax - gMin) + (bMax - bMin) }};
+  }}
+
+  function drawOneScene(targetCtx, sceneType, lt, clipSrcDur, zoom, stateArg) {{
+    targetCtx.save();
+    try {{
+      if (renderSceneFn) {{
+        renderSceneFn(targetCtx, sceneType, Math.max(0, lt), Math.max(0.1, clipSrcDur), zoom || 1.0, stateArg);
+      }} else {{
+        const fn = renderers[sceneType] || Object.values(renderers)[0];
+        if (typeof fn === 'function') {{
+          if ((zoom || 1) > 1) {{
+            targetCtx.translate(180, 320);
+            targetCtx.scale(zoom, zoom);
+            targetCtx.translate(-180, -320);
+          }}
+          fn(targetCtx, Math.max(0, lt), Math.max(0.1, clipSrcDur), zoom || 1.0, stateArg);
+        }}
+      }}
+    }} finally {{
+      targetCtx.restore();
+    }}
+  }}
+
+  window.addEventListener('message', async function (ev) {{
+    const msg = ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'INIT_SCRIPT') {{
+      try {{
+        if (!mod || !renderSceneFn) throw new Error('STORY_MODULE failed to initialize inside sandbox.');
+        const seen = new Set();
+        const thumbs = [];
+        const clips = Array.isArray(msg.clips) ? msg.clips : ((mod.STORY && mod.STORY.clips) || []);
+        for (let i = 0; i < clips.length; i++) {{
+          const cl = clips[i];
+          if (!cl || !cl.sceneType || seen.has(cl.sceneType)) continue;
+          seen.add(cl.sceneType);
+          const fn = renderers[cl.sceneType];
+          if (typeof fn !== 'function') throw new Error('Missing SCENE_RENDERERS.' + cl.sceneType);
+          const dur = Math.max(0.5, Number(cl.srcDuration) || 4.0);
+          const pts = [0, dur * 0.5, Math.max(0, dur - 0.1)];
+          let midThumb = null;
+          for (let p = 0; p < pts.length; p++) {{
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(0, 0, 360, 640);
+            const stateArg = {{ isSpeaking: p === 1, mouthOpen: p === 1, handle: msg.handle || defaultHandle }};
+            drawOneScene(ctx, cl.sceneType, pts[p], dur, p === 1 ? 1.0 : (Number(cl.zoom) || 1.0), stateArg);
+            if (p === 1) midThumb = sampleThumb();
+          }}
+          if (midThumb && midThumb.variance < 12) {{
+            throw new Error('Blank/solid-color scene rendered for ' + cl.sceneType);
+          }}
+          if (midThumb) thumbs.push({{ sceneType: cl.sceneType, vec: midThumb.vec }});
+        }}
+        for (let a = 0; a < thumbs.length; a++) {{
+          for (let b = a + 1; b < thumbs.length; b++) {{
+            const va = thumbs[a].vec, vb = thumbs[b].vec;
+            let diff = 0;
+            for (let k = 0; k < va.length; k++) diff += Math.abs(va[k] - vb[k]);
+            if ((diff / va.length) < 1.2) {{
+              throw new Error('Duplicate scene visuals: ' + thumbs[a].sceneType + ' vs ' + thumbs[b].sceneType);
+            }}
+          }}
+        }}
+        parent.postMessage({{ source: 'zuppo-scene-sandbox', type: 'INIT_RESULT', ok: true }}, '*');
+      }} catch (err) {{
+        parent.postMessage({{ source: 'zuppo-scene-sandbox', type: 'INIT_RESULT', ok: false, error: (err && err.message) ? err.message : String(err) }}, '*');
+      }}
+    }} else if (msg.type === 'RENDER_FRAME') {{
+      const reqId = msg.reqId;
+      try {{
+        const scale = Math.max(1, Math.min(3, Number(msg.scale) || 1));
+        const cw = Math.round(360 * scale);
+        const ch = Math.round(640 * scale);
+        if (canvas.width !== cw || canvas.height !== ch) {{ canvas.width = cw; canvas.height = ch; }}
+        ctx.setTransform(scale, 0, 0, scale, 0, 0);
+        ctx.clearRect(0, 0, 360, 640);
+        const stateArg = {{
+          isSpeaking: Boolean(msg.isSpeaking),
+          mouthOpen: Boolean(msg.mouthOpen),
+          handle: msg.handle || defaultHandle
+        }};
+        if (msg.prevScene && msg.transType && msg.transType !== 'cut' && typeof msg.transFrac === 'number' && msg.transFrac < 1) {{
+          if (prevCanvas.width !== cw || prevCanvas.height !== ch) {{ prevCanvas.width = cw; prevCanvas.height = ch; }}
+          prevCtx.setTransform(scale, 0, 0, scale, 0, 0);
+          prevCtx.clearRect(0, 0, 360, 640);
+          drawOneScene(prevCtx, msg.prevScene.sceneType, msg.prevScene.lt, msg.prevScene.clipSrcDur, msg.prevScene.zoom || 1.0, stateArg);
+          const frac = Math.max(0, Math.min(1, msg.transFrac));
+          if (msg.transType === 'slideLeft') {{
+            const dx = Math.round(frac * 360);
+            ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.drawImage(prevCanvas, -dx * scale, 0);
+            ctx.restore();
+            ctx.save(); ctx.translate(360 - dx, 0);
+            drawOneScene(ctx, msg.sceneType, msg.lt, msg.clipSrcDur, msg.zoom, stateArg);
+            ctx.restore();
+          }} else {{
+            ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.drawImage(prevCanvas, 0, 0);
+            ctx.restore();
+            ctx.save();
+            ctx.globalAlpha = frac;
+            if (msg.transType === 'zoomIn') {{
+              const z = 1.08 - 0.08 * frac;
+              ctx.translate(180, 320); ctx.scale(z, z); ctx.translate(-180, -320);
+            }}
+            drawOneScene(ctx, msg.sceneType, msg.lt, msg.clipSrcDur, msg.zoom, stateArg);
+            ctx.restore();
+          }}
+        }} else {{
+          drawOneScene(ctx, msg.sceneType, msg.lt, msg.clipSrcDur, msg.zoom, stateArg);
+        }}
+        if (typeof createImageBitmap === 'function') {{
+          const bmp = await createImageBitmap(canvas);
+          parent.postMessage({{ source: 'zuppo-scene-sandbox', type: 'FRAME_DONE', reqId, ok: true, bmp }}, '*', [bmp]);
+        }} else {{
+          parent.postMessage({{ source: 'zuppo-scene-sandbox', type: 'FRAME_DONE', reqId, ok: false, error: 'no-bitmap' }}, '*');
+        }}
+      }} catch (err) {{
+        parent.postMessage({{ source: 'zuppo-scene-sandbox', type: 'FRAME_DONE', reqId, ok: false, error: (err && err.message) ? err.message : String(err) }}, '*');
+      }}
+    }}
+  }});
+  parent.postMessage({{ source: 'zuppo-scene-sandbox', type: 'SANDBOX_BOOTED' }}, '*');
+}})();"""
+
+
+def _build_story_module_from_local_spec(spec: dict[str, Any]) -> str:
+    """Wrap local Zero-API stage2ModuleJs into the unified STORY_MODULE contract."""
+    stg2 = str(spec.get("stage2ModuleJs") or "").strip()
+    if not stg2:
+        _, _, stg2 = build_local_stage2_module_for_clips(spec["clips"], spec["characters"], spec.get("handle", "@zuppo.ai4"))
+    story_obj = {
+        "title": spec["title"],
+        "handle": spec["handle"],
+        "totalDuration": spec["duration"],
+        "fps": 30,
+        "clips": spec["clips"],
+        "beats": spec["beats"],
+        "sfx": spec["sfx"],
+    }
+    return (
+        "const STORY_MODULE = (function () {\n"
+        "  'use strict';\n"
+        f"  const CHARACTERS = {json.dumps(spec['characters'], ensure_ascii=False)};\n"
+        f"  const STORY = {json.dumps(story_obj, ensure_ascii=False)};\n"
+        f"  {stg2}\n"
+        "  function renderScene(ctx, sceneType, lt, clipSrcDur, zoom, state) {\n"
+        "    const fn = SCENE_RENDERERS[sceneType] || Object.values(SCENE_RENDERERS)[0];\n"
+        "    if (!fn) return;\n"
+        "    ctx.save();\n"
+        "    if (zoom && zoom !== 1.0) { ctx.translate(180, 320); ctx.scale(zoom, zoom); ctx.translate(-180, -320); }\n"
+        "    fn(ctx, Math.max(0, lt), Math.max(0.1, clipSrcDur), zoom || 1.0, state || {});\n"
+        "    ctx.restore();\n"
+        "  }\n"
+        "  return { CHARACTERS, STORY, SCENE_HELPERS, SCENE_RENDERERS, renderScene };\n"
+        "})();\n"
+    )
+
+
 @app.post("/api/studio/generate")
 async def api_studio_generate(
     req: GenerateVideoReq,
@@ -3557,18 +3839,15 @@ async def api_studio_generate(
     )
     conflict_warning = ""
     ref_audio_path: Optional[Path] = None
+    prev_audio_path: Optional[Path] = None
 
-    def _classify_stage2_error(err_list: list[str]) -> str:
-        joined = " | ".join(err_list)
-        if "compile" in joined.lower() or "syntax" in joined.lower():
-            return f"Stage 2 Compile Error: {joined}"
-        if "missing scenerenderers" in joined.lower() or "missing scenetype" in joined.lower():
-            return f"Missing sceneType: {joined}"
-        if "blank" in joined.lower() or "duplicate" in joined.lower():
-            return f"Blank/Duplicate Scene: {joined}"
-        if "runtime" in joined.lower() or "error" in joined.lower() or "threw" in joined.lower():
-            return f"Dry-Run Throw: {joined}"
-        return f"Stage 2 Pre-Flight Error: {joined}"
+    plan_text = ""
+    script_source = ""
+    story_meta: dict[str, Any] = {}
+    history: list[dict[str, Any]] = []
+    history_index = 0
+    provider_used = req.provider
+    model_used = req.model or ""
 
     if req.use_base_template:
         spec = json.loads(json.dumps(BASE_STORY_SPEC))
@@ -3579,24 +3858,29 @@ async def api_studio_generate(
         spec["mode"] = "new"
         spec["duration"] = min(60.0, round(sum(c["srcDuration"] / max(0.25, c.get("speed", 1.0)) for c in spec["clips"]), 2))
         spec = normalize_and_validate_spec(spec, lang=lang, handle=handle, run_id=run_id, aspect_ratio=aspect_ratio, mode="new")
+        script_source = _build_story_module_from_local_spec(spec)
+        story_meta = build_sanitized_story_meta(
+            {"characters": spec["characters"], "story": {**spec, "totalDuration": spec["duration"]}},
+            run_id=run_id, lang=lang, handle=handle, aspect_ratio=aspect_ratio, mode="new",
+        )
         provider_used = "base-template"
-        model_used = "tampermonkey-v39"
+        model_used = "tampermonkey-v40"
     else:
         story_txt = strip_markdown_text(req.story)
-        instr_txt = req.prompt.strip()
-        if mode == "edit" and not req.current_blueprint:
+        instr_txt = strip_markdown_text(req.prompt)
+        if mode == "edit" and not req.active_run_id:
             raise HTTPException(status_code=400, detail="Generate or load a video first before using Edit Current mode.")
         if mode != "edit" and len(story_txt) < 4 and len(instr_txt) < 4 and not req.reference_ids:
             raise HTTPException(status_code=400, detail="Please paste your story or explain video instructions / upload reference media.")
         if mode == "edit" and len(instr_txt) < 3 and len(story_txt) < 3:
             raise HTTPException(status_code=400, detail="Type your follow-up fix instruction in the prompt box (e.g., 'Scene 2 ka background village kar do').")
         if req.provider not in MODEL_CATALOG:
-            raise HTTPException(status_code=400, detail="Select a supported model.")
+            raise HTTPException(status_code=400, detail="Model config error: select a supported AI model.")
 
         if mode == "new":
             conflict_warning = detect_story_instruction_conflict(story_txt, instr_txt)
 
-        if req.provider == "zuppo_local" and not req.reference_ids:
+        if req.provider == "zuppo_local" and not req.reference_ids and mode != "edit":
             spec = generate_local_story_spec(
                 story_txt,
                 instructions=instr_txt,
@@ -3606,10 +3890,20 @@ async def api_studio_generate(
                 run_id=run_id,
                 aspect_ratio=aspect_ratio,
             )
-            spec["mode"] = mode
+            script_source = _build_story_module_from_local_spec(spec)
+            story_meta = build_sanitized_story_meta(
+                {"characters": spec["characters"], "story": {**spec, "totalDuration": spec["duration"]}},
+                run_id=run_id, lang=lang, handle=handle, aspect_ratio=aspect_ratio, instructions=instr_txt, mode=mode,
+            )
             provider_used = "zuppo_local"
             model_used = "zuppo-story-unlimited"
         else:
+            if req.provider == "zuppo_local":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Model config error: select Gemini or another cloud model for Edit/Clone/Vision workflows.",
+                )
+
             media_parts = (
                 await asyncio.to_thread(_build_media_parts_for_refs, req.reference_ids, user, req.provider)
                 if req.reference_ids
@@ -3622,276 +3916,146 @@ async def api_studio_generate(
                 clamped_target_dur = ref_duration_sec
 
             effective_story = story_txt
-            effective_instr = instr_txt or ("Clone the attached reference video/image scene style, characters, colors, actions, audio timing and replace any watermark with handle." if not story_txt and media_parts else "")
+            effective_instr = instr_txt or (
+                "Clone the attached reference video/image scene style, characters, colors, actions, audio timing and replace any watermark with handle."
+                if not story_txt and media_parts
+                else ""
+            )
 
-            spec = None
-            provider_used = req.provider
-            model_used = req.model or ""
-            exact_error = ""
-            sb: dict[str, Any] = {}
-            helpers_src = (req.current_helpers_source or "").strip()
-            renderers_map: dict[str, str] = dict(req.current_renderers_map or {})
-            module_js = ""
+            if mode == "edit":
+                src_dir = safe_run_dir(req.active_run_id or "")
+                src_meta = verify_dir_owner(src_dir, "meta.json", user)
+                if src_meta.get("audio_file") and (src_dir / src_meta["audio_file"]).exists():
+                    prev_audio_path = src_dir / src_meta["audio_file"]
+                job_state = _load_hidden_job_state(src_dir)
+                if not job_state["script_source"]:
+                    raise HTTPException(status_code=400, detail="Edit error: original video module not found for this run.")
+                history = list(job_state["history"])
+                history_index = int(job_state["history_index"])
+                if not history and job_state["story_meta"]:
+                    history = [{
+                        "plan": job_state["plan_text"],
+                        "scriptSource": job_state["script_source"],
+                        "storyMeta": job_state["story_meta"],
+                        "createdAt": datetime.now().isoformat(timespec="seconds"),
+                    }]
+                    history_index = 0
 
-            try:
-                if mode == "edit":
-                    # SURGICAL PATCH MODE
-                    base_bp = dict(req.current_blueprint or {})
-                    if not renderers_map and base_bp.get("clips"):
-                        helpers_src, renderers_map, _ = build_local_stage2_module_for_clips(
-                            base_bp["clips"], base_bp.get("characters") or [], handle=handle
-                        )
-                    p_sys, p_user = build_stage_patch_prompt(
-                        base_bp,
-                        helpers_src,
-                        renderers_map,
-                        effective_instr or effective_story,
-                        selected_clip_id=req.selected_clip_id,
-                        playhead_sec=req.playhead_sec,
-                    )
-                    p_res, provider_used, model_used = await call_connected_model(
-                        req.provider,
-                        req.model or "",
-                        p_sys,
-                        p_user,
-                        user,
-                        media_parts=media_parts,
-                        reference_ids=req.reference_ids,
-                        expect_json=False,
-                    )
-                    patch_txt = str(p_res.get("raw_text") or "")
-                    patched_sb, helpers_src, renderers_map, changed_scenes = parse_and_apply_patch(
-                        patch_txt, base_bp, helpers_src, renderers_map
-                    )
-                    if not changed_scenes and "===PATCH_STORYBOARD_JSON===" not in patch_txt and "===PATCH_HELPERS===" not in patch_txt:
-                        raise ValueError("Patch Parse Error: model response contained no valid ===PATCH_*=== blocks.")
-                    sb, sb_errs = validate_stage1_storyboard(
-                        patched_sb,
-                        story_text=effective_story,
-                        instructions=effective_instr,
-                        target_duration=patched_sb.get("totalDuration") or clamped_target_dur,
-                        handle=handle,
-                        aspect_ratio=aspect_ratio,
-                        mode="edit",
-                    )
-                    if sb_errs and any("missing" in e.lower() or "empty" in e.lower() for e in sb_errs):
-                        raise ValueError(f"Stage 1 Patch Validation Error: {'; '.join(sb_errs)}")
-                    module_js = assemble_stage2_module(helpers_src, renderers_map)
-                else:
-                    # =============================================================
-                    # STAGE 1: PURE STORYBOARD BLUEPRINT JSON (NO JAVASCRIPT CODE)
-                    # =============================================================
-                    s1_sys, s1_user = build_stage1_storyboard_prompt(
-                        effective_story,
-                        effective_instr,
-                        lang=lang,
-                        target_duration=clamped_target_dur,
-                        handle=handle,
-                        aspect_ratio=aspect_ratio,
-                        mode=mode,
-                        has_media=bool(media_parts),
-                        ref_duration_sec=ref_duration_sec,
-                    )
-                    s1_broken = ""
-                    s1_err_msg = ""
-                    try:
-                        s1_raw, provider_used, model_used = await call_connected_model(
-                            req.provider,
-                            req.model or "",
-                            s1_sys,
-                            s1_user,
-                            user,
-                            media_parts=media_parts,
-                            reference_ids=req.reference_ids,
-                            expect_json=True,
-                        )
-                        sb, s1_errs = validate_stage1_storyboard(
-                            s1_raw,
-                            story_text=effective_story,
-                            instructions=effective_instr,
-                            target_duration=clamped_target_dur,
-                            handle=handle,
-                            aspect_ratio=aspect_ratio,
-                            mode=mode,
-                        )
-                        if s1_errs:
-                            s1_err_msg = "; ".join(s1_errs)
-                            s1_broken = json.dumps(s1_raw, ensure_ascii=False)
-                    except LLMParseError as p_exc:
-                        label = "Stage 1 JSON Truncated" if "MAX_TOKENS" in p_exc.reason else "Stage 1 JSON Parse Error"
-                        s1_err_msg = f"{label}: {p_exc.reason}"
-                        s1_broken = p_exc.raw_text
-
-                    if s1_err_msg:
-                        # 1 automatic Stage 1 repair retry
-                        r1_sys, r1_user = build_stage1_repair_prompt(s1_broken, s1_err_msg, handle=handle)
-                        try:
-                            s1_rep, provider_used, model_used = await call_connected_model(
-                                req.provider,
-                                req.model or "",
-                                r1_sys,
-                                r1_user,
-                                user,
-                                expect_json=True,
-                            )
-                            sb, s1_rep_errs = validate_stage1_storyboard(
-                                s1_rep,
-                                story_text=effective_story,
-                                instructions=effective_instr,
-                                target_duration=clamped_target_dur,
-                                handle=handle,
-                                aspect_ratio=aspect_ratio,
-                                mode=mode,
-                            )
-                            if s1_rep_errs:
-                                raise ValueError(f"Stage 1 Validation Failed after repair: {'; '.join(s1_rep_errs)}")
-                        except LLMParseError as p2_exc:
-                            tag = "Stage 1 JSON Truncated" if "MAX_TOKENS" in p2_exc.reason else "Stage 1 JSON Parse Error"
-                            raise ValueError(f"{tag} after auto-repair: {p2_exc.reason}") from p2_exc
-
-                    # =============================================================
-                    # STAGE 2: PURE STANDALONE JAVASCRIPT (BATCHED FOR >5 SCENES)
-                    # =============================================================
-                    all_scene_types = list(dict.fromkeys(c["sceneType"] for c in sb["clips"]))
-                    if len(all_scene_types) <= 5:
-                        batches = [all_scene_types]
-                    else:
-                        batches = [all_scene_types[:4]] + [
-                            all_scene_types[i:i + 4] for i in range(4, len(all_scene_types), 4)
-                        ]
-
-                    helpers_src = ""
-                    renderers_map = {}
-                    for b_idx, batch_types in enumerate(batches, start=1):
-                        s2_sys, s2_user = build_stage2_code_prompt(
-                            sb,
-                            batch_types,
-                            batch_num=b_idx,
-                            total_batches=len(batches),
-                            locked_helpers_source=helpers_src,
-                        )
-                        s2_res, provider_used, model_used = await call_connected_model(
-                            req.provider,
-                            req.model or "",
-                            s2_sys,
-                            s2_user,
-                            user,
-                            expect_json=False,
-                        )
-                        raw_js = extract_story_js_block(str(s2_res.get("raw_text") or ""))
-                        b_helpers, b_renderers = parse_helpers_and_renderers_js(raw_js)
-                        if b_idx == 1 and b_helpers:
-                            helpers_src = b_helpers
-                        renderers_map.update(b_renderers)
-
-                    if not helpers_src:
-                        helpers_src = "const SCENE_HELPERS = {};"
-                    module_js = assemble_stage2_module(helpers_src, renderers_map)
-
-                # =================================================================
-                # PRE-FLIGHT VERIFICATION & AUTO-REPAIR LOOP (UP TO 2 RETRIES)
-                # =================================================================
-                pre_ok, pre_errs, failing_types = await asyncio.to_thread(
-                    verify_stage2_module_in_node, module_js, sb["clips"], handle
-                )
-                repair_attempt = 0
-                while not pre_ok and repair_attempt < 2:
-                    repair_attempt += 1
-                    all_st = list(dict.fromkeys(c["sceneType"] for c in sb["clips"]))
-                    target_fail = failing_types or all_st[:4]
-                    failing_src = {st: renderers_map.get(st, "") for st in target_fail}
-                    r2_sys, r2_user = build_stage2_repair_prompt(pre_errs, failing_src, helpers_src, sb)
-                    r2_res, provider_used, model_used = await call_connected_model(
-                        req.provider,
-                        req.model or "",
-                        r2_sys,
-                        r2_user,
-                        user,
-                        expect_json=False,
-                    )
-                    rep_js = extract_story_js_block(str(r2_res.get("raw_text") or ""))
-                    rep_helpers, rep_renderers = parse_helpers_and_renderers_js(rep_js)
-                    if rep_helpers:
-                        helpers_src = rep_helpers
-                    if rep_renderers:
-                        renderers_map.update(rep_renderers)
-                    module_js = assemble_stage2_module(helpers_src, renderers_map)
-                    pre_ok, pre_errs, failing_types = await asyncio.to_thread(
-                        verify_stage2_module_in_node, module_js, sb["clips"], handle
-                    )
-
-                if not pre_ok:
-                    raise ValueError(_classify_stage2_error(pre_errs))
-
-                spec = normalize_and_validate_spec(
-                    {
-                        **sb,
-                        "sceneHelpersSource": helpers_src,
-                        "sceneRenderersMap": renderers_map,
-                        "stage2ModuleJs": module_js,
-                    },
-                    lang=lang,
+                sys_p, user_p = build_natural_followup_edit_prompt(
+                    job_state["plan_text"],
+                    job_state["script_source"],
+                    effective_instr or effective_story,
+                    selected_clip_id=req.selected_clip_id,
+                    playhead_sec=req.playhead_sec,
                     handle=handle,
-                    run_id=run_id,
-                    aspect_ratio=aspect_ratio,
-                    target_duration=clamped_target_dur,
-                    instructions=effective_instr,
-                    mode=mode,
+                    lang=lang,
                 )
-                spec["validationReport"] = validate_story_spec(
-                    spec, story_text=effective_story, instructions=effective_instr
+                raw_res, provider_used, model_used = await call_connected_model(
+                    req.provider, req.model or "", sys_p, user_p, user,
+                    media_parts=media_parts, reference_ids=req.reference_ids, expect_json=False,
                 )
-            except HTTPException as http_exc:
-                if req.allow_fallback:
-                    exact_error = str(http_exc.detail)
-                    spec = None
-                else:
-                    raise
-            except Exception as exc:
-                exact_error = str(exc)
-                if not req.allow_fallback:
-                    raise HTTPException(status_code=502, detail=exact_error) from exc
-                spec = None
-
-            if spec is None:
-                if not req.allow_fallback:
-                    raise HTTPException(
-                        status_code=502,
-                        detail=exact_error or f"{MODEL_CATALOG[req.provider]['name']} failed to generate a verified video.",
-                    )
-                spec = generate_local_story_spec(
+                new_plan, new_script = parse_plan_and_script_output(str(raw_res.get("raw_text") or ""))
+                plan_text = new_plan or job_state["plan_text"]
+                script_source = inject_handle_and_clean_story_in_module(new_script or job_state["script_source"], handle)
+            else:
+                sys_p, user_p = build_natural_plan_script_prompt(
                     effective_story,
-                    instructions=effective_instr,
+                    effective_instr,
                     lang=lang,
                     target_duration=clamped_target_dur,
                     handle=handle,
-                    run_id=run_id,
                     aspect_ratio=aspect_ratio,
+                    mode=mode,
+                    has_media=bool(media_parts),
+                    ref_duration_sec=ref_duration_sec,
                 )
-                vr = dict(spec.get("validationReport") or {})
-                warns = list(vr.get("warnings") or [])
-                if exact_error:
-                    warns.append(f"Manual Zero-API Engine after cloud error: {exact_error}")
-                vr["warnings"] = warns
-                vr["note"] = " ".join(warns)
-                spec["validationReport"] = vr
-                provider_used = "zuppo_local"
-                model_used = "zuppo-story-unlimited"
+                raw_res, provider_used, model_used = await call_connected_model(
+                    req.provider, req.model or "", sys_p, user_p, user,
+                    media_parts=media_parts, reference_ids=req.reference_ids, expect_json=False,
+                )
+                plan_text, script_source = parse_plan_and_script_output(str(raw_res.get("raw_text") or ""))
+                script_source = inject_handle_and_clean_story_in_module(script_source, handle)
 
-    if not spec.get("validationReport"):
-        spec["validationReport"] = validate_story_spec(spec, story_text=req.story, instructions=req.prompt)
+                # Behind-the-scenes batched completion for longer stories (>5-6 scenes / 30s-60s)
+                first_check = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, False)
+                extracted_first = first_check.get("extracted") or {}
+                missing_types = list(first_check.get("missingSceneTypes") or [])
+                if extracted_first and missing_types:
+                    _, _, helpers_only = _extract_js_decl_span(script_source, "SCENE_HELPERS")
+                    chars_json = json.dumps(extracted_first.get("characters") or {}, ensure_ascii=False)
+                    story_json = json.dumps(extracted_first.get("story") or {}, ensure_ascii=False)
+                    for b_i in range(0, len(missing_types), 4):
+                        batch_miss = missing_types[b_i : b_i + 4]
+                        c_sys, c_user = build_natural_continuation_prompt(
+                            plan_text, chars_json, story_json, helpers_only or "{}", batch_miss, handle=handle,
+                        )
+                        c_res, provider_used, model_used = await call_connected_model(
+                            req.provider, req.model or "", c_sys, c_user, user, expect_json=False,
+                        )
+                        _, batch_js = parse_plan_and_script_output(str(c_res.get("raw_text") or ""))
+                        script_source = merge_scene_renderers_into_story_module(script_source, batch_js)
 
-    compiled_js = compile_runner_js(spec)
+            # Pre-Flight Verification & Auto-Repair Loop (up to 2 retries, NEVER silent fallback)
+            ver = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, True)
+            repair_attempt = 0
+            while not ver.get("ok") and repair_attempt < 2:
+                repair_attempt += 1
+                rep_sys, rep_user = build_natural_repair_prompt(
+                    plan_text, script_source, list(ver.get("errors") or []), handle=handle,
+                )
+                rep_res, provider_used, model_used = await call_connected_model(
+                    req.provider, req.model or "", rep_sys, rep_user, user, expect_json=False,
+                )
+                rep_plan, rep_script = parse_plan_and_script_output(str(rep_res.get("raw_text") or ""))
+                if rep_plan:
+                    plan_text = rep_plan
+                if rep_script:
+                    script_source = inject_handle_and_clean_story_in_module(rep_script, handle)
+                ver = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, True)
+
+            if not ver.get("ok") or not ver.get("extracted"):
+                err_summary = " | ".join(list(ver.get("errors") or ["Verification failed"]))[:320]
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Generation failed pre-flight verification after {repair_attempt} auto-repair attempt(s): {err_summary}",
+                )
+
+            story_meta = build_sanitized_story_meta(
+                ver["extracted"],
+                run_id=run_id,
+                lang=lang,
+                handle=handle,
+                aspect_ratio=aspect_ratio,
+                target_duration=clamped_target_dur,
+                instructions=effective_instr,
+                mode=mode,
+            )
+
+    if mode == "edit" and history:
+        history = history[: history_index + 1]
+    history.append({
+        "plan": plan_text,
+        "scriptSource": script_source,
+        "storyMeta": story_meta,
+        "createdAt": datetime.now().isoformat(timespec="seconds"),
+    })
+    if len(history) > 15:
+        history = history[-15:]
+    history_index = len(history) - 1
+
+    compiled_js = compile_runner_js(story_meta, hide_script_in_runner=True)
 
     rdir = PROJECTS_DIR / run_id
     rdir.mkdir(parents=True, exist_ok=True)
     (rdir / "runner.js").write_text(compiled_js, encoding="utf-8")
-    (rdir / "blueprint.json").write_text(json.dumps(spec.get("blueprint") or {}, ensure_ascii=False, indent=2), encoding="utf-8")
-    (rdir / "render_scene_body.js").write_text(spec.get("renderSceneBody") or "", encoding="utf-8")
-    (rdir / "scene_helpers.js").write_text(spec.get("sceneHelpersSource") or "", encoding="utf-8")
-    (rdir / "scene_renderers.json").write_text(json.dumps(spec.get("sceneRenderersMap") or {}, ensure_ascii=False, indent=2), encoding="utf-8")
-    if spec.get("stage2ModuleJs"):
-        (rdir / "stage2_module.js").write_text(spec["stage2ModuleJs"], encoding="utf-8")
+    _save_hidden_job_state(
+        rdir,
+        plan_text=plan_text,
+        script_source=script_source,
+        story_meta=story_meta,
+        history=history,
+        history_index=history_index,
+    )
 
     auto_audio_name = None
     if mode == "clone" and ref_audio_path and ref_audio_path.exists():
@@ -3900,24 +4064,30 @@ async def api_studio_generate(
             shutil.copy2(ref_audio_path, rdir / auto_audio_name)
         except Exception:
             auto_audio_name = None
+    elif mode == "edit" and prev_audio_path and prev_audio_path.exists():
+        auto_audio_name = prev_audio_path.name
+        try:
+            shutil.copy2(prev_audio_path, rdir / auto_audio_name)
+        except Exception:
+            auto_audio_name = None
 
     meta = {
         "run_id": run_id,
-        "title": spec["title"],
+        "title": story_meta["title"],
         "mode": mode,
-        "handle": spec["handle"],
-        "lang": spec["lang"],
-        "aspect_ratio": spec.get("aspectRatio", aspect_ratio),
-        "duration": spec["duration"],
-        "clips_count": len(spec["clips"]),
-        "beats_count": len(spec["beats"]),
+        "handle": story_meta["handle"],
+        "lang": story_meta["lang"],
+        "aspect_ratio": story_meta.get("aspectRatio", aspect_ratio),
+        "duration": story_meta["duration"],
+        "clips_count": len(story_meta["clips"]),
+        "beats_count": len(story_meta["beats"]),
         "provider": provider_used,
         "model": model_used,
         "prompt": (req.story.strip() or req.prompt.strip())[:1000] if not req.use_base_template else "Default Chaku vs Kulhadi Story",
         "owner": user["email"],
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "audio_file": auto_audio_name,
-        "validation_report": spec.get("validationReport") or {},
+        "validation_report": {"passed": True, "warnings": []},
     }
     (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     quota = increment_user_generation_quota(user)
@@ -3925,6 +4095,7 @@ async def api_studio_generate(
 
     return {
         "run_id": run_id,
+        "job_id": run_id,
         "title": meta["title"],
         "mode": mode,
         "duration": meta["duration"],
@@ -3936,168 +4107,99 @@ async def api_studio_generate(
         "quota": quota,
         "validation_report": meta["validation_report"],
         "conflict_warning": conflict_warning,
-        "blueprint": spec.get("blueprint") or {},
-        "render_scene_body": spec.get("renderSceneBody") or "",
-        "scene_helpers_source": spec.get("sceneHelpersSource") or "",
-        "scene_renderers_map": spec.get("sceneRenderersMap") or {},
+        "story_meta": story_meta,
+        "can_undo": history_index > 0,
+        "can_redo": history_index < len(history) - 1,
         "preview_url": f"/preview/{run_id}",
     }
 
 
-@app.post("/api/studio/import-userjs")
-async def api_import_userjs(
-    req: ImportUserJsReq,
+@app.post("/api/studio/runs/{run_id}/history")
+async def api_step_run_history(
+    run_id: str,
+    req: HistoryStepReq,
     user: dict = Depends(require_verified_access),
 ):
-    """Parse an uploaded/pasted standalone Tampermonkey .user.js animation script into Zuppo Studio preview."""
-    run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
-    handle = (req.handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
-    lang = req.lang if req.lang in {"hinglish", "hindi", "english"} else "hinglish"
-    aspect_ratio = req.aspect_ratio if req.aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else "9:16"
+    """Step Undo (-1) or Redo (+1) through backend-stored hidden history without exposing plan/script to UI."""
+    rdir = safe_run_dir(run_id)
+    meta = verify_dir_owner(rdir, "meta.json", user)
+    job_state = _load_hidden_job_state(rdir)
+    history = list(job_state.get("history") or [])
+    cur_idx = int(job_state.get("history_index") or 0)
+    if not history:
+        raise HTTPException(status_code=400, detail="No edit history available for this video.")
 
-    try:
-        imported = parse_imported_tampermonkey_userjs(req.script)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f".user.js Import Error: {exc}") from exc
+    delta = -1 if int(req.delta) < 0 else 1
+    next_idx = cur_idx + delta
+    if next_idx < 0 or next_idx >= len(history):
+        raise HTTPException(status_code=400, detail="Nothing left to undo/redo.")
 
-    module_js = imported.get("stage2ModuleJs") or assemble_stage2_module(
-        imported.get("sceneHelpersSource") or "", imported.get("sceneRenderersMap") or {}
+    snap = history[next_idx]
+    plan_text = str(snap.get("plan") or "")
+    script_source = str(snap.get("scriptSource") or "")
+    story_meta = dict(snap.get("storyMeta") or {})
+    if not script_source or not story_meta:
+        raise HTTPException(status_code=400, detail="History snapshot is incomplete.")
+
+    new_run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    story_meta["id"] = new_run_id
+    compiled_js = compile_runner_js(story_meta, hide_script_in_runner=True)
+
+    new_dir = PROJECTS_DIR / new_run_id
+    new_dir.mkdir(parents=True, exist_ok=True)
+    (new_dir / "runner.js").write_text(compiled_js, encoding="utf-8")
+    _save_hidden_job_state(
+        new_dir,
+        plan_text=plan_text,
+        script_source=script_source,
+        story_meta=story_meta,
+        history=history,
+        history_index=next_idx,
     )
-    if module_js.strip():
-        pre_ok, pre_errs, _ = await asyncio.to_thread(
-            verify_stage2_module_in_node, module_js, imported.get("clips") or [], handle
-        )
-        if not pre_ok:
-            raise HTTPException(status_code=400, detail=f".user.js Verification Failed: {' | '.join(pre_errs)}")
 
-    spec = normalize_and_validate_spec(
-        imported,
-        lang=lang,
-        handle=handle,
-        run_id=run_id,
-        aspect_ratio=aspect_ratio,
-        mode="new",
-    )
-    spec["validationReport"] = validate_story_spec(spec)
-    compiled_js = compile_runner_js(spec)
+    audio_file = meta.get("audio_file")
+    copied_audio = None
+    if audio_file and (rdir / audio_file).exists():
+        try:
+            shutil.copy2(rdir / audio_file, new_dir / audio_file)
+            copied_audio = audio_file
+        except Exception:
+            copied_audio = None
 
-    rdir = PROJECTS_DIR / run_id
-    rdir.mkdir(parents=True, exist_ok=True)
-    (rdir / "runner.js").write_text(compiled_js, encoding="utf-8")
-    (rdir / "blueprint.json").write_text(json.dumps(spec.get("blueprint") or {}, ensure_ascii=False, indent=2), encoding="utf-8")
-    (rdir / "scene_helpers.js").write_text(spec.get("sceneHelpersSource") or "", encoding="utf-8")
-    (rdir / "scene_renderers.json").write_text(json.dumps(spec.get("sceneRenderersMap") or {}, ensure_ascii=False, indent=2), encoding="utf-8")
-    if spec.get("stage2ModuleJs"):
-        (rdir / "stage2_module.js").write_text(spec["stage2ModuleJs"], encoding="utf-8")
-
-    meta = {
-        "run_id": run_id,
-        "title": spec["title"],
-        "mode": "import",
-        "handle": spec["handle"],
-        "lang": spec["lang"],
-        "aspect_ratio": spec.get("aspectRatio", aspect_ratio),
-        "duration": spec["duration"],
-        "clips_count": len(spec["clips"]),
-        "beats_count": len(spec["beats"]),
-        "provider": "tampermonkey-import",
-        "model": "userjs",
-        "prompt": spec["title"],
-        "owner": user["email"],
-        "created_at": datetime.now().isoformat(timespec="seconds"),
-        "audio_file": None,
-        "validation_report": spec["validationReport"],
-    }
-    (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {
-        "run_id": run_id,
-        "title": meta["title"],
-        "mode": "import",
-        "duration": meta["duration"],
-        "aspect_ratio": meta["aspect_ratio"],
-        "clips_count": meta["clips_count"],
-        "beats_count": meta["beats_count"],
-        "provider": meta["provider"],
-        "model": meta["model"],
-        "validation_report": meta["validation_report"],
-        "blueprint": spec.get("blueprint") or {},
-        "render_scene_body": spec.get("renderSceneBody") or "",
-        "scene_helpers_source": spec.get("sceneHelpersSource") or "",
-        "scene_renderers_map": spec.get("sceneRenderersMap") or {},
-        "preview_url": f"/preview/{run_id}",
-    }
-
-
-@app.post("/api/studio/runs/restore")
-async def api_restore_snapshot(
-    req: RestoreSnapshotReq,
-    user: dict = Depends(require_verified_access),
-):
-    """Restore an Undo/Redo blueprint snapshot into a fresh preview run cleanly without charging LLM quota."""
-    run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
-    raw_bp = dict(req.blueprint or {})
-    if req.render_scene_body:
-        raw_bp["renderSceneBody"] = req.render_scene_body
-    if req.scene_helpers_source:
-        raw_bp["sceneHelpersSource"] = req.scene_helpers_source
-    if req.scene_renderers_map:
-        raw_bp["sceneRenderersMap"] = req.scene_renderers_map
-    if raw_bp.get("sceneHelpersSource") or raw_bp.get("sceneRenderersMap"):
-        raw_bp["stage2ModuleJs"] = assemble_stage2_module(
-            str(raw_bp.get("sceneHelpersSource") or ""),
-            dict(raw_bp.get("sceneRenderersMap") or {}),
-        )
-    spec = normalize_and_validate_spec(
-        raw_bp,
-        lang=req.lang,
-        handle=req.handle,
-        run_id=run_id,
-        aspect_ratio=req.aspect_ratio,
-        subtitle_enabled=req.subtitle_enabled,
-        mode=req.mode,
-    )
-    compiled_js = compile_runner_js(spec)
-    rdir = PROJECTS_DIR / run_id
-    rdir.mkdir(parents=True, exist_ok=True)
-    (rdir / "runner.js").write_text(compiled_js, encoding="utf-8")
-    (rdir / "blueprint.json").write_text(json.dumps(spec.get("blueprint") or {}, ensure_ascii=False, indent=2), encoding="utf-8")
-    (rdir / "render_scene_body.js").write_text(spec.get("renderSceneBody") or "", encoding="utf-8")
-    (rdir / "scene_helpers.js").write_text(spec.get("sceneHelpersSource") or "", encoding="utf-8")
-    (rdir / "scene_renderers.json").write_text(json.dumps(spec.get("sceneRenderersMap") or {}, ensure_ascii=False, indent=2), encoding="utf-8")
-    meta = {
-        "run_id": run_id,
-        "title": spec["title"],
-        "mode": req.mode,
-        "handle": spec["handle"],
-        "lang": spec["lang"],
-        "aspect_ratio": spec.get("aspectRatio", req.aspect_ratio),
-        "duration": spec["duration"],
-        "clips_count": len(spec["clips"]),
-        "beats_count": len(spec["beats"]),
+    new_meta = {
+        "run_id": new_run_id,
+        "title": story_meta["title"],
+        "mode": story_meta.get("mode", "edit"),
+        "handle": story_meta["handle"],
+        "lang": story_meta["lang"],
+        "aspect_ratio": story_meta.get("aspectRatio", "9:16"),
+        "duration": story_meta["duration"],
+        "clips_count": len(story_meta["clips"]),
+        "beats_count": len(story_meta["beats"]),
         "provider": "history-snapshot",
         "model": "undo-redo",
-        "prompt": spec["title"],
+        "prompt": meta.get("prompt") or story_meta["title"],
         "owner": user["email"],
         "created_at": datetime.now().isoformat(timespec="seconds"),
-        "audio_file": None,
-        "validation_report": validate_story_spec(spec),
+        "audio_file": copied_audio,
+        "validation_report": {"passed": True, "warnings": []},
     }
-    (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    (new_dir / "meta.json").write_text(json.dumps(new_meta, ensure_ascii=False, indent=2), encoding="utf-8")
     return {
-        "run_id": run_id,
-        "title": meta["title"],
-        "mode": req.mode,
-        "duration": meta["duration"],
-        "aspect_ratio": meta["aspect_ratio"],
-        "clips_count": meta["clips_count"],
-        "beats_count": meta["beats_count"],
-        "provider": meta["provider"],
-        "model": meta["model"],
-        "blueprint": spec.get("blueprint") or {},
-        "render_scene_body": spec.get("renderSceneBody") or "",
-        "scene_helpers_source": spec.get("sceneHelpersSource") or "",
-        "scene_renderers_map": spec.get("sceneRenderersMap") or {},
-        "preview_url": f"/preview/{run_id}",
+        "run_id": new_run_id,
+        "job_id": new_run_id,
+        "title": new_meta["title"],
+        "mode": new_meta["mode"],
+        "duration": new_meta["duration"],
+        "aspect_ratio": new_meta["aspect_ratio"],
+        "clips_count": new_meta["clips_count"],
+        "beats_count": new_meta["beats_count"],
+        "provider": new_meta["provider"],
+        "model": new_meta["model"],
+        "story_meta": story_meta,
+        "can_undo": next_idx > 0,
+        "can_redo": next_idx < len(history) - 1,
+        "preview_url": f"/preview/{new_run_id}",
     }
 
 
@@ -4159,34 +4261,39 @@ async def api_list_runs(_user: dict = Depends(require_verified_access), response
 
 @app.get("/api/studio/runs/{run_id}/blueprint")
 async def api_get_run_blueprint(run_id: str, _user: dict = Depends(require_verified_access)):
+    """Return ONLY sanitized storyMeta and undo/redo flags (NEVER raw plan or JS source)."""
     rdir = safe_run_dir(run_id)
     meta = verify_dir_owner(rdir, "meta.json", _user)
-    bp = {}
-    if (rdir / "blueprint.json").exists():
-        try:
-            bp = json.loads((rdir / "blueprint.json").read_text(encoding="utf-8"))
-        except Exception:
-            bp = {}
-    body = ""
-    if (rdir / "render_scene_body.js").exists():
-        body = (rdir / "render_scene_body.js").read_text(encoding="utf-8")
-    helpers_src = ""
-    if (rdir / "scene_helpers.js").exists():
-        helpers_src = (rdir / "scene_helpers.js").read_text(encoding="utf-8")
-    renderers_map = {}
-    if (rdir / "scene_renderers.json").exists():
-        try:
-            renderers_map = json.loads((rdir / "scene_renderers.json").read_text(encoding="utf-8"))
-        except Exception:
-            renderers_map = {}
+    job_state = _load_hidden_job_state(rdir)
+    history = job_state.get("history") or []
+    h_idx = int(job_state.get("history_index") or 0)
     return {
         "run_id": run_id,
         "meta": meta,
-        "blueprint": bp,
-        "render_scene_body": body,
-        "scene_helpers_source": helpers_src,
-        "scene_renderers_map": renderers_map,
+        "story_meta": job_state.get("story_meta") or {},
+        "can_undo": h_idx > 0,
+        "can_redo": bool(history) and h_idx < len(history) - 1,
     }
+
+
+@app.get("/api/studio/sandbox-module/{run_id}")
+async def api_get_sandbox_module(run_id: str, token: str = ""):
+    """Deliver comment-stripped STORY_MODULE strictly inside closed IIFE to sandbox='allow-scripts' iframe via short-lived HMAC token."""
+    _verify_sandbox_token(token, run_id)
+    rdir = safe_run_dir(run_id)
+    script_path = rdir / "story_module.js"
+    if not script_path.exists():
+        raise HTTPException(status_code=404, detail="Sandbox module not found.")
+    raw_mod = script_path.read_text(encoding="utf-8")
+    wrapped_js = _wrap_story_module_for_sandbox(raw_mod)
+    return Response(
+        content=wrapped_js,
+        media_type="application/javascript; charset=utf-8",
+        headers={
+            "Cache-Control": "no-store, private",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -4208,6 +4315,9 @@ async def preview_run_html(run_id: str, request: Request):
     if meta.get("audio_file"):
         audio_script = f'window.__AUTO_AUDIO_URL__ = "/api/studio/runs/{run_id}/audio-file";'
 
+    sandbox_token = _mint_sandbox_token(run_id, user.get("email") or "", ttl_sec=300)
+    sandbox_url = f"/api/studio/sandbox-module/{run_id}?token={urllib.parse.quote(sandbox_token)}"
+
     html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -4221,6 +4331,7 @@ async def preview_run_html(run_id: str, request: Request):
 <body oncontextmenu="return false;">
   <script>
     window.__STUDIO_EMBEDDED__ = true;
+    window.__SANDBOX_MODULE_URL__ = {json.dumps(sandbox_url)};
     {audio_script}
   </script>
   <script src="/preview/{run_id}/engine.js"></script>
