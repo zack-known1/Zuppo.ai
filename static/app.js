@@ -16,7 +16,8 @@
     providers: [],
     selectedProvider: 'gemini',
     selectedModel: 'gemini-3.5-flash',
-    mode: 'new',
+    modeOverride: null,
+    mode: 'auto',
     hasActiveVideo: false,
     canUndo: false,
     canRedo: false,
@@ -27,18 +28,23 @@
     selectedCharacters: [],
     customCharacters: [],
     videoCharacters: [],
+    activeCharCategory: 'all',
     editingCustomCharId: null,
     activeRunId: null,
+    lastCheckpointRunId: '',
     runs: []
   };
   let toastTimerId = null;
   let gateObserver = null;
   let gateWatchdogId = null;
+  let silentRetryTimer = null;
+
+  const SESSION_META_KEY = 'zuppo_user_session_meta_v1';
 
   const SAMPLE_PROMPTS = {
-    kisan: 'A poor woodcutter was cutting trees near a river in the forest when his axe accidentally slipped into the deep water. Seeing his honesty, a river spirit appeared and gifted him a golden axe. Joyfully, he returned home.',
-    chai: 'Two goofy friends opened a roadside tea and samosa stall. On opening day, the crowd grew so huge that one accidentally mixed salt into the tea! Instead of getting angry, the customer burst out laughing at their hilarious apology.',
-    dosti: 'Two friends were walking through a dense forest when a giant bear suddenly appeared. One climbed a tree while the other lay still on the ground holding his breath. The bear sniffed him and walked away. Moral: A true friend never abandons you in danger.'
+    woodcutter: 'A poor woodcutter was cutting trees near a river in the forest when his axe accidentally slipped into the deep water. Seeing his honesty, a river spirit appeared and gifted him a golden axe. Joyfully, he returned home.',
+    teaStall: 'Two goofy friends opened a roadside tea and snack stall. On opening day, the crowd grew so huge that one accidentally mixed salt into the tea! Instead of getting angry, the customer burst out laughing at their hilarious apology.',
+    twoFriends: 'Two friends were walking through a dense forest when a giant bear suddenly appeared. One climbed a tree while the other lay still on the ground holding his breath. The bear sniffed him and walked away. Moral: A true friend never abandons you in danger.'
   };
 
   async function apiJson(url, opts = {}) {
@@ -95,7 +101,7 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'toast-reconnect-btn';
-      btn.textContent = '🔄 Reconnect Google (1 Click)';
+      btn.textContent = '🔄 Reconnect Google';
       btn.onclick = ev => {
         ev.stopPropagation();
         savePromptDraft();
@@ -104,9 +110,9 @@
       el.appendChild(btn);
     }
 
-    const effectiveAutoMs = needsReauth
-      ? 16000
-      : (autoHideMs > 0 ? autoHideMs : (isToast && (mode === 'ok' || mode === 'error' || mode === 'warn') ? (mode === 'ok' ? 4500 : 9500) : 0));
+    const effectiveAutoMs = (needsReauth || (isToast && state.lastCheckpointRunId && mode === 'error'))
+      ? 22000
+      : (autoHideMs > 0 ? autoHideMs : (isToast && (mode === 'ok' || mode === 'error' || mode === 'warn') ? (mode === 'ok' ? 4500 : 10000) : 0));
     if (isToast && effectiveAutoMs > 0) {
       toastTimerId = setTimeout(() => {
         el.classList.add('hidden');
@@ -120,7 +126,7 @@
         story: $('storyTextInput')?.value || '',
         prompt: $('storyPromptInput')?.value || '',
         aspect: $('storyAspectSelect')?.value || '9:16',
-        lang: $('storyLangSelect')?.value || 'hinglish',
+        lang: $('storyLangSelect')?.value || 'english',
         dur: $('storyDurationInput')?.value || '',
         handle: $('storyHandleInput')?.value || '@zuppo.ai4'
       }));
@@ -157,7 +163,7 @@
 
   if ($('promptStatusLog')) {
     $('promptStatusLog').onclick = e => {
-      if (e.target.tagName !== 'A' && !e.target.classList.contains('toast-reconnect-btn') && !e.target.classList.contains('toast-fallback-btn')) {
+      if (e.target.tagName !== 'A' && !e.target.classList.contains('toast-reconnect-btn') && !e.target.classList.contains('toast-fallback-btn') && !e.target.classList.contains('toast-retry-btn')) {
         $('promptStatusLog').classList.add('hidden');
       }
     };
@@ -166,10 +172,10 @@
   function updateHistoryButtonsUI() {
     if ($('undoEditBtn')) $('undoEditBtn').disabled = !state.canUndo;
     if ($('redoEditBtn')) $('redoEditBtn').disabled = !state.canRedo;
-    if ($('modeEditBtn')) {
-      $('modeEditBtn').title = state.hasActiveVideo && state.activeRunId
-        ? 'Modify ONLY requested scenes/props/subtitles of current video'
-        : 'Generate a video first to unlock Edit Current mode';
+    if ($('railModeEditBtn')) {
+      $('railModeEditBtn').title = state.hasActiveVideo && state.activeRunId
+        ? 'Edit active video scenes, characters, or subtitles'
+        : 'Generate or load a video first to unlock editing';
     }
   }
 
@@ -201,46 +207,92 @@
   if ($('undoEditBtn')) $('undoEditBtn').onclick = () => applyHistoryStep(-1);
   if ($('redoEditBtn')) $('redoEditBtn').onclick = () => applyHistoryStep(1);
 
-  function setComposerMode(mode) {
-    const eff = ['new', 'edit', 'clone'].includes(mode) ? mode : 'new';
-    state.mode = eff;
-    document.querySelectorAll('#composerModeSwitch .mode-pill-btn').forEach(b => {
-      b.classList.toggle('active', b.dataset.mode === eff);
-    });
-    if ($('instrFieldLabel') && $('instrFieldSub') && $('storyPromptInput')) {
-      if (eff === 'edit') {
-        $('instrFieldLabel').textContent = '🛠 Follow-Up Patch Instruction';
-        $('instrFieldSub').textContent = 'Surgical Fix Only';
-        $('storyPromptInput').placeholder = 'E.g., "Scene 2 ka background Indian village kar do" or "Bandar ke haath mein mobile phone de do"...';
-      } else if (eff === 'clone') {
-        $('instrFieldLabel').textContent = '🎯 Reference Video Clone Rules';
-        $('instrFieldSub').textContent = 'Match Audio & Scenes';
-        $('storyPromptInput').placeholder = 'Attach reference video (+) & explain what watermark/character/language changes to make while matching timing...';
-      } else {
-        $('instrFieldLabel').textContent = '🎬 Video Instructions & Clone Prompt';
-        $('instrFieldSub').textContent = 'Character / Style / Clone';
-        $('storyPromptInput').placeholder = 'Explain karein video kaisi banani hai, character kaisa lena hai, style/camera/duration (ya Ctrl+V image/video)...';
-      }
+  function detectGenerationIntent() {
+    if (state.modeOverride) return state.modeOverride;
+    if (state.attachedMediaRefs.length > 0) return 'clone';
+    const story = ($('storyTextInput')?.value || '').trim();
+    const prompt = ($('storyPromptInput')?.value || '').trim();
+    const lowP = prompt.toLowerCase();
+    if (/clone this|clone video|remake video|match attached|copy this video/.test(lowP)) return 'clone';
+    if (state.hasActiveVideo && state.activeRunId) {
+      const hasNewStory = story.length >= 25 && !/^(fix|change|replace|swap|update|edit)\b/i.test(story);
+      const asksNew = /\b(new story|new video|brand new|create a story|different story|start over)\b/i.test(lowP);
+      if (hasNewStory || asksNew) return 'new';
+      const asksEdit = /\b(change scene|in scene|scene \d+|clip \d+|replace|swap|faster|slower|speed up|slow down|add rain|fix text|change background|subtitle|yellow box|remove|give him|give her|put a|change character)\b/i.test(lowP);
+      if (asksEdit || (!story && prompt.length > 0 && prompt.length <= 180)) return 'edit';
     }
-    checkConflictBadge();
+    return 'new';
   }
 
-  if ($('composerModeSwitch')) {
-    $('composerModeSwitch').addEventListener('click', e => {
-      const btn = e.target.closest('.mode-pill-btn');
-      if (!btn) return;
-      if (btn.dataset.mode === 'edit' && (!state.hasActiveVideo || !state.activeRunId)) {
-        setStatusLog($('promptStatusLog'), 'Generate or select a video from History first before switching to Edit Current mode.', 'warn');
+  function updateDetectedIntentUI() {
+    const detected = detectGenerationIntent();
+    state.mode = detected;
+    const badge = $('detectedIntentBadge');
+    const overrideBtn = $('overrideNewModeBtn');
+    const railNew = $('railModeNewBtn');
+    const railEdit = $('railModeEditBtn');
+    const railClone = $('railModeCloneBtn');
+
+    if (badge) {
+      badge.classList.remove('is-edit', 'is-clone');
+      if (detected === 'edit') {
+        badge.textContent = state.modeOverride === 'edit' ? 'Mode: Edit Active Video' : 'Auto: Edit Active Video';
+        badge.classList.add('is-edit');
+      } else if (detected === 'clone') {
+        badge.textContent = state.modeOverride === 'clone' ? 'Mode: Clone Reference Video' : 'Auto: Clone Reference Video';
+        badge.classList.add('is-clone');
+      } else {
+        badge.textContent = state.modeOverride === 'new' ? 'Mode: New Story' : 'Auto: New Story';
+      }
+    }
+    if (overrideBtn) {
+      overrideBtn.classList.toggle('hidden', detected !== 'edit' || !state.hasActiveVideo);
+    }
+    if (railNew) railNew.classList.toggle('active', detected === 'new');
+    if (railEdit) railEdit.classList.toggle('active', detected === 'edit');
+    if (railClone) railClone.classList.toggle('active', detected === 'clone');
+  }
+
+  function setComposerMode(mode, focusTarget = true) {
+    const eff = ['new', 'edit', 'clone', 'auto'].includes(mode) ? mode : 'auto';
+    state.modeOverride = eff === 'auto' ? null : eff;
+    updateDetectedIntentUI();
+    checkConflictBadge();
+    if (focusTarget) {
+      togglePromptSidebar(true);
+      if (eff === 'clone' && !state.attachedMediaRefs.length) {
+        $('attachRefMediaInput')?.click();
+      } else if (eff === 'edit' || eff === 'clone') {
+        $('storyPromptInput')?.focus();
+      } else {
+        ($('storyTextInput') || $('storyPromptInput'))?.focus();
+      }
+    }
+  }
+
+  if ($('railModeNewBtn')) {
+    $('railModeNewBtn').onclick = () => setComposerMode('new', true);
+  }
+  if ($('railModeEditBtn')) {
+    $('railModeEditBtn').onclick = () => {
+      if (!state.hasActiveVideo || !state.activeRunId) {
+        setStatusLog($('promptStatusLog'), 'Generate or select a video from History first before editing it.', 'warn');
         return;
       }
-      setComposerMode(btn.dataset.mode);
-    });
+      setComposerMode('edit', true);
+    };
+  }
+  if ($('railModeCloneBtn')) {
+    $('railModeCloneBtn').onclick = () => setComposerMode('clone', true);
+  }
+  if ($('overrideNewModeBtn')) {
+    $('overrideNewModeBtn').onclick = () => setComposerMode('new', true);
   }
 
   function checkConflictBadge() {
     const badge = $('storyConflictWarn');
     if (!badge) return;
-    if (state.mode !== 'new') {
+    if (detectGenerationIntent() !== 'new') {
       badge.classList.add('hidden');
       return;
     }
@@ -251,25 +303,33 @@
       return;
     }
     const groups = {
-      monkey: ['monkey', 'bandar', 'बंदर'],
-      office: ['boss', 'office', 'resume', 'बॉस', 'ऑफिस', 'रिज्यूमे'],
-      woodcutter: ['woodcutter', 'lakadhara', 'kulhadi', 'axe', 'लकड़हारा'],
-      thief: ['chor', 'thief', 'mobile', 'phone', 'चोर', 'मोबाइल'],
-      chai: ['chai', 'tapri', 'tea', 'चाय'],
-      forest: ['lion', 'sher', 'bear', 'bhalu', 'शेर', 'भालू']
+      monkey: ['monkey', 'ape'],
+      office: ['boss', 'office', 'resume', 'manager'],
+      woodcutter: ['woodcutter', 'axe', 'river'],
+      thief: ['thief', 'stolen', 'watch', 'detective'],
+      cafe: ['tea', 'coffee', 'stall', 'bakery'],
+      forest: ['lion', 'bear', 'jungle', 'forest']
     };
     const sTags = Object.keys(groups).filter(k => groups[k].some(w => s.includes(w)));
     const pTags = Object.keys(groups).filter(k => groups[k].some(w => p.includes(w)));
     const extra = pTags.filter(t => !sTags.includes(t));
     if (sTags.length && extra.length >= 2) {
-      badge.textContent = `⚠ Possible Story vs Instructions mismatch: Story will govern the plot and Instructions will govern visuals/style/duration.`;
+      badge.textContent = `⚠ Possible Story vs Instructions mismatch: Story governs plot and Instructions govern visuals/style/duration.`;
       badge.classList.remove('hidden');
     } else {
       badge.classList.add('hidden');
     }
   }
   ['storyTextInput', 'storyPromptInput'].forEach(id => {
-    if ($(id)) $(id).addEventListener('input', checkConflictBadge);
+    if ($(id)) {
+      $(id).addEventListener('input', () => {
+        if (!state.modeOverride || (id === 'storyTextInput' && $(id).value.trim().length >= 30)) {
+          state.modeOverride = null;
+        }
+        updateDetectedIntentUI();
+        checkConflictBadge();
+      });
+    }
   });
   try { localStorage.removeItem('zuppo_project_history_v1'); } catch {}
   updateHistoryButtonsUI();
@@ -277,7 +337,57 @@
   // =========================================================================
   // 1. REAL GOOGLE OAUTH AUTH FLOW (NO FAKE LOGIN)
   // =========================================================================
-  async function checkAuthAndBoot() {
+  function saveSessionMeta(user, accessVerified) {
+    try {
+      if (user) {
+        localStorage.setItem(SESSION_META_KEY, JSON.stringify({
+          user,
+          accessVerified: Boolean(accessVerified),
+          savedAt: Date.now()
+        }));
+      }
+    } catch {}
+  }
+
+  function loadSessionMeta() {
+    try {
+      const raw = localStorage.getItem(SESSION_META_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function clearSessionMeta() {
+    try { localStorage.removeItem(SESSION_META_KEY); } catch {}
+  }
+
+  async function checkAuthSilentRefresh() {
+    try {
+      const res = await fetch('/api/auth/status', { cache: 'no-store' });
+      if (!res.ok) return; // Transient 5xx/429: NEVER log the user out!
+      const auth = await res.json();
+      if (auth.authenticated && auth.user) {
+        state.accessVerified = Boolean(auth.access_verified);
+        state.isAdmin = Boolean(auth.is_admin);
+        state.user = auth.user;
+        saveSessionMeta(auth.user, state.accessVerified);
+        if (auth.quota) renderQuotaPill(auth.quota);
+        if (auth.needs_google_reauth) {
+          setStatusLog($('promptStatusLog'), 'Your Google API permission needs a quick refresh — click Reconnect Google.', 'error');
+        }
+      } else if (auth.authenticated === false) {
+        clearSessionMeta();
+        hideAccessGate();
+        showHomeAuthView();
+      }
+    } catch {
+      // Transient network / cold start blip: keep signed in silently!
+    }
+  }
+
+  async function checkAuthAndBoot(retryDepth = 0) {
+    if (silentRetryTimer) { clearTimeout(silentRetryTimer); silentRetryTimer = null; }
     const params = new URLSearchParams(window.location.search);
     const authErr = params.get('auth_error');
     if (authErr) {
@@ -287,13 +397,14 @@
     }
 
     try {
-      const auth = await apiJson('/api/auth/status');
+      const auth = await apiJson('/api/auth/status', { cache: 'no-store' });
       state.googleOAuthConfigured = Boolean(auth.google_oauth_configured);
       state.redirectUri = auth.redirect_uri || '';
       state.accessVerified = Boolean(auth.access_verified);
       state.isAdmin = Boolean(auth.is_admin);
 
       if (auth.authenticated && auth.user) {
+        saveSessionMeta(auth.user, state.accessVerified);
         if (!state.accessVerified) {
           showAccessGate(auth.user);
         } else {
@@ -301,20 +412,48 @@
           renderQuotaPill(auth.quota);
           await enterStudioWorkspace(auth.user);
           if (auth.needs_google_reauth) {
-            setStatusLog($('promptStatusLog'), 'Your Google session expired — click to reconnect in 1 click.', 'error');
+            setStatusLog($('promptStatusLog'), 'Your Google API permission needs renewal — click Reconnect Google.', 'error');
           }
         }
       } else {
+        clearSessionMeta();
         hideAccessGate();
         showHomeAuthView();
       }
     } catch (err) {
+      // Transient server restart / 5xx / network error: preserve signed-in state & retry with backoff
+      const cached = loadSessionMeta();
+      if (state.user || (cached && cached.user)) {
+        const u = state.user || cached.user;
+        state.accessVerified = state.user ? state.accessVerified : Boolean(cached.accessVerified);
+        if (state.accessVerified) {
+          hideAccessGate();
+          if ($('studioView')?.classList.contains('hidden')) {
+            await enterStudioWorkspace(u).catch(() => {});
+          }
+          setStatusLog($('promptStatusLog'), 'Connection temporarily interrupted — keeping your session active and retrying...', 'warn', 5000);
+        }
+        const delay = retryDepth === 0 ? 2500 : 6000;
+        if (retryDepth < 3) {
+          silentRetryTimer = setTimeout(() => checkAuthAndBoot(retryDepth + 1), delay);
+        }
+        return;
+      }
       $('homeAuthError').textContent = err.message;
       $('homeAuthError').classList.remove('hidden');
       hideAccessGate();
       showHomeAuthView();
     }
   }
+
+  window.addEventListener('focus', () => {
+    if (state.user) checkAuthSilentRefresh();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.user) {
+      checkAuthSilentRefresh();
+    }
+  });
 
   function enforceAccessGateState() {
     if (!state.user || state.accessVerified) return;
@@ -506,6 +645,7 @@
   });
   if ($('accessGateLogoutBtn')) {
     $('accessGateLogoutBtn').onclick = async () => {
+      clearSessionMeta();
       await apiJson('/api/auth/logout', { method: 'POST' }).catch(() => {});
       showHomeAuthView();
     };
@@ -528,6 +668,7 @@
 
   $('logoutBtn').onclick = async () => {
     $('userDropdown').classList.add('hidden');
+    clearSessionMeta();
     await apiJson('/api/auth/logout', { method: 'POST' }).catch(() => {});
     state.runs = [];
     state.activeRunId = null;
@@ -793,6 +934,7 @@
         if (item.thumbUrl) URL.revokeObjectURL(item.thumbUrl);
         state.attachedMediaRefs.splice(idx, 1);
         renderRefMediaStrip();
+        updateDetectedIntentUI();
       };
       chip.appendChild(del);
       strip.appendChild(chip);
@@ -816,7 +958,9 @@
           thumbUrl: uploaded.kind === 'image' ? URL.createObjectURL(file) : ''
         });
         renderRefMediaStrip();
-        setStatusLog($('promptStatusLog'), `✓ Attached: ${uploaded.display_name} — ab clone prompt likhkar → dabayein!`, 'ok', 3500);
+        state.modeOverride = null;
+        updateDetectedIntentUI();
+        setStatusLog($('promptStatusLog'), `✓ Attached: ${uploaded.display_name} — click Generate (→) to clone!`, 'ok', 3500);
       } catch (err) {
         setStatusLog($('promptStatusLog'), `Attach Error: ${err.message}`, 'error');
       }
@@ -868,6 +1012,8 @@
     if (key && SAMPLE_PROMPTS[key]) {
       if ($('storyTextInput')) $('storyTextInput').value = SAMPLE_PROMPTS[key];
       else $('storyPromptInput').value = SAMPLE_PROMPTS[key];
+      state.modeOverride = 'new';
+      updateDetectedIntentUI();
       savePromptDraft();
       autoResizePrompt();
     }
@@ -887,28 +1033,62 @@
         state.canUndo = Boolean(bp.can_undo);
         state.canRedo = Boolean(bp.can_redo);
         updateDetectedVideoCharacters(bp.story_meta);
+        updateDetectedIntentUI();
         updateHistoryButtonsUI();
       }
     } catch {}
   };
 
   // =========================================================================
-  // 2D. SELECT CHARACTER PICKER (BUILT-IN/VIDEO + USER CUSTOM CHARACTERS)
+  // 2D. UNIVERSAL FULL-BODY CHARACTER LIBRARY + CUSTOM CREATOR
   // =========================================================================
   const BUILTIN_CHARACTER_PRESETS = [
-    { id: 'detective_dimag', name: 'Detective Dimag', species: 'human', palette: { skin: '#e8ad78', top: '#475569', bottom: '#1e293b', hair: '#1a1412' }, traits: ['hat', 'glasses', 'tie'] },
-    { id: 'thakur_sahab', name: 'Thakur Sahab', species: 'human', palette: { skin: '#e5a773', top: '#f8fafc', bottom: '#1e293b', hair: '#cbd5e1' }, traits: ['turban', 'moustache'] },
-    { id: 'mali', name: 'Mali (Gardener)', species: 'human', palette: { skin: '#d89b66', top: '#15803d', bottom: '#334155', hair: '#1a1412' }, traits: ['hat', 'apron'] },
-    { id: 'dhobi', name: 'Dhobi (Ironer)', species: 'human', palette: { skin: '#e2a36e', top: '#facc15', bottom: '#475569', hair: '#1a1412' }, traits: ['moustache', 'headband'] },
-    { id: 'chowkidar', name: 'Chowkidar (Guard)', species: 'human', palette: { skin: '#d4945e', top: '#92400e', bottom: '#1e293b', hair: '#334155' }, traits: ['hat', 'moustache'] },
-    { id: 'pappu', name: 'Pappu', species: 'human', palette: { skin: '#e5a773', top: '#1f8a70', bottom: '#2b303a', hair: '#1a1412' }, traits: ['tie'] },
-    { id: 'motu', name: 'Motu Halwai', species: 'human', palette: { skin: '#f2b880', top: '#facc15', bottom: '#334155', hair: '#1a1412' }, traits: ['apron', 'moustache'] },
-    { id: 'inspector', name: 'Inspector', species: 'human', palette: { skin: '#e2a36e', top: '#b45309', bottom: '#78350f', hair: '#1a1412' }, traits: ['hat', 'moustache'] },
-    { id: 'girlfriend', name: 'Girlfriend', species: 'human', palette: { skin: '#f4be86', top: '#f472b6', bottom: '#2b2b30', hair: '#1a1412' }, traits: ['bun', 'glasses'] },
-    { id: 'bandar', name: 'Bandar (Monkey)', species: 'monkey', palette: { skin: '#f1c294', fur: '#8c5327', belly: '#f1c294', top: '#8c5327', bottom: '#633716', hair: '#633716' }, traits: ['curved_tail', 'round_ears'] }
+    // Everyday People
+    { id: 'casual_male_aarav', category: 'people', name: 'Aarav (Casual Man)', species: 'human', palette: { skin: '#e5a773', top: '#2563eb', bottom: '#1e293b', hair: '#1a1412' }, traits: [] },
+    { id: 'casual_female_ananya', category: 'people', name: 'Ananya (Casual Woman)', species: 'human', palette: { skin: '#f0b884', top: '#ec4899', bottom: '#334155', hair: '#1a1412' }, traits: ['long_hair'] },
+    { id: 'office_man_rohan', category: 'people', name: 'Rohan (Office Man)', species: 'human', palette: { skin: '#e2a36e', top: '#0284c7', bottom: '#0f172a', hair: '#1a1412' }, traits: ['suit_tie'] },
+    { id: 'office_woman_priya', category: 'people', name: 'Priya (Office Woman)', species: 'human', palette: { skin: '#ecc090', top: '#7c3aed', bottom: '#1e293b', hair: '#1a1412' }, traits: ['bun', 'glasses'] },
+    { id: 'college_boy_kabir', category: 'people', name: 'Kabir (College Boy)', species: 'human', palette: { skin: '#dda26e', top: '#0ea5e9', bottom: '#1e293b', hair: '#1a1412' }, traits: ['hoodie', 'headphones'] },
+    { id: 'college_girl_meera', category: 'people', name: 'Meera (College Girl)', species: 'human', palette: { skin: '#f4be86', top: '#f43f5e', bottom: '#334155', hair: '#1a1412' }, traits: ['headband', 'long_hair'] },
+    { id: 'punjabi_man_paji', category: 'people', name: 'Paji (Punjabi Man)', species: 'human', palette: { skin: '#e2a36e', top: '#f59e0b', bottom: '#1e293b', hair: '#f97316' }, traits: ['turban', 'beard', 'moustache'] },
+    { id: 'punjabi_woman_simran', category: 'people', name: 'Simran (Punjabi Woman)', species: 'human', palette: { skin: '#f0b884', top: '#10b981', bottom: '#047857', hair: '#1a1412' }, traits: ['dupatta', 'long_hair'] },
+    { id: 'traditional_man_vikram', category: 'people', name: 'Vikram (Traditional Man)', species: 'human', palette: { skin: '#d89b66', top: '#f8fafc', bottom: '#e2e8f0', hair: '#1a1412' }, traits: ['moustache'] },
+    { id: 'traditional_woman_kavya', category: 'people', name: 'Kavya (Traditional Woman)', species: 'human', palette: { skin: '#e8ad78', top: '#e11d48', bottom: '#facc15', hair: '#1a1412' }, traits: ['saree', 'bun'] },
+
+    // Professions
+    { id: 'doctor_arjun', category: 'professions', name: 'Dr. Arjun (Doctor)', species: 'human', palette: { skin: '#e8ad78', top: '#f8fafc', bottom: '#334155', hair: '#1a1412' }, traits: ['doctor_coat', 'stethoscope', 'glasses'] },
+    { id: 'nurse_maya', category: 'professions', name: 'Nurse Maya', species: 'human', palette: { skin: '#f0b884', top: '#38bdf8', bottom: '#0284c7', hair: '#1a1412' }, traits: ['nurse_cap', 'bun'] },
+    { id: 'police_officer', category: 'professions', name: 'Police Officer', species: 'human', palette: { skin: '#d89b66', top: '#92400e', bottom: '#78350f', hair: '#1a1412' }, traits: ['police_cap', 'moustache'] },
+    { id: 'lawyer_verma', category: 'professions', name: 'Advocate Verma (Lawyer)', species: 'human', palette: { skin: '#e2a36e', top: '#111827', bottom: '#0f172a', hair: '#334155' }, traits: ['lawyer_robe', 'glasses'] },
+    { id: 'chef_marco', category: 'professions', name: 'Chef Marco', species: 'human', palette: { skin: '#f2b880', top: '#f8fafc', bottom: '#1e293b', hair: '#451a03' }, traits: ['chef_hat', 'apron', 'moustache'] },
+    { id: 'teacher_sharma', category: 'professions', name: 'Ms. Sharma (Teacher)', species: 'human', palette: { skin: '#e5a773', top: '#0d9488', bottom: '#facc15', hair: '#1a1412' }, traits: ['saree', 'glasses', 'book', 'bun'] },
+    { id: 'engineer_sam', category: 'professions', name: 'Sam (Engineer)', species: 'human', palette: { skin: '#dda26e', top: '#ea580c', bottom: '#334155', hair: '#1a1412' }, traits: ['hard_hat', 'safety_vest'] },
+    { id: 'businessman_kapoor', category: 'professions', name: 'Mr. Kapoor (Businessman)', species: 'human', palette: { skin: '#e5a773', top: '#1e293b', bottom: '#0f172a', hair: '#475569' }, traits: ['suit_tie', 'glasses'] },
+    { id: 'delivery_ravi', category: 'professions', name: 'Ravi (Delivery Driver)', species: 'human', palette: { skin: '#d89b66', top: '#ef4444', bottom: '#1e293b', hair: '#1a1412' }, traits: ['cap', 'delivery_bag'] },
+    { id: 'farmer_hari', category: 'professions', name: 'Hari (Farmer)', species: 'human', palette: { skin: '#d4945e', top: '#84cc16', bottom: '#475569', hair: '#1a1412' }, traits: ['turban', 'moustache'] },
+    { id: 'reporter_neha', category: 'professions', name: 'Neha (Journalist)', species: 'human', palette: { skin: '#f0b884', top: '#4f46e5', bottom: '#1e293b', hair: '#1a1412' }, traits: ['mic', 'long_hair'] },
+    { id: 'scientist_leo', category: 'professions', name: 'Dr. Leo (Scientist)', species: 'human', palette: { skin: '#e8ad78', top: '#f8fafc', bottom: '#475569', hair: '#94a3b8' }, traits: ['doctor_coat', 'glasses'] },
+    { id: 'shopkeeper_gupta', category: 'professions', name: 'Mr. Gupta (Shopkeeper)', species: 'human', palette: { skin: '#e2a36e', top: '#facc15', bottom: '#334155', hair: '#1a1412' }, traits: ['apron', 'moustache'] },
+    { id: 'mechanic_max', category: 'professions', name: 'Max (Mechanic)', species: 'human', palette: { skin: '#d89b66', top: '#1d4ed8', bottom: '#1e3a8a', hair: '#1a1412' }, traits: ['cap'] },
+
+    // Seniors & Kids
+    { id: 'grandfather', category: 'seniors_kids', name: 'Grandfather', species: 'human', palette: { skin: '#ecc090', top: '#cbd5e1', bottom: '#475569', hair: '#e2e8f0' }, traits: ['glasses', 'moustache', 'walking_stick'] },
+    { id: 'grandmother', category: 'seniors_kids', name: 'Grandmother', species: 'human', palette: { skin: '#ecc090', top: '#c084fc', bottom: '#f3e8ff', hair: '#e2e8f0' }, traits: ['saree', 'bun', 'glasses'] },
+    { id: 'young_boy', category: 'seniors_kids', name: 'Timmy (Young Boy)', species: 'human', palette: { skin: '#f2b880', top: '#22c55e', bottom: '#1d4ed8', hair: '#451a03' }, traits: ['cap'] },
+    { id: 'young_girl', category: 'seniors_kids', name: 'Lily (Young Girl)', species: 'human', palette: { skin: '#f4be86', top: '#f472b6', bottom: '#db2777', hair: '#1a1412' }, traits: ['headband', 'long_hair'] },
+
+    // Animals & Fantasy
+    { id: 'animal_monkey', category: 'animals', name: 'Monkey', species: 'monkey', palette: { skin: '#f1c294', fur: '#8c5327', belly: '#f1c294', top: '#8c5327', bottom: '#633716', hair: '#633716' }, traits: ['curved_tail', 'round_ears'] },
+    { id: 'animal_dog', category: 'animals', name: 'Dog', species: 'dog', palette: { skin: '#fde68a', fur: '#d97706', belly: '#fef3c7', top: '#d97706', bottom: '#92400e', hair: '#92400e' }, traits: [] },
+    { id: 'animal_cat', category: 'animals', name: 'Cat', species: 'cat', palette: { skin: '#f8fafc', fur: '#94a3b8', belly: '#f1f5f9', top: '#94a3b8', bottom: '#64748b', hair: '#64748b' }, traits: [] },
+    { id: 'animal_lion', category: 'animals', name: 'Lion', species: 'lion', palette: { skin: '#fde68a', fur: '#d97706', belly: '#fef3c7', top: '#d97706', bottom: '#92400e', hair: '#78350f' }, traits: [] },
+    { id: 'animal_cow', category: 'animals', name: 'Cow', species: 'cow', palette: { skin: '#fecdd3', fur: '#f8fafc', belly: '#ffffff', top: '#f8fafc', bottom: '#1e293b', hair: '#1e293b' }, traits: [] },
+    { id: 'animal_bird', category: 'animals', name: 'Bird', species: 'bird', palette: { skin: '#facc15', fur: '#38bdf8', belly: '#bae6fd', top: '#38bdf8', bottom: '#0284c7', hair: '#0284c7' }, traits: [] },
+    { id: 'fantasy_ghost', category: 'animals', name: 'Friendly Ghost', species: 'ghost', palette: { skin: '#f8fafc', fur: '#e2e8f0', belly: '#f8fafc', top: '#e2e8f0', bottom: '#cbd5e1', hair: '#cbd5e1' }, traits: [] },
+    { id: 'fantasy_robot', category: 'animals', name: 'Friendly Robot', species: 'robot', palette: { skin: '#38bdf8', fur: '#64748b', belly: '#94a3b8', top: '#475569', bottom: '#334155', hair: '#38bdf8' }, traits: [] }
   ];
 
-  const ROLE_OPTIONS = ['Auto-assign', 'Hero', 'Boss', 'Detective', 'Suspect 1', 'Suspect 2', 'Suspect 3'];
+  const ROLE_OPTIONS = ['Auto-Assign', 'Lead Hero', 'Doctor', 'Boss', 'Villain', 'Detective', 'Supporting'];
 
   function _openCharsIdb() {
     return new Promise((resolve, reject) => {
@@ -958,113 +1138,292 @@
     ctx.clearRect(0, 0, W, H);
     const pal = ch.palette || {};
     const sp = String(ch.species || 'human').toLowerCase();
-    const traits = Array.isArray(ch.traits) ? ch.traits : [];
+    const traits = Array.isArray(ch.traits) ? ch.traits.map(t => String(t).toLowerCase()) : [];
     const skin = pal.skin || pal.belly || '#e5a773';
     const top = pal.fur || pal.top || '#2563eb';
     const bot = pal.bottom || '#1e293b';
     const hair = pal.hair || '#1a1412';
-    const cx = W * 0.5, baseY = H - 10;
 
-    ctx.fillStyle = '#0f172a';
+    // Clean stage backdrop
+    const bg = ctx.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#0f172a');
+    bg.addColorStop(1, '#1e293b');
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
+
+    // Uniform normalized full-body scaling inside virtual box (0..100 x 0..136)
+    ctx.save();
+    ctx.scale(W / 100, H / 136);
+    const cx = 50, feetY = 128;
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.beginPath(); ctx.ellipse(cx, feetY, 18, 4, 0, 0, Math.PI * 2); ctx.fill();
+
     ctx.strokeStyle = '#090d16';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.0;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
 
     if (sp === 'bird') {
       ctx.fillStyle = top;
-      ctx.beginPath(); ctx.ellipse(cx, H * 0.55, 20, 14, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.beginPath(); ctx.arc(cx + 12, H * 0.42, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(cx, feetY - 40, 22, 16, -0.1, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx + 12, feetY - 58, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(cx + 15, feetY - 60, 3.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#090d16'; ctx.beginPath(); ctx.arc(cx + 16, feetY - 60, 1.4, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#facc15';
-      ctx.beginPath(); ctx.moveTo(cx + 21, H * 0.40); ctx.lineTo(cx + 30, H * 0.44); ctx.lineTo(cx + 21, H * 0.48); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(cx + 22, feetY - 61); ctx.lineTo(cx + 33, feetY - 57); ctx.lineTo(cx + 22, feetY - 53); ctx.closePath(); ctx.fill(); ctx.stroke();
+      // Bird legs
+      ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(cx - 5, feetY - 24); ctx.lineTo(cx - 5, feetY - 2); ctx.moveTo(cx + 5, feetY - 24); ctx.lineTo(cx + 5, feetY - 2); ctx.stroke();
+      ctx.restore();
       return;
     }
 
     if (sp === 'ghost') {
       ctx.fillStyle = top === '#2563eb' ? '#e2e8f0' : top;
       ctx.beginPath();
-      ctx.arc(cx, H * 0.42, 22, Math.PI, 0);
-      ctx.lineTo(cx + 22, H * 0.78);
-      ctx.lineTo(cx + 10, H * 0.72);
-      ctx.lineTo(cx, H * 0.78);
-      ctx.lineTo(cx - 10, H * 0.72);
-      ctx.lineTo(cx - 22, H * 0.78);
+      ctx.arc(cx, feetY - 72, 22, Math.PI, 0);
+      ctx.lineTo(cx + 22, feetY - 12);
+      ctx.lineTo(cx + 11, feetY - 20);
+      ctx.lineTo(cx, feetY - 12);
+      ctx.lineTo(cx - 11, feetY - 20);
+      ctx.lineTo(cx - 22, feetY - 12);
       ctx.closePath(); ctx.fill(); ctx.stroke();
+      // Ghost arms & happy face
       ctx.fillStyle = '#090d16';
-      ctx.beginPath(); ctx.arc(cx - 7, H * 0.42, 3, 0, Math.PI * 2); ctx.arc(cx + 7, H * 0.42, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx - 7, feetY - 72, 3.4, 0, Math.PI * 2); ctx.arc(cx + 7, feetY - 72, 3.4, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, feetY - 62, 5, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke();
+      ctx.restore();
       return;
     }
 
-    if (sp === 'monkey') {
-      // Curled tail
-      ctx.strokeStyle = top; ctx.lineWidth = 4; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(cx - 14, baseY - 22); ctx.bezierCurveTo(cx - 36, baseY - 28, cx - 34, baseY - 58, cx - 22, baseY - 64); ctx.stroke();
+    if (sp === 'robot') {
+      // Legs & boots
+      ctx.fillStyle = bot; ctx.fillRect(cx - 11, feetY - 30, 8, 25); ctx.strokeRect(cx - 11, feetY - 30, 8, 25);
+      ctx.fillRect(cx + 3, feetY - 30, 8, 25); ctx.strokeRect(cx + 3, feetY - 30, 8, 25);
+      ctx.fillStyle = '#0f172a'; ctx.fillRect(cx - 13, feetY - 7, 11, 6); ctx.fillRect(cx + 2, feetY - 7, 11, 6);
+      // Metal torso + glowing chest core
+      ctx.fillStyle = top;
+      ctx.beginPath(); ctx.roundRect(cx - 17, feetY - 74, 34, 44, 6); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#38bdf8'; ctx.fillRect(cx - 8, feetY - 64, 16, 12); ctx.strokeRect(cx - 8, feetY - 64, 16, 12);
+      // Both arms & clamp hands
+      ctx.strokeStyle = '#64748b'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(cx - 17, feetY - 66); ctx.lineTo(cx - 26, feetY - 40); ctx.moveTo(cx + 17, feetY - 66); ctx.lineTo(cx + 26, feetY - 40); ctx.stroke();
+      // Neck + Antenna + Visor Head
+      ctx.fillStyle = '#94a3b8'; ctx.fillRect(cx - 4, feetY - 82, 8, 9);
+      ctx.strokeStyle = '#090d16'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(cx, feetY - 114); ctx.lineTo(cx, feetY - 124); ctx.stroke();
+      ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(cx, feetY - 125, 3.2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = top; ctx.beginPath(); ctx.roundRect(cx - 18, feetY - 114, 36, 32, 8); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.roundRect(cx - 13, feetY - 107, 26, 14, 4); ctx.fill();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath(); ctx.arc(cx - 6, feetY - 100, 3, 0, Math.PI * 2); ctx.arc(cx + 6, feetY - 100, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#4ade80'; ctx.beginPath(); ctx.moveTo(cx - 6, feetY - 88); ctx.lineTo(cx + 6, feetY - 88); ctx.stroke();
+      ctx.restore();
+      return;
     }
 
-    // Legs & body
-    ctx.strokeStyle = '#090d16'; ctx.lineWidth = 2;
-    ctx.fillStyle = bot;
-    ctx.fillRect(cx - 10, baseY - 26, 8, 22);
-    ctx.fillRect(cx + 2, baseY - 26, 8, 22);
+    // Species tail for animals
+    if (sp === 'monkey' || sp === 'dog' || sp === 'cat' || sp === 'lion' || sp === 'cow') {
+      ctx.strokeStyle = sp === 'cow' ? '#1e293b' : top;
+      ctx.lineWidth = sp === 'monkey' ? 4.2 : 3.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - 14, feetY - 36);
+      if (sp === 'monkey') ctx.bezierCurveTo(cx - 38, feetY - 40, cx - 38, feetY - 76, cx - 23, feetY - 82);
+      else ctx.quadraticCurveTo(cx - 34, feetY - 46, cx - 28, feetY - 62);
+      ctx.stroke();
+      ctx.strokeStyle = '#090d16'; ctx.lineWidth = 2.0;
+    }
+
+    // Legs & Shoes (full bottom anchor!)
+    ctx.fillStyle = sp === 'human' ? bot : top;
+    ctx.fillRect(cx - 10, feetY - 34, 7.5, 29); ctx.strokeRect(cx - 10, feetY - 34, 7.5, 29);
+    ctx.fillRect(cx + 2.5, feetY - 34, 7.5, 29); ctx.strokeRect(cx + 2.5, feetY - 34, 7.5, 29);
+    ctx.fillStyle = sp === 'human' ? '#0f172a' : hair;
+    ctx.beginPath();
+    ctx.ellipse(cx - 7, feetY - 3, 6, 3.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 7, feetY - 3, 6, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Optional back long hair
+    if (sp === 'human' && (traits.includes('long_hair') || traits.includes('longhair'))) {
+      ctx.fillStyle = hair;
+      ctx.beginPath(); ctx.roundRect(cx - 21, feetY - 109, 42, 42, 11); ctx.fill(); ctx.stroke();
+    }
+
+    // Neck connecting torso to head cleanly
+    ctx.fillStyle = sp === 'human' ? skin : top;
+    ctx.fillRect(cx - 4.5, feetY - 82, 9, 12);
+    ctx.strokeRect(cx - 4.5, feetY - 82, 9, 12);
+
+    // Torso / Outfit
     ctx.fillStyle = top;
-    ctx.beginPath(); ctx.roundRect(cx - 16, baseY - 64, 32, 40, 12); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(cx - 16, feetY - 74, 32, 43, 11); ctx.fill(); ctx.stroke();
+
     if (sp !== 'human') {
       ctx.fillStyle = skin;
-      ctx.beginPath(); ctx.ellipse(cx, baseY - 44, 9, 13, 0, 0, Math.PI * 2); ctx.fill();
-    }
-    if (traits.includes('apron')) {
-      ctx.fillStyle = '#f8fafc'; ctx.fillRect(cx - 11, baseY - 52, 22, 24);
-    }
-    if (traits.includes('tie')) {
-      ctx.fillStyle = '#dc2626';
-      ctx.beginPath(); ctx.moveTo(cx - 3, baseY - 62); ctx.lineTo(cx + 3, baseY - 62); ctx.lineTo(cx, baseY - 42); ctx.closePath(); ctx.fill();
-    }
-    if (traits.includes('saree')) {
-      ctx.fillStyle = '#facc15';
-      ctx.beginPath(); ctx.moveTo(cx - 14, baseY - 60); ctx.lineTo(cx + 15, baseY - 30); ctx.lineTo(cx + 8, baseY - 26); ctx.lineTo(cx - 15, baseY - 52); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx, feetY - 52, 9, 14, 0, 0, Math.PI * 2); ctx.fill();
+      if (sp === 'cow') {
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath(); ctx.arc(cx - 9, feetY - 62, 5, 0, Math.PI * 2); ctx.arc(cx + 10, feetY - 46, 4.5, 0, Math.PI * 2); ctx.fill();
+      }
+    } else {
+      if (traits.includes('doctor_coat')) {
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath(); ctx.roundRect(cx - 16, feetY - 74, 32, 46, 8); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = '#94a3b8'; ctx.beginPath(); ctx.moveTo(cx, feetY - 72); ctx.lineTo(cx, feetY - 30); ctx.stroke();
+      }
+      if (traits.includes('lawyer_robe')) {
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath(); ctx.roundRect(cx - 16, feetY - 74, 32, 46, 8); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.fillRect(cx - 5, feetY - 73, 4, 12); ctx.fillRect(cx + 1, feetY - 73, 4, 12);
+      }
+      if (traits.includes('safety_vest')) {
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(cx - 14, feetY - 71, 28, 34);
+        ctx.fillStyle = '#e2e8f0'; ctx.fillRect(cx - 14, feetY - 49, 28, 5);
+      }
+      if (traits.includes('apron')) {
+        ctx.fillStyle = '#f8fafc'; ctx.fillRect(cx - 11, feetY - 60, 22, 27); ctx.strokeRect(cx - 11, feetY - 60, 22, 27);
+      }
+      if (traits.includes('saree') || traits.includes('dupatta')) {
+        ctx.fillStyle = bot === '#1e293b' ? '#facc15' : bot;
+        ctx.beginPath(); ctx.moveTo(cx - 15, feetY - 70); ctx.lineTo(cx + 16, feetY - 38); ctx.lineTo(cx + 10, feetY - 32); ctx.lineTo(cx - 16, feetY - 62); ctx.closePath(); ctx.fill();
+      }
+      if (traits.includes('tie') || traits.includes('suit_tie')) {
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath(); ctx.moveTo(cx - 6, feetY - 73); ctx.lineTo(cx, feetY - 65); ctx.lineTo(cx + 6, feetY - 73); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath(); ctx.moveTo(cx - 3, feetY - 66); ctx.lineTo(cx + 3, feetY - 66); ctx.lineTo(cx, feetY - 44); ctx.closePath(); ctx.fill();
+      }
+      if (traits.includes('stethoscope')) {
+        ctx.strokeStyle = '#334155'; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.arc(cx, feetY - 66, 9, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke();
+        ctx.fillStyle = '#94a3b8'; ctx.beginPath(); ctx.arc(cx + 8, feetY - 56, 3.2, 0, Math.PI * 2); ctx.fill();
+      }
     }
 
-    // Head
-    const hy = baseY - 82;
-    if (sp === 'monkey' || sp === 'lion' || sp === 'dog') {
-      ctx.fillStyle = top;
-      ctx.beginPath(); ctx.arc(cx - 18, hy - 2, 6, 0, Math.PI * 2); ctx.arc(cx + 18, hy - 2, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // Both Arms & Hands cleanly joined to shoulders
+    ctx.strokeStyle = '#090d16'; ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 15, feetY - 66); ctx.lineTo(cx - 24, feetY - 44);
+    ctx.moveTo(cx + 15, feetY - 66); ctx.lineTo(cx + 24, feetY - 44);
+    ctx.stroke();
+    ctx.fillStyle = sp === 'human' ? skin : top; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(cx - 24, feetY - 43, 3.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx + 24, feetY - 43, 3.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    // Hand props
+    if (traits.includes('mic')) {
+      ctx.fillStyle = '#1e293b'; ctx.fillRect(cx + 22, feetY - 54, 4, 12);
+      ctx.fillStyle = '#94a3b8'; ctx.beginPath(); ctx.arc(cx + 24, feetY - 56, 4.5, 0, Math.PI * 2); ctx.fill();
+    } else if (traits.includes('book')) {
+      ctx.fillStyle = '#2563eb'; ctx.fillRect(cx - 30, feetY - 54, 11, 14); ctx.strokeRect(cx - 30, feetY - 54, 11, 14);
+    } else if (traits.includes('walking_stick')) {
+      ctx.strokeStyle = '#78350f'; ctx.lineWidth = 2.8;
+      ctx.beginPath(); ctx.moveTo(cx + 24, feetY - 45); ctx.lineTo(cx + 27, feetY); ctx.stroke();
+    } else if (traits.includes('delivery_bag')) {
+      ctx.fillStyle = '#facc15'; ctx.fillRect(cx + 19, feetY - 48, 12, 14); ctx.strokeRect(cx + 19, feetY - 48, 12, 14);
     }
+
+    // Head & Clear Visible Face
+    const hy = feetY - 96;
+    ctx.strokeStyle = '#090d16'; ctx.lineWidth = 2.0;
+    if (sp === 'lion') {
+      ctx.fillStyle = '#78350f';
+      ctx.beginPath(); ctx.arc(cx, hy, 23, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    if (sp === 'monkey' || sp === 'lion' || sp === 'dog' || sp === 'cow') {
+      ctx.fillStyle = top;
+      ctx.beginPath(); ctx.arc(cx - 17, hy - 2, 5.5, 0, Math.PI * 2); ctx.arc(cx + 17, hy - 2, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else if (sp === 'cat') {
+      ctx.fillStyle = top;
+      ctx.beginPath(); ctx.moveTo(cx - 15, hy - 8); ctx.lineTo(cx - 14, hy - 24); ctx.lineTo(cx - 3, hy - 14); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx + 15, hy - 8); ctx.lineTo(cx + 14, hy - 24); ctx.lineTo(cx + 3, hy - 14); ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+    if (sp === 'human' && traits.includes('bun')) {
+      ctx.fillStyle = hair; ctx.beginPath(); ctx.arc(cx - 16, hy - 6, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
     ctx.fillStyle = sp === 'human' ? skin : top;
-    ctx.beginPath(); ctx.arc(cx, hy, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, hy, 17, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
     if (sp === 'human') {
       ctx.fillStyle = hair;
-      ctx.beginPath(); ctx.ellipse(cx, hy - 13, 18, 8, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx, hy - 12.5, 17, 7.5, 0, 0, Math.PI * 2); ctx.fill();
     } else {
       ctx.fillStyle = skin;
-      ctx.beginPath(); ctx.ellipse(cx, hy + 5, 11, 8, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx, hy + 5, 11, 7.5, 0, 0, Math.PI * 2); ctx.fill();
     }
+
+    // Headwear strictly above brow line
     if (traits.includes('turban')) {
-      ctx.fillStyle = '#f59e0b';
-      ctx.beginPath(); ctx.ellipse(cx, hy - 16, 20, 10, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    } else if (traits.includes('hat')) {
+      ctx.fillStyle = hair === '#1a1412' ? '#f59e0b' : hair;
+      ctx.beginPath(); ctx.ellipse(cx, hy - 16, 19, 9.5, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else if (traits.includes('chef_hat')) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(cx - 13, hy - 24, 26, 10); ctx.strokeRect(cx - 13, hy - 24, 26, 10);
+      ctx.beginPath(); ctx.arc(cx - 7, hy - 26, 8, 0, Math.PI * 2); ctx.arc(cx + 7, hy - 26, 8, 0, Math.PI * 2); ctx.arc(cx, hy - 29, 9, 0, Math.PI * 2); ctx.fill();
+    } else if (traits.includes('hard_hat')) {
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath(); ctx.arc(cx, hy - 12, 18, Math.PI, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else if (traits.includes('police_cap')) {
       ctx.fillStyle = '#78350f';
-      ctx.fillRect(cx - 21, hy - 16, 42, 4);
-      ctx.fillRect(cx - 12, hy - 28, 24, 12);
+      ctx.beginPath(); ctx.roundRect(cx - 17, hy - 25, 34, 12, 4); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#0f172a'; ctx.fillRect(cx - 18, hy - 15, 36, 4);
+    } else if (traits.includes('nurse_cap')) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(cx - 11, hy - 25, 22, 10); ctx.strokeRect(cx - 11, hy - 25, 22, 10);
+      ctx.fillStyle = '#ef4444'; ctx.fillRect(cx - 1.5, hy - 23, 3, 7); ctx.fillRect(cx - 3.5, hy - 21, 7, 3);
+    } else if (traits.includes('hat') || traits.includes('cap')) {
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(cx - 19, hy - 15, 38, 4); ctx.fillRect(cx - 12, hy - 26, 24, 11);
+    } else if (traits.includes('headband')) {
+      ctx.fillStyle = '#ef4444'; ctx.fillRect(cx - 16, hy - 13, 32, 4);
     }
-    ctx.fillStyle = '#fff';
-    ctx.beginPath(); ctx.arc(cx - 5, hy - 2, 3.5, 0, Math.PI * 2); ctx.arc(cx + 5, hy - 2, 3.5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#090d16';
-    ctx.beginPath(); ctx.arc(cx - 5, hy - 2, 1.7, 0, Math.PI * 2); ctx.arc(cx + 5, hy - 2, 1.7, 0, Math.PI * 2); ctx.fill();
-    if (traits.includes('glasses')) {
-      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.arc(cx - 5, hy - 2, 5, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.arc(cx + 5, hy - 2, 5, 0, Math.PI * 2); ctx.stroke();
+    if (traits.includes('headphones')) {
+      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.arc(cx, hy - 2, 19, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+      ctx.fillStyle = '#1e293b'; ctx.fillRect(cx - 21, hy - 6, 5, 11); ctx.fillRect(cx + 16, hy - 6, 5, 11);
+    }
+
+    // Eyebrows + Eyes + Glasses + Moustache + Beard + Smile
+    ctx.strokeStyle = hair; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(cx - 9, hy - 7); ctx.lineTo(cx - 3, hy - 7); ctx.moveTo(cx + 3, hy - 7); ctx.lineTo(cx + 9, hy - 7); ctx.stroke();
+    if (traits.includes('sunglasses')) {
+      ctx.fillStyle = '#090d16'; ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.4;
+      ctx.fillRect(cx - 12, hy - 5, 10, 6); ctx.strokeRect(cx - 12, hy - 5, 10, 6);
+      ctx.fillRect(cx + 2, hy - 5, 10, 6); ctx.strokeRect(cx + 2, hy - 5, 10, 6);
+    } else {
+      ctx.fillStyle = '#fff'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.arc(cx - 5.5, hy - 2, 3.6, 0, Math.PI * 2); ctx.arc(cx + 5.5, hy - 2, 3.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#090d16';
+      ctx.beginPath(); ctx.arc(cx - 5.5, hy - 2, 1.7, 0, Math.PI * 2); ctx.arc(cx + 5.5, hy - 2, 1.7, 0, Math.PI * 2); ctx.fill();
+      if (traits.includes('glasses')) {
+        ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.3;
+        ctx.beginPath(); ctx.arc(cx - 5.5, hy - 2, 5, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx + 5.5, hy - 2, 5, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+    if (traits.includes('beard')) {
+      ctx.fillStyle = hair;
+      ctx.beginPath(); ctx.moveTo(cx - 11, hy + 6); ctx.quadraticCurveTo(cx, hy + 22, cx + 11, hy + 6); ctx.closePath(); ctx.fill();
     }
     if (traits.includes('moustache')) {
       ctx.fillStyle = '#18181b';
-      ctx.beginPath(); ctx.ellipse(cx - 4, hy + 4, 5, 2, -0.2, 0, Math.PI * 2); ctx.ellipse(cx + 4, hy + 4, 5, 2, 0.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx - 4, hy + 4.2, 4.8, 2, -0.15, 0, Math.PI * 2); ctx.ellipse(cx + 4, hy + 4.2, 4.8, 2, 0.15, 0, Math.PI * 2); ctx.fill();
     }
+    ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(cx, hy + 8.5, 4.4, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+    ctx.restore();
   }
 
   function updateDetectedVideoCharacters(storyMeta) {
     const charsObj = (storyMeta && storyMeta.characters) || {};
     state.videoCharacters = Object.values(charsObj).map(c => ({
       id: c.id,
+      category: 'people',
       name: c.name || c.id,
       species: c.species || 'human',
       palette: c.palette || {},
@@ -1076,10 +1435,12 @@
     const chipsWrap = $('selectedCharChips');
     const pill = $('charCountPill');
     if (pill) {
-      pill.textContent = state.selectedCharacters.length ? `${state.selectedCharacters.length} Locked` : 'Auto';
+      pill.textContent = state.selectedCharacters.length ? `${state.selectedCharacters.length} Pinned` : 'Auto-Match';
     }
     if ($('charSelectionSummary')) {
-      $('charSelectionSummary').textContent = `${state.selectedCharacters.length} character(s) locked`;
+      $('charSelectionSummary').textContent = state.selectedCharacters.length
+        ? `${state.selectedCharacters.length} character(s) pinned across scenes`
+        : 'Auto-Match from Story (0 pinned)';
     }
     if (!chipsWrap) return;
     chipsWrap.innerHTML = '';
@@ -1095,7 +1456,7 @@
       dot.className = 'sel-char-dot';
       dot.style.background = (sc.palette && (sc.palette.fur || sc.palette.top)) || '#38bdf8';
       const lbl = document.createElement('span');
-      const roleTag = sc.role && sc.role !== 'Auto-assign' ? ` (${sc.role})` : '';
+      const roleTag = sc.role && sc.role !== 'Auto-Assign' ? ` (${sc.role})` : '';
       lbl.textContent = `${sc.name}${roleTag}`;
       const x = document.createElement('button');
       x.type = 'button';
@@ -1119,10 +1480,11 @@
       state.selectedCharacters.push({
         id: charObj.id,
         name: charObj.name,
+        category: charObj.category || 'people',
         species: charObj.species || 'human',
         palette: { ...(charObj.palette || {}) },
         traits: [...(charObj.traits || [])],
-        role: 'Auto-assign'
+        role: 'Auto-Assign'
       });
     }
     renderSelectedCharacterChips();
@@ -1134,7 +1496,7 @@
     const card = document.createElement('div');
     card.className = `char-card${selItem ? ' selected' : ''}`;
     const cv = document.createElement('canvas');
-    cv.width = 74; cv.height = 84;
+    cv.width = 86; cv.height = 116;
     cv.style.borderRadius = '8px';
     drawMiniCharAvatar(cv, ch);
     const nm = document.createElement('div');
@@ -1172,6 +1534,17 @@
       const ed = document.createElement('button');
       ed.type = 'button'; ed.className = 'char-mini-act'; ed.textContent = 'Edit';
       ed.onclick = ev => { ev.stopPropagation(); openCustomCharBuilder(ch); };
+      const dup = document.createElement('button');
+      dup.type = 'button'; dup.className = 'char-mini-act'; dup.textContent = 'Copy';
+      dup.onclick = ev => {
+        ev.stopPropagation();
+        const copy = JSON.parse(JSON.stringify(ch));
+        copy.id = 'cust_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5);
+        copy.name = `${ch.name} Copy`;
+        state.customCharacters.push(copy);
+        saveCustomCharacters();
+        renderCharacterModalGrids();
+      };
       const del = document.createElement('button');
       del.type = 'button'; del.className = 'char-mini-act del'; del.textContent = 'Delete';
       del.onclick = ev => {
@@ -1182,18 +1555,19 @@
         renderSelectedCharacterChips();
         renderCharacterModalGrids();
       };
-      acts.append(ed, del);
+      acts.append(ed, dup, del);
       card.appendChild(acts);
     }
     return card;
   }
 
   function renderCharacterModalGrids() {
+    const cat = state.activeCharCategory || 'all';
     const vWrap = $('charVideoDetectedWrap');
     const vGrid = $('charVideoGrid');
     if (vWrap && vGrid) {
       vGrid.innerHTML = '';
-      if (state.videoCharacters.length) {
+      if (state.videoCharacters.length && cat === 'all') {
         vWrap.classList.remove('hidden');
         state.videoCharacters.forEach(ch => vGrid.appendChild(makeCharCardElement(ch, false)));
       } else {
@@ -1202,13 +1576,17 @@
     }
     if ($('charBuiltinGrid')) {
       $('charBuiltinGrid').innerHTML = '';
-      BUILTIN_CHARACTER_PRESETS.forEach(ch => $('charBuiltinGrid').appendChild(makeCharCardElement(ch, false)));
+      const filtered = BUILTIN_CHARACTER_PRESETS.filter(ch => cat === 'all' || ch.category === cat);
+      filtered.forEach(ch => $('charBuiltinGrid').appendChild(makeCharCardElement(ch, false)));
+      if (cat === 'all' && state.customCharacters.length) {
+        state.customCharacters.forEach(ch => $('charBuiltinGrid').appendChild(makeCharCardElement(ch, true)));
+      }
     }
     if ($('charCustomGrid')) {
       const cg = $('charCustomGrid');
       cg.innerHTML = '';
       if (!state.customCharacters.length) {
-        cg.innerHTML = '<div style="grid-column:1/-1; color:#94a3b8; font-size:11.5px; padding:10px 0;">No custom characters yet — click "+ Create Character" above to build your own cast!</div>';
+        cg.innerHTML = '<div style="grid-column:1/-1; color:#94a3b8; font-size:11.5px; padding:10px 0;">No custom characters yet — click "+ Create Character" above to build your own reusable character!</div>';
       } else {
         state.customCharacters.forEach(ch => cg.appendChild(makeCharCardElement(ch, true)));
       }
@@ -1217,7 +1595,8 @@
   }
 
   function readBuilderCharacter() {
-    const name = ($('cbNameInput')?.value || '').trim() || 'Custom Hero';
+    const name = ($('cbNameInput')?.value || '').trim() || 'Custom Character';
+    const category = $('cbCategorySel')?.value || 'people';
     const species = $('cbSpeciesSel')?.value || 'human';
     const skin = $('cbSkinColor')?.value || '#e5a773';
     const top = $('cbTopColor')?.value || '#2563eb';
@@ -1227,6 +1606,7 @@
     return {
       id: state.editingCustomCharId || ('cust_' + name.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 18) + '_' + Date.now().toString(36).slice(-3)),
       name,
+      category,
       species,
       palette: { skin, skinShade: skin, top, topShade: top, bottom, hair, fur: top, belly: skin, outline: '#14100c' },
       traits
@@ -1241,6 +1621,7 @@
     state.editingCustomCharId = existing ? existing.id : null;
     if ($('charBuilderTitle')) $('charBuilderTitle').textContent = existing ? `Edit "${existing.name}"` : 'Create Custom Character';
     if ($('cbNameInput')) $('cbNameInput').value = existing ? existing.name : '';
+    if ($('cbCategorySel')) $('cbCategorySel').value = existing ? (existing.category || 'people') : 'people';
     if ($('cbSpeciesSel')) $('cbSpeciesSel').value = existing ? (existing.species || 'human') : 'human';
     const pal = (existing && existing.palette) || {};
     if ($('cbSkinColor')) $('cbSkinColor').value = pal.skin || '#e5a773';
@@ -1269,17 +1650,19 @@
       renderCharacterModalGrids();
     };
   }
-  document.querySelectorAll('.char-tab-btn').forEach(btn => {
+  document.querySelectorAll('#charCategoryTabs .char-tab-btn').forEach(btn => {
     btn.onclick = () => {
-      const t = btn.dataset.chartab;
-      document.querySelectorAll('.char-tab-btn').forEach(b => b.classList.toggle('active', b === btn));
-      $('charPaneBuiltin')?.classList.toggle('hidden', t !== 'builtin');
-      $('charPaneCustom')?.classList.toggle('hidden', t !== 'custom');
+      const c = btn.dataset.charcat || 'all';
+      state.activeCharCategory = c;
+      document.querySelectorAll('#charCategoryTabs .char-tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+      $('charPaneCatalog')?.classList.toggle('hidden', c === 'custom');
+      $('charPaneCustom')?.classList.toggle('hidden', c !== 'custom');
+      renderCharacterModalGrids();
     };
   });
   if ($('openNewCustomCharBtn')) $('openNewCustomCharBtn').onclick = () => openCustomCharBuilder(null);
   if ($('cancelCharBuilderBtn')) $('cancelCharBuilderBtn').onclick = () => $('charBuilderCard')?.classList.add('hidden');
-  ['cbNameInput', 'cbSpeciesSel', 'cbSkinColor', 'cbTopColor', 'cbBottomColor', 'cbHairColor'].forEach(id => {
+  ['cbNameInput', 'cbCategorySel', 'cbSpeciesSel', 'cbSkinColor', 'cbTopColor', 'cbBottomColor', 'cbHairColor'].forEach(id => {
     if ($(id)) $(id).addEventListener('input', updateBuilderPreview);
     if ($(id)) $(id).addEventListener('change', updateBuilderPreview);
   });
@@ -1292,7 +1675,7 @@
       else state.customCharacters.push(built);
       const selIdx = state.selectedCharacters.findIndex(c => c.id === built.id);
       if (selIdx >= 0) state.selectedCharacters[selIdx] = { ...built, role: state.selectedCharacters[selIdx].role };
-      else state.selectedCharacters.push({ ...built, role: 'Auto-assign' });
+      else state.selectedCharacters.push({ ...built, role: 'Auto-Assign' });
       saveCustomCharacters();
       $('charBuilderCard')?.classList.add('hidden');
       renderCharacterModalGrids();
@@ -1300,6 +1683,7 @@
   }
   loadCustomCharacters();
   renderSelectedCharacterChips();
+  updateDetectedIntentUI();
 
   // =========================================================================
   // 2E. CENTERED ANIMATED % CIRCULAR PROGRESS LOADER
@@ -1318,7 +1702,7 @@
     if (subText && $('genProgressSub')) $('genProgressSub').textContent = subText;
   }
 
-  function startCircularProgressLoader(subText = 'Reading story & planning scenes...') {
+  function startCircularProgressLoader(subText = 'Planning scenes...', startPct = 2) {
     if (progTimerId) { clearInterval(progTimerId); progTimerId = null; }
     $('promptStatusLog')?.classList.add('hidden');
     const ov = $('genProgressOverlay');
@@ -1326,22 +1710,22 @@
       ov.classList.remove('hidden', 'fading-out');
     }
     if ($('genProgressTitle')) $('genProgressTitle').textContent = 'Generating...';
-    progCurrent = 2;
-    progTarget = 12;
+    progCurrent = Math.max(2, Number(startPct) || 2);
+    progTarget = Math.max(progCurrent + 6, 12);
     _paintCircularRing(progCurrent, subText);
     progTimerId = setInterval(() => {
       if (progCurrent < progTarget) {
-        progCurrent = Math.min(progTarget, progCurrent + Math.max(0.35, (progTarget - progCurrent) * 0.14));
-      } else if (progCurrent < 93) {
-        progCurrent = Math.min(93, progCurrent + 0.18);
+        progCurrent = Math.min(progTarget, progCurrent + Math.max(0.35, (progTarget - progCurrent) * 0.16));
+      } else if (progCurrent < 97) {
+        progCurrent = Math.min(97, progCurrent + 0.08);
       }
       _paintCircularRing(progCurrent, null);
-    }, 80);
+    }, 90);
   }
 
   function advanceCircularProgress(pct, subText) {
-    progTarget = Math.max(progTarget, Math.min(95, Number(pct) || 0));
-    if (progCurrent < progTarget) progCurrent = Math.max(progCurrent, progTarget - 4);
+    progTarget = Math.max(progTarget, Math.min(98, Number(pct) || 0));
+    if (progCurrent < progTarget) progCurrent = Math.max(progCurrent, progTarget - 3);
     _paintCircularRing(progCurrent, subText);
   }
 
@@ -1383,22 +1767,28 @@
     return null;
   }
 
-  async function runGeneration() {
+  async function runGeneration(resumeRunId = null, resumePct = 80) {
     const story = ($('storyTextInput')?.value || '').trim();
     const prompt = ($('storyPromptInput')?.value || '').trim();
-    if (state.mode === 'edit' && (!state.hasActiveVideo || !state.activeRunId)) {
-      setStatusLog($('promptStatusLog'), 'Generate or load a video first before using Edit Current mode.', 'error');
-      return;
-    }
-    if (state.mode === 'edit' && prompt.length < 3 && story.length < 3) {
-      setStatusLog($('promptStatusLog'), 'Type your follow-up edit instruction (e.g., "Scene 2 ka background village kar do").', 'error');
-      $('storyPromptInput')?.focus();
-      return;
-    }
-    if (state.mode !== 'edit' && story.length < 4 && prompt.length < 4 && !state.attachedMediaRefs.length) {
-      setStatusLog($('promptStatusLog'), 'Please paste your story or explain video instructions / attach reference media first.', 'error');
-      ($('storyTextInput') || $('storyPromptInput')).focus();
-      return;
+    const effMode = detectGenerationIntent();
+    state.mode = effMode;
+    state.lastCheckpointRunId = '';
+
+    if (!resumeRunId) {
+      if (effMode === 'edit' && (!state.hasActiveVideo || !state.activeRunId)) {
+        setStatusLog($('promptStatusLog'), 'Generate or load a video first before editing an active video.', 'error');
+        return;
+      }
+      if (effMode === 'edit' && prompt.length < 3 && story.length < 3) {
+        setStatusLog($('promptStatusLog'), 'Type your edit instruction (e.g., "Change Scene 2 background to a sunny park").', 'error');
+        $('storyPromptInput')?.focus();
+        return;
+      }
+      if (effMode !== 'edit' && story.length < 4 && prompt.length < 4 && !state.attachedMediaRefs.length) {
+        setStatusLog($('promptStatusLog'), 'Please paste a story, enter an instruction, or attach reference media.', 'error');
+        ($('storyTextInput') || $('storyPromptInput')).focus();
+        return;
+      }
     }
 
     const { provider, model } = getActiveModelPayload();
@@ -1407,7 +1797,7 @@
     if (state.attachedMediaRefs.length && (!activeProv || !activeProv.connected) && !hasAnyCloudConnected) {
       setStatusLog(
         $('promptStatusLog'),
-        'Vision model required for attached video/image — add an API key in Account -> API Keys or ask the admin to configure one.',
+        'Vision model required for attached media — add an API key in Account -> API Keys or ask admin to configure the pool.',
         'error'
       );
       return;
@@ -1425,21 +1815,22 @@
       prompt,
       provider,
       model,
-      lang: $('storyLangSelect').value,
+      lang: $('storyLangSelect').value || 'english',
       aspect_ratio: $('storyAspectSelect').value,
       target_duration: parsedDur,
       handle: $('storyHandleInput').value.trim() || '@zuppo.ai4',
       use_base_template: false,
       reference_ids: state.attachedMediaRefs.map(x => x.ref_id),
       selected_characters: state.selectedCharacters,
-      mode: state.mode,
-      active_run_id: state.mode === 'edit' ? state.activeRunId : null,
+      mode: resumeRunId ? effMode : (state.modeOverride || 'auto'),
+      active_run_id: effMode === 'edit' ? state.activeRunId : null,
+      resume_run_id: resumeRunId || null,
       selected_clip_id: state.selectedClipUid || '',
       playhead_sec: state.playheadSec || 0
     };
 
     $('generateVideoBtn').disabled = true;
-    if (state.mode === 'new' || state.mode === 'clone') {
+    if (!resumeRunId && (effMode === 'new' || effMode === 'clone')) {
       state.selectedClipUid = '';
       state.playheadSec = 0;
       const frame = $('previewFrame');
@@ -1450,10 +1841,12 @@
       if ($('emptyPreviewState')) $('emptyPreviewState').classList.add('hidden');
       setPreviewToolbarEnabled(false);
     }
-    const initMsg = state.mode === 'edit'
-      ? 'Inspecting scene & applying surgical edit...'
-      : (state.mode === 'clone' ? 'Analyzing reference media & timeline...' : 'Reading story & planning scenes...');
-    startCircularProgressLoader(initMsg);
+    const initMsg = resumeRunId
+      ? 'Resuming from saved checkpoint...'
+      : (effMode === 'edit'
+          ? 'Applying requested scene edit...'
+          : (effMode === 'clone' ? 'Matching reference media & timeline...' : 'Planning scenes...'));
+    startCircularProgressLoader(initMsg, resumeRunId ? resumePct : 2);
 
     try {
       const streamResp = await fetch('/api/studio/generate/stream', {
@@ -1484,7 +1877,11 @@
           let evt = null;
           try { evt = JSON.parse(clean); } catch { continue; }
           if (evt.error) {
-            throw new Error(evt.detail || 'Generation failed.');
+            if (evt.checkpoint_run_id) state.lastCheckpointRunId = evt.checkpoint_run_id;
+            const errObj = new Error(evt.detail || 'Generation failed.');
+            errObj.checkpointRunId = evt.checkpoint_run_id || '';
+            errObj.checkpointPct = evt.checkpoint_pct || 80;
+            throw errObj;
           }
           if (typeof evt.pct === 'number' && !evt.done) {
             advanceCircularProgress(evt.pct, evt.message || '');
@@ -1494,7 +1891,7 @@
           }
         }
       }
-      if (!res) throw new Error('Generation stream ended without a completed video.');
+      if (!res) throw new Error('Generation stream ended before completion.');
 
       if (state.attachedAudioFile) {
         advanceCircularProgress(97, 'Syncing attached audio...');
@@ -1503,12 +1900,15 @@
         await apiJson(`/api/studio/runs/${res.run_id}/audio`, { method: 'POST', body: fd });
       }
 
+      state.lastCheckpointRunId = '';
+      state.modeOverride = null;
       if (res.quota) renderQuotaPill(res.quota);
       state.activeRunId = res.run_id;
       state.hasActiveVideo = true;
       state.canUndo = Boolean(res.can_undo);
       state.canRedo = Boolean(res.can_redo);
       updateDetectedVideoCharacters(res.story_meta);
+      updateDetectedIntentUI();
       updateHistoryButtonsUI();
 
       await finishCircularProgressLoader(true);
@@ -1516,7 +1916,9 @@
       await loadRunsHistory();
 
       const usedTag = res.provider === 'zuppo_local' ? 'Smart Engine (Zero-API)' : `${res.provider}/${res.model}`;
-      if (res.conflict_warning) {
+      if (res.backup_notice) {
+        setStatusLog($('promptStatusLog'), `${res.backup_notice} (${res.duration}s • ${res.clips_count} scenes)`, 'warn', 6500);
+      } else if (res.conflict_warning) {
         setStatusLog($('promptStatusLog'), `⚠ ${res.conflict_warning}`, 'warn', 7000);
       } else {
         setStatusLog(
@@ -1531,7 +1933,20 @@
       if (!state.hasActiveVideo && $('emptyPreviewState')) {
         $('emptyPreviewState').classList.remove('hidden');
       }
-      setStatusLog($('promptStatusLog'), `${err.message}`, 'error');
+      const logEl = $('promptStatusLog');
+      setStatusLog(logEl, `${err.message}`, 'error');
+      const cpId = err.checkpointRunId || state.lastCheckpointRunId;
+      if (cpId && logEl) {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'toast-retry-btn';
+        retryBtn.textContent = '↻ Retry Failed Step';
+        retryBtn.onclick = ev => {
+          ev.stopPropagation();
+          runGeneration(cpId, err.checkpointPct || 80);
+        };
+        logEl.appendChild(retryBtn);
+      }
     } finally {
       $('generateVideoBtn').disabled = false;
     }
@@ -1601,6 +2016,7 @@
     state.hasActiveVideo = true;
     if (typeof run.can_undo === 'boolean') state.canUndo = run.can_undo;
     if (typeof run.can_redo === 'boolean') state.canRedo = run.can_redo;
+    updateDetectedIntentUI();
     updateHistoryButtonsUI();
     const ratio = run.aspect_ratio || $('storyAspectSelect').value || '9:16';
     $('storyAspectSelect').value = ratio;

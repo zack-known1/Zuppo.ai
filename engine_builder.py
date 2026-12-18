@@ -2217,7 +2217,7 @@ Return ONLY valid JSON."""
 
 def _sanitize_character(cid: str, raw: dict[str, Any]) -> dict[str, Any]:
     species = str(raw.get("species") or "human").strip().lower()
-    if species not in {"human", "monkey", "bear", "dog", "cat", "lion", "bird"}:
+    if species not in {"human", "monkey", "bear", "dog", "cat", "lion", "cow", "bird", "ghost", "robot"}:
         species = "human"
     pal = raw.get("palette") if isinstance(raw.get("palette"), dict) else {}
     traits_raw = raw.get("traits") if isinstance(raw.get("traits"), list) else []
@@ -4310,8 +4310,8 @@ const STORY_MODULE = (function () {
     // - drawBadge(ctx, text, x, y, bgColor, textColor, maxW, fontSize) — MUST set ctx.font BEFORE ctx.measureText, step down font size if textW + 26 > maxW (maxW <= 324)!
     // - drawPillRow(ctx, labels, y, maxTotalW, gap) — compute shared pill width (324 - gap*(n-1))/n centered at x=180!
     // - drawCloud / drawTree (outer silhouette pass first, then green canopy fills — ZERO internal circle strokes!)
-    // - drawHuman(ctx, charDef, opts, t) — universal bottom-center feet anchor (x, y) on y=415..458
-    // - drawAnimal / drawMonkey / drawDog / drawLion / drawBird / drawGhost as required
+    // - drawHuman(ctx, charDef, opts, t) — universal bottom-center feet anchor (x, y) on y=415..458 (respect `state.overrideCharacter && CHARACTERS[state.overrideCharacter]` when present!)
+    // - drawAnimal / drawMonkey / drawDog / drawCat / drawLion / drawCow / drawBird / drawGhost / drawRobot as required
     // - drawSpeechBubble / drawFire / drawLightning / drawHeart / drawCustomProps
   };
 
@@ -4357,7 +4357,7 @@ Strict Visual, Anatomy, Safe-Zone & Coding Quality Rules:
    - Connect neck, torso, shoulder joints, upper/lower arms, and hands seamlessly — NO detached floating arms/hands and NO floating neck ovals above the shirt.
    - Draw hats/caps/turbans cleanly above the brow line so eyes are NEVER covered.
    - Draw eyebrows, eyes (white sclera + dark pupils), **moustache strictly ABOVE the upper lip** (never a red blob overlapping the moustache), and a clean distinct mouth (`smile`, `neutral`, `surprised 'O'`, `worried/sad`, `talking` lip-sync when `state.isSpeaking`).
-   - Monkeys: distinct fur body, tan belly, round ears, tan muzzle, animated curled tail, agile limbs — never draw a human body labeled monkey.
+   - Monkeys/Dogs/Cats/Lions/Cows/Robots: distinct authentic anatomy (fur/coat/metal, species ears/horns/whiskers, animated tail or chest LEDs) — never draw a human body labeled monkey/animal/robot. Support `state && state.overrideCharacter` when resolving the focal character if `CHARACTERS[state.overrideCharacter]` exists!
 4. **Strict 6-Layer Z-Order & Prop Accuracy:**
    - 1. Sky/wall gradient, moon/sun, clouds, stars -> 2. Distant scenery, haveli/trees (draw tree canopy fills cleanly with NO internal intersecting black circle strokes!) -> 3. Midground furniture (chair back, iron gate bars, wooden stool flush on floor, park bench, table back) -> 4. Characters (clip/hide lower legs behind foreground desk/ironing table when seated/standing behind!) -> 5. Foreground props (open vault with visible golden watch in 6:00 AM shot; real plants/flowerbeds with colorful flowers directly under Mali's water stream; ironing table with folded clothes & steaming iron for Dhobi; steaming tea cup anchored in Chowkidar's hand) -> 6. VFX, dynamically sized badges, and handle watermark.
 5. **Every `clip.sceneType` MUST have its own matching function in `SCENE_RENDERERS`** (NEVER use `Object.values(SCENE_RENDERERS)[0]` fallback).
@@ -4383,10 +4383,10 @@ def build_natural_plan_script_prompt(
     clean_story = strip_markdown_text(story_text)
     clean_instr = strip_markdown_text(instructions)
     lang_label = {
+        "english": "English",
         "hinglish": "Hinglish (Roman Hindi)",
         "hindi": "Hindi (Devanagari)",
-        "english": "English",
-    }.get(lang, "Hinglish (Roman Hindi)")
+    }.get(lang, "English")
 
     capped_dur = min(MAX_VIDEO_DURATION_SEC, max(5.0, float(target_duration))) if target_duration else None
     if eff_mode == "clone" and ref_duration_sec and ref_duration_sec > 0:
@@ -4394,7 +4394,7 @@ def build_natural_plan_script_prompt(
 
     # Realistic duration estimate from word count (~2.5 words/sec + pauses + riddle hold)
     word_count = len(clean_story.split())
-    has_riddle = any(k in clean_story.lower() for k in ("?", "kaun", "कौन", "1, 2", "comment", "guess", "batao", "बताओ"))
+    has_riddle = any(k in clean_story.lower() for k in ("?", "kaun", "कौन", "1, 2", "comment", "guess", "batao", "बताओ", "who is", "which one"))
     if not capped_dur and word_count > 0:
         est = word_count / 2.55 + (6.5 if has_riddle else 2.5) + min(6.0, max(1.0, word_count / 25.0))
         if word_count >= 75:
@@ -4405,11 +4405,18 @@ def build_natural_plan_script_prompt(
     else:
         capped_dur_hint = None
 
-    char_lock_block = ""
     if selected_characters:
         char_lock_block = (
-            "\nUSER-SELECTED LOCKED CHARACTERS (MUST include these exact characters, species, palettes, traits, and roles in `STORY_MODULE.CHARACTERS` and render them in the matching scenes!):\n"
+            "\nUSER-SELECTED PINNED CHARACTERS (MUST include these exact characters, species, palettes, traits, and roles in `STORY_MODULE.CHARACTERS` and render them in the matching scenes!):\n"
             + json.dumps(selected_characters, ensure_ascii=False, indent=2)
+        )
+    else:
+        char_lock_block = (
+            "\nAUTO-MATCH CHARACTER LIBRARY MODE (No pinned cast selected): "
+            "In Phase 1, pick distinct characters & profession outfits matching THIS exact story's setting "
+            "(e.g. Doctor in white coat+stethoscope, Nurse, Lawyer in black robe, Police Officer, Chef, Teacher, Engineer with hard hat, "
+            "Businessman in suit+tie, Farmer, Punjabi Man in turban+beard, Casual People, Grandfather/Grandmother, Kids, or true-anatomy Monkey/Dog/Cat/Lion/Cow/Bird/Ghost/Robot). "
+            "Never reuse an unrelated generic cast!"
         )
 
     pure_hindi_only = any(
@@ -4522,7 +4529,7 @@ def build_natural_followup_edit_prompt(
     selected_clip_id: str = "",
     playhead_sec: float | None = None,
     handle: str = "@zuppo.ai4",
-    lang: str = "hinglish",
+    lang: str = "english",
     selected_characters: list[dict[str, Any]] | None = None,
 ) -> tuple[str, str]:
     """Follow-Up Edit prompt: inspect hidden plan + STORY_MODULE and patch ONLY what user asked."""
@@ -4562,6 +4569,96 @@ USER'S NEW EDIT REQUEST (Hindi / Hinglish / English):
 
 Think through ONLY the requested changes in ===PLAN_START=== ... ===PLAN_END===, then output the complete updated `STORY_MODULE` in ===SCRIPT_START=== ... ===SCRIPT_END===."""
     return sys_p, user_msg
+
+
+def build_surgical_scene_repair_prompt(
+    plan_text: str,
+    broken_script: str,
+    failing_scene_types: list[str],
+    errors: list[str],
+    handle: str = "@zuppo.ai4",
+) -> tuple[str, str]:
+    """Surgical repair prompt: fix ONLY the 1-2 failing SCENE_RENDERERS functions without regenerating the whole video."""
+    extracted = parse_plan_and_script_output(f"===SCRIPT_START===\n{broken_script}\n===SCRIPT_END===")[1]
+    _, _, helpers_src = _extract_js_decl_span(extracted, "SCENE_HELPERS")
+    _, _, chars_src = _extract_js_decl_span(extracted, "CHARACTERS")
+    _, _, story_src = _extract_js_decl_span(extracted, "STORY")
+    _, all_renderers = parse_helpers_and_renderers_js(extracted)
+    broken_snippets = {
+        st: all_renderers.get(st, "// Missing or broken scene function")
+        for st in failing_scene_types
+    }
+    sys_p = f"""You are performing SURGICAL SINGLE-SCENE REPAIR on an existing Canvas 2D `STORY_MODULE`.
+Output PURE executable JavaScript ONLY inside ===SCRIPT_START=== ... ===SCRIPT_END=== returning ONLY the repaired `SCENE_RENDERERS` entries for the listed failing sceneType(s):
+===SCRIPT_START===
+const SCENE_RENDERERS = {{
+  // Fix ONLY the requested failing sceneType(s) cleanly. Keep all healthy scenes untouched!
+}};
+===SCRIPT_END===
+Rules:
+- Fix every syntax error, ReferenceError, blank/solid-color scene, or visual duplicate.
+- Every scene must be visually rich (sky/wall, distinct props/furniture, clean full-body characters anchored on y=415..458, no text outside x=18..342, handle={handle} watermark at y=602..624).
+- Reuse CHARACTERS, STORY, and SCENE_HELPERS already defined in scope (do NOT call undefined helpers, DOM APIs, fetch, or external URLs)."""
+
+    user_msg = f"""ERRORS DETECTED AT VERIFICATION STAGE:
+{chr(10).join('- ' + e for e in errors)}
+
+FAILING sceneType(s) TO REPAIR ({len(failing_scene_types)}):
+{json.dumps(failing_scene_types)}
+
+PREVIOUS BROKEN SNIPPET(S):
+{json.dumps(broken_snippets, ensure_ascii=False, indent=2)[:12000]}
+
+HIDDEN SCENE PLAN CONTEXT:
+{plan_text[:6000]}
+
+LOCKED CHARACTERS IN SCOPE:
+{chars_src[:4000]}
+
+LOCKED SCENE_HELPERS IN SCOPE:
+{helpers_src[:6000]}
+
+LOCKED STORY IN SCOPE:
+{story_src[:4000]}
+
+Output ONLY the fixed `const SCENE_RENDERERS = {{ ... }};` entries inside ===SCRIPT_START=== ... ===SCRIPT_END===."""
+    return sys_p, user_msg
+
+
+def isolate_broken_scene_in_module(
+    script_source: str,
+    broken_scene_types: list[str],
+    errors: list[str],
+) -> str:
+    """Wrap only irreparable failing sceneType(s) with an isolated visual recovery card so healthy scenes still play."""
+    if not broken_scene_types:
+        return script_source
+    recovery_entries = []
+    for idx, st in enumerate(broken_scene_types, start=1):
+        clean_st = re.sub(r"[^a-zA-Z0-9_$]", "", str(st))
+        if not clean_st:
+            continue
+        hue = (idx * 67) % 360
+        fn_body = (
+            f"  {clean_st}(ctx, lt, clipSrcDur, zoom, state) {{\n"
+            f"    const g = ctx.createLinearGradient(0, 0, 0, 420);\n"
+            f"    g.addColorStop(0, 'hsl({hue}, 55%, 22%)');\n"
+            f"    g.addColorStop(1, 'hsl({(hue + 40) % 360}, 45%, 14%)');\n"
+            f"    ctx.fillStyle = g; ctx.fillRect(0, 0, 360, 440);\n"
+            f"    ctx.fillStyle = '#1e293b'; ctx.fillRect(0, 415, 360, 225);\n"
+            f"    ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(180 + Math.sin(lt * 2) * 14, 150, 36, 0, Math.PI * 2); ctx.fill();\n"
+            f"    ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center';\n"
+            f"    ctx.fillText({json.dumps(clean_st.replace('_', ' ').title())}, 180, 235);\n"
+            f"    if (typeof SCENE_HELPERS !== 'undefined' && SCENE_HELPERS.drawWatermark) {{\n"
+            f"      SCENE_HELPERS.drawWatermark(ctx, (state && state.handle) || '@zuppo.ai4');\n"
+            f"    }}\n"
+            f"  }}"
+        )
+        recovery_entries.append(fn_body)
+    if not recovery_entries:
+        return script_source
+    batch_js = "const SCENE_RENDERERS = {\n" + ",\n".join(recovery_entries) + "\n};"
+    return merge_scene_renderers_into_story_module(script_source, batch_js)
 
 
 def build_natural_repair_prompt(
@@ -4959,7 +5056,7 @@ def build_sanitized_story_meta(
     extracted: dict[str, Any],
     *,
     run_id: str,
-    lang: str = "hinglish",
+    lang: str = "english",
     handle: str = "@zuppo.ai4",
     aspect_ratio: str = "9:16",
     target_duration: float | None = None,

@@ -443,18 +443,112 @@ html, body {
 }
 
 .left-rail {
-  width: 50px;
+  width: 66px;
   height: 100%;
   flex-shrink: 0;
   background: #090d16;
   border-right: 1px solid var(--border);
-  padding: 12px 6px 16px;
+  padding: 10px 5px 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   z-index: 60;
   overflow: visible;
+}
+
+.rail-sep {
+  width: 34px;
+  height: 1px;
+  background: rgba(148, 163, 184, 0.16);
+  margin: 2px 0;
+}
+
+.rail-shortcut-btn {
+  width: 56px;
+  padding: 6px 3px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: rgba(19, 25, 41, 0.72);
+  color: #94a3b8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.rail-shortcut-btn:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #f8fafc;
+  background: #131c31;
+}
+
+.rail-shortcut-btn.active {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(14, 116, 144, 0.25);
+  color: #38bdf8;
+}
+
+.rail-shortcut-btn .rail-ico {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.rail-shortcut-btn .rail-lbl {
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.detected-intent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.detected-intent-pill {
+  font-size: 10px;
+  font-weight: 800;
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  padding: 2px 8px;
+  border-radius: 99px;
+  letter-spacing: 0.02em;
+}
+
+.detected-intent-pill.is-edit {
+  color: #fde047;
+  background: rgba(250, 204, 21, 0.12);
+  border-color: rgba(250, 204, 21, 0.35);
+}
+
+.detected-intent-pill.is-clone {
+  color: #c4b5fd;
+  background: rgba(168, 85, 247, 0.14);
+  border-color: rgba(168, 85, 247, 0.38);
+}
+
+.detected-override-btn {
+  appearance: none;
+  background: transparent;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 99px;
+  cursor: pointer;
+}
+
+.detected-override-btn:hover {
+  border-color: var(--accent);
+  color: #fff;
 }
 
 .rail-btn {
@@ -1535,7 +1629,7 @@ iframe#previewFrame {
 }
 
 /* =========================================================================
-   CENTERED ANIMATED % CIRCULAR PROGRESS LOADER
+   MINIMAL BORDERLESS CENTER PROGRESS LOADER (CIRCLE + % + TEXT ONLY)
    ========================================================================= */
 .gen-progress-overlay {
   position: absolute;
@@ -1544,11 +1638,10 @@ iframe#previewFrame {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(6, 9, 15, 0.72);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(6, 9, 15, 0.38);
   opacity: 1;
-  transition: opacity 0.3s ease;
+  transition: opacity 0.28s ease;
+  pointer-events: auto;
 }
 
 .gen-progress-overlay.fading-out {
@@ -1556,39 +1649,25 @@ iframe#previewFrame {
   pointer-events: none;
 }
 
-.gen-progress-card {
-  width: min(310px, 86vw);
-  padding: 26px 22px 24px;
-  border-radius: 22px;
-  background: rgba(15, 23, 42, 0.88);
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 40px rgba(56, 189, 248, 0.14);
+.gen-progress-bare {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  border-radius: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 12px;
+  gap: 10px;
 }
 
 .gen-ring-wrap {
   position: relative;
-  width: 140px;
-  height: 140px;
+  width: 136px;
+  height: 136px;
   display: grid;
   place-items: center;
-}
-
-.gen-ring-halo {
-  position: absolute;
-  inset: 4px;
-  border-radius: 50%;
-  background: conic-gradient(from 0deg, rgba(56, 189, 248, 0.28), rgba(168, 85, 247, 0.28), rgba(250, 204, 21, 0.25), rgba(56, 189, 248, 0.28));
-  filter: blur(12px);
-  animation: genHaloSpin 3.4s linear infinite;
-}
-
-@keyframes genHaloSpin {
-  to { transform: rotate(360deg); }
 }
 
 .gen-ring-svg {
@@ -1598,12 +1677,12 @@ iframe#previewFrame {
 }
 
 .gen-ring-track {
-  stroke: rgba(148, 163, 184, 0.18);
+  stroke: rgba(148, 163, 184, 0.22);
 }
 
 .gen-ring-fill {
-  transition: stroke-dashoffset 0.25s cubic-bezier(0.22, 1, 0.36, 1);
-  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.45));
+  transition: stroke-dashoffset 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.55));
 }
 
 .gen-ring-pct {
@@ -1614,6 +1693,7 @@ iframe#previewFrame {
   letter-spacing: -0.02em;
   color: #f8fafc;
   font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
 }
 
 .gen-progress-title {
@@ -1621,14 +1701,31 @@ iframe#previewFrame {
   font-weight: 800;
   color: #f8fafc;
   letter-spacing: 0.01em;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
 }
 
 .gen-progress-sub {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #93c5fd;
-  line-height: 1.4;
-  min-height: 34px;
+  line-height: 1.35;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
+}
+
+.toast-retry-btn {
+  margin-left: 10px;
+  background: #2563eb;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.toast-retry-btn:hover {
+  background: #1d4ed8;
 }
 
 /* =========================================================================
@@ -1724,12 +1821,12 @@ iframe#previewFrame {
 }
 
 .char-tabs-bar {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
   background: #070b14;
   border: 1px solid rgba(148, 163, 184, 0.18);
-  padding: 4px;
+  padding: 5px;
   border-radius: 10px;
 }
 
@@ -1738,9 +1835,9 @@ iframe#previewFrame {
   background: transparent;
   border: 1px solid transparent;
   color: #94a3b8;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
-  padding: 7px 10px;
+  padding: 5px 10px;
   border-radius: 8px;
   cursor: pointer;
 }

@@ -2,7 +2,7 @@
 (function () {
     'use strict';
 
-    const HOST_ID = 'tm-chaku-kulhadi-zuppo-studio';
+    const HOST_ID = 'tm-zuppo-studio';
     const prevHost = document.getElementById(HOST_ID);
     if (prevHost) prevHost.remove();
 
@@ -218,10 +218,12 @@
     const safeTitleHtml = escapeHtml(STORY.title);
     const safeHandleHtml = escapeHtml(STORY.handle);
     const langSelHtml = `
-        <option value="hinglish" ${studioState.lang === 'hinglish' ? 'selected' : ''}>Hinglish (Roman)</option>
-        <option value="hindi" ${studioState.lang === 'hindi' ? 'selected' : ''}>Hindi (हिंदी)</option>
         <option value="english" ${studioState.lang === 'english' ? 'selected' : ''}>English</option>
+        <option value="hinglish" ${studioState.lang === 'hinglish' ? 'selected' : ''}>Hinglish (Roman)</option>
+        <option value="hindi" ${studioState.lang === 'hindi' ? 'selected' : ''}>Hindi (Devanagari)</option>
     `;
+    const clipCharOptionsHTML = `<option value="">Scene Default Cast</option>` +
+        Object.entries(CHARACTERS || {}).map(([ck, cv]) => `<option value="${escapeHtml(ck)}">${escapeHtml((cv && cv.name) || ck)}</option>`).join('');
 
     const aspectSelHtml = Object.entries(FORMAT_PRESETS)
         .map(([k, v]) => `<option value="${k}" ${studioState.aspectRatio === k ? 'selected' : ''}>${escapeHtml(v.label)}</option>`)
@@ -481,6 +483,10 @@
                             <div class="field">
                                 <label>Scene Visual</label>
                                 <select id="clipSceneTypeSel">${sceneTypeOptionsHTML}</select>
+                            </div>
+                            <div class="field full">
+                                <label>Character Swap (This Clip)</label>
+                                <select id="clipCharOverrideSel">${clipCharOptionsHTML}</select>
                             </div>
                             <div class="field">
                                 <label>Duration <span id="clipDurLbl">4.0s</span></label>
@@ -1308,11 +1314,21 @@
                 hasHat: Boolean(raw.hasHat || traits.includes('hat') || traits.includes('cap')),
                 hasBeard: Boolean(raw.hasBeard || traits.includes('beard')),
                 hasTurban: Boolean(raw.hasTurban || traits.includes('turban') || traits.includes('pagdi')),
-                hasSaree: Boolean(raw.hasSaree || traits.includes('saree')),
+                hasSaree: Boolean(raw.hasSaree || traits.includes('saree') || traits.includes('dupatta')),
                 hasHoodie: Boolean(raw.hasHoodie || traits.includes('hoodie')),
                 hasHeadband: Boolean(raw.hasHeadband || traits.includes('headband')),
                 hasHeadphones: Boolean(raw.hasHeadphones || traits.includes('headphones')),
-                hasLongHair: Boolean(raw.hasLongHair || traits.includes('longhair'))
+                hasLongHair: Boolean(raw.hasLongHair || traits.includes('long_hair') || traits.includes('longhair')),
+                hasSunglasses: Boolean(raw.hasSunglasses || traits.includes('sunglasses')),
+                hasDoctorCoat: Boolean(raw.hasDoctorCoat || traits.includes('doctor_coat')),
+                hasStethoscope: Boolean(raw.hasStethoscope || traits.includes('stethoscope')),
+                hasLawyerRobe: Boolean(raw.hasLawyerRobe || traits.includes('lawyer_robe')),
+                hasSafetyVest: Boolean(raw.hasSafetyVest || traits.includes('safety_vest')),
+                hasChefHat: Boolean(raw.hasChefHat || traits.includes('chef_hat')),
+                hasHardHat: Boolean(raw.hasHardHat || traits.includes('hard_hat')),
+                hasPoliceCap: Boolean(raw.hasPoliceCap || traits.includes('police_cap')),
+                hasNurseCap: Boolean(raw.hasNurseCap || traits.includes('nurse_cap')),
+                hasSuitTie: Boolean(raw.hasSuitTie || traits.includes('suit_tie') || traits.includes('tie'))
             };
         }
         function drawAnimal(ctx, idObj, opts, t = 0) {
@@ -1320,8 +1336,42 @@
             const sp = safeChar.species === 'human' ? 'monkey' : safeChar.species;
             const { x = 180, y = 450, facing = 1, scale = 1.0, pose = 'idle', emotion = 'happy', holdProp = null, sitting = false, seatedBehindDesk = false, deskTopY = 380 } = opts || {};
             if (sp === 'bird') { drawBird(ctx, x, y - 40, { scale, color: safeChar.top, flapSpeed: 10 }, t); return; }
+            if (sp === 'ghost') {
+                const floatY = Math.sin(t * 4) * 5;
+                ctx.save(); ctx.translate(x, y + floatY); ctx.scale(scale, scale);
+                ctx.fillStyle = safeChar.top === '#38bdf8' ? '#e2e8f0' : (safeChar.top || '#e2e8f0');
+                ctx.strokeStyle = safeChar.outline; ctx.lineWidth = 2.2;
+                ctx.beginPath(); ctx.arc(0, -82, 24, Math.PI, 0);
+                ctx.lineTo(24, -18); ctx.lineTo(12, -26); ctx.lineTo(0, -18); ctx.lineTo(-12, -26); ctx.lineTo(-24, -18);
+                ctx.closePath(); ctx.fill(); ctx.stroke();
+                ctx.fillStyle = '#090d16';
+                ctx.beginPath(); ctx.arc(-7, -82, 3.6, 0, Math.PI * 2); ctx.arc(7, -82, 3.6, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(0, -72, 5, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke();
+                ctx.restore();
+                return;
+            }
+            if (sp === 'robot') {
+                const robMetal = safeChar.top && safeChar.top !== '#38bdf8' ? safeChar.top : '#475569';
+                ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale);
+                ctx.strokeStyle = '#090d16'; ctx.lineWidth = 2.2;
+                ctx.fillStyle = '#334155'; ctx.fillRect(-10, -32, 7, 29); ctx.strokeRect(-10, -32, 7, 29);
+                ctx.fillRect(3, -32, 7, 29); ctx.strokeRect(3, -32, 7, 29);
+                ctx.fillStyle = robMetal; ctx.beginPath(); ctx.roundRect(-18, -82, 36, 50, 7); ctx.fill(); ctx.stroke();
+                ctx.fillStyle = '#38bdf8'; ctx.fillRect(-8, -70, 16, 12); ctx.strokeRect(-8, -70, 16, 12);
+                ctx.strokeStyle = '#64748b'; ctx.lineWidth = 4;
+                ctx.beginPath(); ctx.moveTo(-18, -72); ctx.lineTo(-28, -46); ctx.moveTo(18, -72); ctx.lineTo(28, -46); ctx.stroke();
+                ctx.strokeStyle = '#090d16'; ctx.lineWidth = 2.2;
+                ctx.beginPath(); ctx.moveTo(0, -118); ctx.lineTo(0, -130); ctx.stroke();
+                ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(0, -132, 3.5, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = robMetal; ctx.beginPath(); ctx.roundRect(-20, -118, 40, 34, 8); ctx.fill(); ctx.stroke();
+                ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.roundRect(-14, -110, 28, 15, 4); ctx.fill();
+                ctx.fillStyle = '#38bdf8';
+                ctx.beginPath(); ctx.arc(-6 + facing, -102, 3, 0, Math.PI * 2); ctx.arc(6 + facing, -102, 3, 0, Math.PI * 2); ctx.fill();
+                ctx.restore();
+                return;
+            }
             const outlineCol = safeChar.outline;
-            const furCol = safeChar.fur || safeChar.top || (sp === 'lion' ? '#d97706' : (sp === 'monkey' ? '#8c5327' : '#92400e'));
+            const furCol = safeChar.fur || safeChar.top || (sp === 'lion' ? '#d97706' : (sp === 'monkey' ? '#8c5327' : (sp === 'cow' ? '#f8fafc' : '#92400e')));
             const furLight = safeChar.belly || safeChar.skin || '#f1c294';
             const bodyW = sp === 'bear' ? 20 : 15;
             const headR = sp === 'bear' ? 21 : 19;
@@ -1493,6 +1543,19 @@
                 ctx.fillStyle = safeChar.apron || '#f8fafc'; ctx.fillRect(-bodyW * 0.72, -12, bodyW * 1.44, 30);
                 ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.4; ctx.strokeRect(-bodyW * 0.72, -12, bodyW * 1.44, 30);
             }
+            if (safeChar.hasDoctorCoat) {
+                ctx.fillStyle = '#f8fafc'; ctx.fillRect(-bodyW, -28, bodyW * 2, 56);
+                ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.4;
+                ctx.beginPath(); ctx.moveTo(0, -24); ctx.lineTo(0, 26); ctx.stroke();
+            }
+            if (safeChar.hasLawyerRobe) {
+                ctx.fillStyle = '#0f172a'; ctx.fillRect(-bodyW, -28, bodyW * 2, 56);
+                ctx.fillStyle = '#ffffff'; ctx.fillRect(-5, -26, 4, 14); ctx.fillRect(1, -26, 4, 14);
+            }
+            if (safeChar.hasSafetyVest) {
+                ctx.fillStyle = '#facc15'; ctx.fillRect(-bodyW + 2, -24, (bodyW - 2) * 2, 42);
+                ctx.fillStyle = '#e2e8f0'; ctx.fillRect(-bodyW + 2, -2, (bodyW - 2) * 2, 6);
+            }
             if (safeChar.hasSaree) {
                 ctx.fillStyle = safeChar.hem || '#facc15';
                 ctx.beginPath();
@@ -1517,10 +1580,15 @@
             } else {
                 ctx.fillStyle = '#f8fafc';
                 ctx.beginPath(); ctx.moveTo(-6, -27); ctx.lineTo(0, -19); ctx.lineTo(6, -27); ctx.closePath(); ctx.fill(); ctx.stroke();
-                if (safeChar.hasTie) {
+                if (safeChar.hasTie || safeChar.hasSuitTie) {
                     ctx.fillStyle = '#dc2626';
                     ctx.beginPath(); ctx.moveTo(-3, -19); ctx.lineTo(3, -19); ctx.lineTo(4, 2); ctx.lineTo(0, 8); ctx.lineTo(-4, 2); ctx.closePath(); ctx.fill(); ctx.stroke();
                 }
+            }
+            if (safeChar.hasStethoscope) {
+                ctx.strokeStyle = '#334155'; ctx.lineWidth = 2.2;
+                ctx.beginPath(); ctx.arc(0, -18, 10, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke();
+                ctx.fillStyle = '#94a3b8'; ctx.beginPath(); ctx.arc(9, -7, 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
             }
 
             // Connected shoulders, arms & hand palms
@@ -1618,6 +1686,21 @@
                 ctx.beginPath(); ctx.ellipse(-3, -headR - 3, 14, 7, -0.15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
                 ctx.beginPath(); ctx.ellipse(5, -headR - 4, 12, 6, 0.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
                 ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(0, -headR - 8, 3, 0, Math.PI * 2); ctx.fill();
+            } else if (safeChar.hasChefHat) {
+                ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.8;
+                ctx.fillRect(-15, -headR - 10, 30, 12); ctx.strokeRect(-15, -headR - 10, 30, 12);
+                ctx.beginPath(); ctx.arc(-8, -headR - 12, 9, 0, Math.PI * 2); ctx.arc(8, -headR - 12, 9, 0, Math.PI * 2); ctx.arc(0, -headR - 16, 10, 0, Math.PI * 2); ctx.fill();
+            } else if (safeChar.hasHardHat) {
+                ctx.fillStyle = '#facc15'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.8;
+                ctx.beginPath(); ctx.arc(0, -headR + 2, headR + 2, Math.PI, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+            } else if (safeChar.hasPoliceCap) {
+                ctx.fillStyle = '#78350f'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.8;
+                ctx.beginPath(); ctx.roundRect(-headR, -headR - 13, headR * 2, 14, 4); ctx.fill(); ctx.stroke();
+                ctx.fillStyle = '#0f172a'; ctx.fillRect(-headR - 2, -headR - 1, headR * 2 + 4, 4);
+            } else if (safeChar.hasNurseCap) {
+                ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.8;
+                ctx.fillRect(-13, -headR - 11, 26, 12); ctx.strokeRect(-13, -headR - 11, 26, 12);
+                ctx.fillStyle = '#ef4444'; ctx.fillRect(-2, -headR - 9, 4, 8); ctx.fillRect(-4, -headR - 7, 8, 4);
             } else if (safeChar.hasHat) {
                 ctx.fillStyle = '#92400e'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.8;
                 ctx.beginPath(); ctx.roundRect(-headR - 3, -headR - 1, headR * 2 + 6, 4.5, 2); ctx.fill(); ctx.stroke();
@@ -1658,7 +1741,11 @@
                 ctx.beginPath(); ctx.arc(-6.5 + gazeX, -2, pupR, 0, Math.PI * 2); ctx.arc(6.5 + gazeX, -2, pupR, 0, Math.PI * 2); ctx.fill();
             }
 
-            if (safeChar.hasGlasses) {
+            if (safeChar.hasSunglasses) {
+                ctx.fillStyle = '#090d16'; ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.5;
+                ctx.fillRect(-13 + gazeX, -6, 11, 7); ctx.strokeRect(-13 + gazeX, -6, 11, 7);
+                ctx.fillRect(2 + gazeX, -6, 11, 7); ctx.strokeRect(2 + gazeX, -6, 11, 7);
+            } else if (safeChar.hasGlasses) {
                 ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1.6;
                 ctx.fillStyle = 'rgba(186, 230, 253, 0.22)';
                 ctx.beginPath(); ctx.arc(-6.5 + gazeX, -2, 6.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -1861,6 +1948,7 @@
                             isSpeaking: Boolean(msg.isSpeaking),
                             mouthOpen: Boolean(msg.mouthOpen),
                             handle: msg.handle || '@zuppo.ai4',
+                            overrideCharacter: msg.overrideCharacter || '',
                             characters: (helpersObj && helpersObj.characters) || {}
                         };
                         if (stage2Renderers) {
@@ -1952,7 +2040,7 @@
         });
     }
 
-    function requestSandboxPreviewBitmap(sceneType, lt, clipSrcDur, zoom = 1.0, isSpeaking = false, mouthOpen = false, transOpts = null) {
+    function requestSandboxPreviewBitmap(sceneType, lt, clipSrcDur, zoom = 1.0, isSpeaking = false, mouthOpen = false, transOpts = null, overrideCharacter = '') {
         if (!sandboxReady || sandboxBroken || !sandboxIframe || !sandboxIframe.contentWindow) return;
         if (sandboxFrameInFlight) {
             if (performance.now() - sandboxInFlightSince < 1000) return;
@@ -1963,7 +2051,8 @@
         const reqId = ++sandboxReqCounter;
         const payload = {
             type: 'RENDER_FRAME', reqId, sceneType, lt, clipSrcDur, zoom, scale: 1,
-            isSpeaking, mouthOpen, handle: STORY.handle || '@zuppo.ai4'
+            isSpeaking, mouthOpen, handle: STORY.handle || '@zuppo.ai4',
+            overrideCharacter: overrideCharacter || ''
         };
         if (transOpts) {
             payload.prevScene = transOpts.prevScene;
@@ -1973,7 +2062,7 @@
         sandboxIframe.contentWindow.postMessage(payload, '*');
     }
 
-    function awaitSandboxFrameBitmap(sceneType, lt, clipSrcDur, zoom = 1.0, scale = 2, isSpeaking = false, mouthOpen = false, transOpts = null) {
+    function awaitSandboxFrameBitmap(sceneType, lt, clipSrcDur, zoom = 1.0, scale = 2, isSpeaking = false, mouthOpen = false, transOpts = null, overrideCharacter = '') {
         return new Promise(resolve => {
             if (!sandboxReady || sandboxBroken || !sandboxIframe || !sandboxIframe.contentWindow) return resolve(null);
             const reqId = ++sandboxReqCounter;
@@ -1984,7 +2073,8 @@
             });
             const payload = {
                 type: 'RENDER_FRAME', reqId, sceneType, lt, clipSrcDur, zoom, scale,
-                isSpeaking, mouthOpen, handle: STORY.handle || '@zuppo.ai4'
+                isSpeaking, mouthOpen, handle: STORY.handle || '@zuppo.ai4',
+                overrideCharacter: overrideCharacter || ''
             };
             if (transOpts) {
                 payload.prevScene = transOpts.prevScene;
@@ -2072,7 +2162,7 @@
         ctx.restore();
     }
 
-    function renderSceneByType(ctx, sceneType, lt, clipSrcDur, zoom = 1.0, overrideBmp = null, isSpeaking = false, mouthOpen = false) {
+    function renderSceneByType(ctx, sceneType, lt, clipSrcDur, zoom = 1.0, overrideBmp = null, isSpeaking = false, mouthOpen = false, overrideCharacter = '') {
         if (overrideBmp) {
             try {
                 ctx.drawImage(overrideBmp, 0, 0, 360, 640);
@@ -2084,7 +2174,7 @@
                 renderSceneStatusSlate(ctx, 'Scene Render Error', lastSandboxErrMsg || sceneType);
                 return;
             }
-            requestSandboxPreviewBitmap(sceneType, lt, clipSrcDur, zoom, isSpeaking, mouthOpen);
+            requestSandboxPreviewBitmap(sceneType, lt, clipSrcDur, zoom, isSpeaking, mouthOpen, null, overrideCharacter);
             if (sandboxHasFrame) {
                 try {
                     ctx.drawImage(sandboxStageCanvas, 0, 0, 360, 640);
@@ -2146,7 +2236,7 @@ __RENDER_SCENES_JS__
                     prevScene: { sceneType: info.prevClip.sceneType, lt: pEnd, clipSrcDur: pEnd, zoom: info.prevClip.zoom || 1.0 },
                     transType,
                     transFrac: frac
-                });
+                }, c.overrideCharacter || '');
                 if (sandboxHasFrame) {
                     try { ctx.drawImage(sandboxStageCanvas, 0, 0, 360, 640); return; } catch (e) {}
                 }
@@ -2178,7 +2268,7 @@ __RENDER_SCENES_JS__
             return;
         }
 
-        renderSceneByType(ctx, c.sceneType, localSrcTime, totalSrcEnd, c.zoom || 1.0, overrideBmp, isSpeaking, mouthOpen);
+        renderSceneByType(ctx, c.sceneType, localSrcTime, totalSrcEnd, c.zoom || 1.0, overrideBmp, isSpeaking, mouthOpen, c.overrideCharacter || '');
     }
 
     // =========================================================================
@@ -2680,6 +2770,7 @@ __RENDER_SCENES_JS__
         $('clipSpeedRange').value = spd;
         if ($('clipTitleInput')) $('clipTitleInput').value = clip.title || '';
         if ($('clipSceneTypeSel')) $('clipSceneTypeSel').value = clip.sceneType;
+        if ($('clipCharOverrideSel')) $('clipCharOverrideSel').value = clip.overrideCharacter || '';
         if ($('clipDurRange')) {
             $('clipDurRange').value = clip.srcDuration;
             $('clipDurLbl').textContent = `${Number(clip.srcDuration).toFixed(1)}s`;
@@ -2801,10 +2892,10 @@ __RENDER_SCENES_JS__
                         uid: nextUid('b'),
                         start: newStart,
                         end: Math.max(newStart + 0.4, newEnd),
-                        hinglish: 'Nayi subtitle line...',
-                        hindi: 'नई सबटाइटल लाइन...',
+                        hinglish: 'New subtitle line...',
+                        hindi: 'New subtitle line...',
                         english: 'New subtitle line...',
-                        customText: studioState.lang === 'hindi' ? 'नई सबटाइटल लाइन...' : 'Nayi subtitle line...'
+                        customText: 'New subtitle line...'
                     });
                     renderSubtitleLinesEditor();
                     renderInShotTimeline();
@@ -3200,7 +3291,7 @@ __RENDER_SCENES_JS__
                         transFrac: Math.max(0, Math.min(1, info.offsetInPlay / transDur))
                     }
                     : null;
-                sBmp = await awaitSandboxFrameBitmap(c.sceneType, localSrcTime, c.srcStart + c.srcDuration, c.zoom || 1.0, exportScale, isSpk, mOpen, transOpts);
+                sBmp = await awaitSandboxFrameBitmap(c.sceneType, localSrcTime, c.srcStart + c.srcDuration, c.zoom || 1.0, exportScale, isSpk, mOpen, transOpts, c.overrideCharacter || '');
             }
             try {
                 renderCompositeFrame(exportCtx, preset.width, preset.height, frameT, null, sBmp);
@@ -3493,6 +3584,16 @@ __RENDER_SCENES_JS__
         renderInShotTimeline();
         refreshNow();
     };
+    if ($('clipCharOverrideSel')) {
+        $('clipCharOverrideSel').onchange = e => {
+            const clip = getSelectedClip();
+            if (!clip) return;
+            clip.overrideCharacter = e.target.value || '';
+            cachedBlob = cachedQuality = null;
+            updateDownloadLabel();
+            refreshNow();
+        };
+    }
     $('clipDurRange').oninput = e => {
         const clip = getSelectedClip();
         if (!clip) return;
@@ -3812,10 +3913,10 @@ __RENDER_SCENES_JS__
             uid: nextUid('b'),
             start: startT,
             end: Math.max(startT + 0.4, endT),
-            hinglish: 'Nayi subtitle line...',
-            hindi: 'नई सबटाइटल लाइन...',
+            hinglish: 'New subtitle line...',
+            hindi: 'New subtitle line...',
             english: 'New subtitle line...',
-            customText: studioState.lang === 'hindi' ? 'नई सबटाइटल लाइन...' : 'Nayi subtitle line...'
+            customText: 'New subtitle line...'
         };
         STORY.beats.push(newBeat);
         STORY.beats.sort((a, b) => a.start - b.start);

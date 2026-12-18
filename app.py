@@ -49,11 +49,13 @@ from engine_builder import (
     build_natural_plan_script_prompt,
     build_natural_repair_prompt,
     build_sanitized_story_meta,
+    build_surgical_scene_repair_prompt,
     compile_runner_js,
     detect_story_instruction_conflict,
     generate_local_story_spec,
     inject_handle_and_clean_story_in_module,
     inspect_and_verify_story_module,
+    isolate_broken_scene_in_module,
     merge_scene_renderers_into_story_module,
     normalize_and_validate_spec,
     parse_imported_tampermonkey_userjs,
@@ -179,7 +181,7 @@ def _xor_bytes(data: bytes, key_material: bytes) -> bytes:
 def seal_oauth_cookie(tok_data: dict[str, Any]) -> str:
     raw = json.dumps(tok_data, separators=(",", ":")).encode("utf-8")
     masked = base64.urlsafe_b64encode(_xor_bytes(raw, get_secret_key())).decode("ascii")
-    return sign_token({"d": masked, "exp": int(time.time()) + 30 * 24 * 3600})
+    return sign_token({"d": masked, "exp": int(time.time()) + 90 * 24 * 3600})
 
 
 def unseal_oauth_cookie(cookie_val: str) -> Optional[dict[str, Any]]:
@@ -287,6 +289,10 @@ def _ensure_remote_hydrated() -> None:
         remote_acc = _remote_sync_get("zuppo_studio_access.json")
         if isinstance(remote_acc, dict):
             _atomic_write_json(ACCESS_FILE, remote_acc, keep_backup=True)
+    if not TOKENS_FILE.exists():
+        remote_tok = _remote_sync_get("zuppo_studio_tokens.json")
+        if isinstance(remote_tok, dict):
+            _atomic_write_json(TOKENS_FILE, remote_tok, keep_backup=True)
 
 
 def _atomic_write_json(path: Path, data: Any, keep_backup: bool = False) -> None:
@@ -328,17 +334,22 @@ def save_config(cfg: dict[str, Any]) -> None:
 
 def load_tokens_store() -> dict[str, Any]:
     with _STORE_LOCK:
-        if not TOKENS_FILE.exists():
-            return {}
-        try:
-            data = json.loads(TOKENS_FILE.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except Exception:
-            return {}
+        _ensure_remote_hydrated()
+        for cand in (TOKENS_FILE, TOKENS_FILE.with_name(f"{TOKENS_FILE.name}.bak")):
+            if not cand.exists():
+                continue
+            try:
+                data = json.loads(cand.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                continue
+        return {}
 
 
 def save_tokens_store(store: dict[str, Any]) -> None:
-    _atomic_write_json(TOKENS_FILE, store)
+    _atomic_write_json(TOKENS_FILE, store, keep_backup=True)
+    _remote_sync_set("zuppo_studio_tokens.json", store)
 
 
 def load_access_store() -> dict[str, Any]:
@@ -643,7 +654,7 @@ def require_admin(request: Request) -> dict[str, Any]:
 
 
 def set_session_cookie(resp: Response, user: dict[str, Any], secure: bool = False) -> None:
-    max_age_sec = 30 * 24 * 3600
+    max_age_sec = 90 * 24 * 3600
     payload = {
         "sid": user["sid"],
         "email": user["email"],
@@ -678,7 +689,7 @@ def maybe_update_oauth_cookie(
             httponly=True,
             samesite="lax",
             secure=is_https_request(request),
-            max_age=30 * 24 * 3600,
+            max_age=90 * 24 * 3600,
             path="/",
         )
 
@@ -1056,15 +1067,16 @@ class GenerateVideoReq(BaseModel):
     prompt: str = Field("", max_length=12000)
     provider: str = "gemini"
     model: Optional[str] = None
-    lang: str = "hinglish"
+    lang: str = "english"
     aspect_ratio: str = "9:16"
     target_duration: Optional[float] = None
     handle: str = "@zuppo.ai4"
     use_base_template: bool = False
     reference_ids: list[str] = Field(default_factory=list)
     selected_characters: list[dict[str, Any]] = Field(default_factory=list)
-    mode: str = "new"
+    mode: str = "auto"
     active_run_id: Optional[str] = None
+    resume_run_id: Optional[str] = None
     selected_clip_id: str = ""
     playhead_sec: Optional[float] = None
 
@@ -1191,14 +1203,16 @@ async def api_auth_status(request: Request, response: Response = None):
     user = get_current_user(request)
     needs_google_reauth = False
     if user:
+        if response is not None:
+            set_session_cookie(response, user, secure=is_https_request(request))
         tok_rec = get_user_oauth_tokens(user)
         if tok_rec and "generative-language" in (tok_rec.get("scope") or ""):
-            if tok_rec.get("expires_at", 0) <= time.time() + 120:
+            if tok_rec.get("expires_at", 0) <= time.time() + 180:
                 if tok_rec.get("refresh_token"):
                     ref = await refresh_google_access_token(user["sid"], tok_rec, user=user)
                     if ref:
                         maybe_update_oauth_cookie(response, user, request)
-                    elif not os.environ.get("GEMINI_API_KEY", "").strip():
+                    elif user.get("_oauth_revoked") and not os.environ.get("GEMINI_API_KEY", "").strip():
                         needs_google_reauth = True
                 elif not os.environ.get("GEMINI_API_KEY", "").strip():
                     needs_google_reauth = True
@@ -1240,21 +1254,18 @@ async def api_google_oauth_login(
     gemini_enabled = os.environ.get("GOOGLE_ENABLE_GEMINI_OAUTH", "0").strip().lower() in {"1", "true", "yes"}
     want_gemini_scope = bool(include_gemini) and gemini_enabled
     state = secrets.token_urlsafe(24)
+    prev_tok = unseal_oauth_cookie(request.cookies.get(OAUTH_TOKEN_COOKIE) or "") or {}
+    needs_consent = bool(reconsent) or (want_gemini_scope and not bool(prev_tok.get("refresh_token")))
     auth_params: dict[str, str] = {
         "client_id": cid,
         "redirect_uri": redirect_uri,
         "response_type": "code",
         "scope": get_google_scopes(include_gemini=want_gemini_scope),
         "include_granted_scopes": "true",
+        "access_type": "offline",
+        "prompt": "consent select_account" if needs_consent else "select_account",
         "state": state,
     }
-    if want_gemini_scope:
-        prev_tok = unseal_oauth_cookie(request.cookies.get(OAUTH_TOKEN_COOKIE) or "") or {}
-        needs_consent = bool(reconsent) or not bool(prev_tok.get("refresh_token"))
-        auth_params["access_type"] = "offline"
-        auth_params["prompt"] = "consent select_account" if needs_consent else "select_account"
-    else:
-        auth_params["prompt"] = "select_account"
 
     params = urllib.parse.urlencode(auth_params)
     auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
@@ -1340,7 +1351,7 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
     resp.delete_cookie(OAUTH_STATE_COOKIE, path="/", secure=is_https, samesite="lax")
     resp.delete_cookie(ACCESS_GATE_COOKIE, path="/", secure=is_https, samesite="lax")
 
-    if "generative-language" in granted_scope and access_token:
+    if access_token:
         store = load_tokens_store()
         prev_tok = unseal_oauth_cookie(request.cookies.get(OAUTH_TOKEN_COOKIE) or "") or store.get(email_key) or {}
         tok_record = {
@@ -1348,7 +1359,7 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
             "access_token": access_token,
             "refresh_token": refresh_token or prev_tok.get("refresh_token", ""),
             "expires_at": int(time.time()) + expires_in - 60,
-            "scope": granted_scope,
+            "scope": granted_scope or prev_tok.get("scope", ""),
         }
         store[sid] = tok_record
         store[email_key] = tok_record
@@ -1359,7 +1370,7 @@ async def api_google_oauth_callback(request: Request, code: str = "", state: str
             httponly=True,
             samesite="lax",
             secure=is_https,
-            max_age=30 * 24 * 3600,
+            max_age=90 * 24 * 3600,
             path="/",
         )
     else:
@@ -1505,7 +1516,7 @@ async def api_verify_access_pass(
         "email": email,
         "code": code_norm,
         "pass_snap": pass_snap,
-        "exp": int(time.time()) + 30 * 24 * 3600,
+        "exp": int(time.time()) + 90 * 24 * 3600,
     })
     vault_cookie = sign_token({
         "email": email,
@@ -1519,7 +1530,7 @@ async def api_verify_access_pass(
         httponly=True,
         samesite="lax",
         secure=is_https,
-        max_age=30 * 24 * 3600,
+        max_age=90 * 24 * 3600,
         path="/",
     )
     response.set_cookie(
@@ -2615,62 +2626,73 @@ async def refresh_google_access_token(
     cid, csec, _ = get_google_oauth_creds()
     if not cid or not csec:
         return None
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(
-            "https://oauth2.googleapis.com/token",
-            data={
-                "client_id": cid,
-                "client_secret": csec,
-                "refresh_token": tok["refresh_token"],
-                "grant_type": "refresh_token",
-            },
-        )
-        if resp.status_code != 200:
-            # Clear dead refresh token if Google revoked/expired it so next login triggers consent
-            if resp.status_code in {400, 401}:
-                tok["refresh_token"] = ""
-                store[sid] = tok
-                if email_key:
-                    store[email_key] = tok
-                save_tokens_store(store)
-            return None
-        data = resp.json()
-        tok["access_token"] = data["access_token"]
-        tok["expires_at"] = int(time.time()) + int(data.get("expires_in") or 3500) - 60
-        if data.get("refresh_token"):
-            tok["refresh_token"] = data["refresh_token"]
-        store[sid] = tok
-        if email_key:
-            store[email_key] = tok
-        save_tokens_store(store)
-        if user is not None:
-            user["_updated_oauth_tok"] = tok
-            user["_cookie_tok"] = tok
-        return tok["access_token"]
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "client_id": cid,
+                    "client_secret": csec,
+                    "refresh_token": tok["refresh_token"],
+                    "grant_type": "refresh_token",
+                },
+            )
+    except Exception:
+        # Network blip/cold-start: keep refresh_token intact!
+        return None
+    if resp.status_code != 200:
+        err_low = (resp.text or "").lower()
+        # Clear dead refresh token ONLY when Google explicitly reports permanent revocation (invalid_grant)
+        if resp.status_code in {400, 401} and "invalid_grant" in err_low:
+            tok["refresh_token"] = ""
+            store[sid] = tok
+            if email_key:
+                store[email_key] = tok
+            save_tokens_store(store)
+            if user is not None:
+                user["_oauth_revoked"] = True
+        return None
+    data = resp.json()
+    tok["access_token"] = data["access_token"]
+    tok["expires_at"] = int(time.time()) + int(data.get("expires_in") or 3500) - 60
+    if data.get("refresh_token"):
+        tok["refresh_token"] = data["refresh_token"]
+    store[sid] = tok
+    if email_key:
+        store[email_key] = tok
+    save_tokens_store(store)
+    if user is not None:
+        user["_oauth_revoked"] = False
+        user["_updated_oauth_tok"] = tok
+        user["_cookie_tok"] = tok
+    return tok["access_token"]
+
+
+_LIST_MODELS_CACHE: dict[str, tuple[float, list[str]]] = {}
+_GEMINI_RETRY_DELAYS: tuple[float, ...] = (1.5, 3.5, 7.0)
 
 
 async def _list_available_gemini_models(
     client: httpx.AsyncClient,
     api_key: str,
     headers: dict[str, str],
+    force_refresh: bool = False,
 ) -> list[str]:
+    cache_id = hashlib.sha256((api_key or headers.get("Authorization", "") or "anon").encode("utf-8")).hexdigest()[:16]
+    now = time.time()
+    cached = _LIST_MODELS_CACHE.get(cache_id)
+    if not force_refresh and cached and (now - cached[0]) < 300.0 and cached[1]:
+        return list(cached[1])
     try:
         r = await client.get(
             "https://generativelanguage.googleapis.com/v1beta/models",
             params={"key": api_key} if api_key else None,
             headers=None if api_key else headers,
+            timeout=20.0,
         )
         if r.status_code != 200:
-            return []
+            return list(cached[1]) if cached else []
         models = r.json().get("models", [])
-        usable_raw = [
-            m.get("name", "").replace("models/", "")
-            for m in models
-            if "generateContent" in (m.get("supportedGenerationMethods") or [])
-            and "gemini" in (m.get("name") or "").lower()
-            and "embedding" not in (m.get("name") or "").lower()
-            and "tts" not in (m.get("name") or "").lower()
-        ]
         usable = [
             m.get("name", "").replace("models/", "")
             for m in models
@@ -2685,11 +2707,11 @@ async def _list_available_gemini_models(
             "gemini-3.5-flash-lite",
             "gemini-3.5-pro",
             "gemini-3.8-flash",
+            "gemini-3-flash-preview",
+            "gemini-3-pro-preview",
             "gemini-2.5-flash",
             "gemini-2.5-pro",
             "gemini-2.5-flash-lite",
-            "gemini-3-flash-preview",
-            "gemini-3-pro-preview",
             "gemini-2.0-flash",
         ]
         ordered = [p for p in preferred if p in usable]
@@ -2699,9 +2721,11 @@ async def _list_available_gemini_models(
         for u in usable:
             if u not in ordered:
                 ordered.append(u)
+        if ordered:
+            _LIST_MODELS_CACHE[cache_id] = (now, ordered)
         return ordered
     except Exception:
-        return []
+        return list(cached[1]) if cached else []
 
 
 def _adapt_gemini_payload_for_retry(payload: dict[str, Any], err_text: str) -> dict[str, Any]:
@@ -2725,6 +2749,29 @@ def _adapt_gemini_payload_for_retry(payload: dict[str, Any], err_text: str) -> d
                 parts = clone["contents"][0].setdefault("parts", [])
                 parts.insert(0, {"text": sys_txt + "\n\n"})
     return clone
+
+
+def _is_transient_gemini_error(status_code: int, err_text: str) -> bool:
+    if status_code in {429, 500, 502, 503, 504}:
+        return True
+    low = (err_text or "").lower()
+    return any(
+        k in low
+        for k in ("overloaded", "busy", "high demand", "resource_exhausted", "unavailable", "deadline_exceeded", "try again")
+    )
+
+
+def _retry_after_delay(resp: Optional[httpx.Response], attempt_idx: int) -> float:
+    base_d = _GEMINI_RETRY_DELAYS[min(attempt_idx, len(_GEMINI_RETRY_DELAYS) - 1)]
+    if resp is not None:
+        ra = (resp.headers.get("retry-after") or "").strip()
+        if ra:
+            try:
+                return max(0.05, min(15.0, float(ra)))
+            except Exception:
+                pass
+    jitter = (secrets.randbelow(45) / 100.0) if base_d >= 0.4 else 0.0
+    return base_d + jitter
 
 
 async def _call_gemini_raw(
@@ -2753,42 +2800,77 @@ async def _call_gemini_raw(
 
     requested_model = normalize_gemini_model_name(use_model)
 
-    async with httpx.AsyncClient(timeout=180.0) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=15.0)) as client:
         last_resp: Optional[httpx.Response] = None
+        last_exc: Optional[Exception] = None
         last_live_models: list[str] = []
+        transient_exhausted = False
 
+        async def _post_with_retries(target_model: str, *, api_key: str = "", headers: Optional[dict[str, str]] = None, max_attempts: int = 3) -> Optional[httpx.Response]:
+            nonlocal last_resp, last_exc, transient_exhausted
+            ep = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
+            params = {"key": api_key} if api_key else None
+            for att in range(max_attempts):
+                try:
+                    resp = await client.post(ep, params=params, headers=headers, json=payload)
+                    last_resp = resp
+                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    last_exc = exc
+                    transient_exhausted = True
+                    if att + 1 < max_attempts:
+                        await asyncio.sleep(_retry_after_delay(None, att))
+                        continue
+                    return None
+
+                if resp.status_code == 200:
+                    return resp
+
+                err_low = (resp.text or "").lower()
+                if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "maxoutputtokens", "systeminstruction", "developer instruction", "thinking", "thinkingbudget", "includethoughts")):
+                    adapted = _adapt_gemini_payload_for_retry(payload, resp.text)
+                    try:
+                        resp2 = await client.post(ep, params=params, headers=headers, json=adapted)
+                        last_resp = resp2
+                        if resp2.status_code == 200:
+                            return resp2
+                        resp = resp2
+                    except (httpx.TimeoutException, httpx.TransportError) as exc:
+                        last_exc = exc
+                        transient_exhausted = True
+                        return None
+
+                if _is_transient_gemini_error(resp.status_code, resp.text):
+                    transient_exhausted = True
+                    if att + 1 < max_attempts:
+                        await asyncio.sleep(_retry_after_delay(resp, att))
+                        continue
+                    return resp
+                return resp
+            return last_resp
+
+        # 1. Try Primary Model across API keys with backoff + jitter
         for api_key in keys_to_try:
-            ep = f"https://generativelanguage.googleapis.com/v1beta/models/{requested_model}:generateContent"
-            resp = await client.post(ep, params={"key": api_key}, json=payload)
-            last_resp = resp
-            if resp.status_code == 200:
+            resp = await _post_with_retries(requested_model, api_key=api_key, max_attempts=len(_GEMINI_RETRY_DELAYS))
+            if resp is not None and resp.status_code == 200:
                 return resp.json(), requested_model
+            if resp is not None:
+                err_low = (resp.text or "").lower()
+                if resp.status_code == 404 or (resp.status_code == 400 and any(k in err_low for k in ("not found", "is not supported", "unknown model", "invalid model"))):
+                    last_live_models = await _list_available_gemini_models(client, api_key, {})
+                    models_note = f" | Active ListModels on key: {', '.join(last_live_models[:12])}" if last_live_models else ""
+                    raise HTTPException(
+                        status_code=resp.status_code,
+                        detail=f"Gemini API ({requested_model}) HTTP {resp.status_code}: {resp.text[:260]}{models_note}",
+                    )
+                if resp.status_code == 401 or (resp.status_code == 403 and "api key" in err_low):
+                    _mark_key_cooldown(api_key, 60.0)
+                    continue
+                if _is_transient_gemini_error(resp.status_code, resp.text):
+                    _mark_key_cooldown(api_key, 45.0)
+                    continue
 
-            err_low = (resp.text or "").lower()
-            if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "maxoutputtokens", "systeminstruction", "developer instruction", "thinking", "thinkingbudget", "includethoughts")):
-                adapted = _adapt_gemini_payload_for_retry(payload, resp.text)
-                resp2 = await client.post(ep, params={"key": api_key}, json=adapted)
-                last_resp = resp2
-                if resp2.status_code == 200:
-                    return resp2.json(), requested_model
-
-            if resp.status_code == 404 or (resp.status_code == 400 and any(k in err_low for k in ("not found", "is not supported", "unknown model", "invalid model"))):
-                last_live_models = await _list_available_gemini_models(client, api_key, {})
-                models_note = f" | Active ListModels on key: {', '.join(last_live_models[:12])}" if last_live_models else ""
-                raise HTTPException(
-                    status_code=resp.status_code,
-                    detail=f"Gemini API ({requested_model}) HTTP {resp.status_code}: {resp.text[:260]}{models_note}",
-                )
-
-            if resp.status_code == 401 or (resp.status_code == 403 and "api key" in err_low):
-                _mark_key_cooldown(api_key, 60.0)
-                continue
-
-            if resp.status_code in {429, 500, 503}:
-                _mark_key_cooldown(api_key, 60.0)
-                await asyncio.sleep(0.15)
-                continue
-
+        # 2. Try Google OAuth Bearer if configured
+        oauth_headers: Optional[dict[str, str]] = None
         if oauth_token:
             tok_rec = get_user_oauth_tokens(user) or {}
             if "generative-language" in (tok_rec.get("scope") or ""):
@@ -2797,25 +2879,49 @@ async def _call_gemini_raw(
                     if refreshed:
                         oauth_token = refreshed
                 _, _, gcp_proj = get_google_oauth_creds()
-                headers = {"Authorization": f"Bearer {oauth_token}"}
+                oauth_headers = {"Authorization": f"Bearer {oauth_token}"}
                 if gcp_proj:
-                    headers["x-goog-user-project"] = gcp_proj
-                ep = f"https://generativelanguage.googleapis.com/v1beta/models/{requested_model}:generateContent"
-                resp = await client.post(ep, headers=headers, json=payload)
-                last_resp = resp
-                if resp.status_code == 200:
+                    oauth_headers["x-goog-user-project"] = gcp_proj
+                resp = await _post_with_retries(requested_model, headers=oauth_headers, max_attempts=2)
+                if resp is not None and resp.status_code == 200:
                     return resp.json(), requested_model
-                err_low = (resp.text or "").lower()
-                if resp.status_code == 404 or (resp.status_code == 400 and any(k in err_low for k in ("not found", "is not supported", "unknown model", "invalid model"))):
-                    last_live_models = await _list_available_gemini_models(client, "", headers)
-                    models_note = f" | Active ListModels on OAuth: {', '.join(last_live_models[:12])}" if last_live_models else ""
-                    raise HTTPException(
-                        status_code=resp.status_code,
-                        detail=f"Gemini API ({requested_model}) HTTP {resp.status_code}: {resp.text[:260]}{models_note}",
-                    )
+                if resp is not None:
+                    err_low = (resp.text or "").lower()
+                    if resp.status_code == 404 or (resp.status_code == 400 and any(k in err_low for k in ("not found", "is not supported", "unknown model", "invalid model"))):
+                        last_live_models = await _list_available_gemini_models(client, "", oauth_headers)
+                        models_note = f" | Active ListModels on OAuth: {', '.join(last_live_models[:12])}" if last_live_models else ""
+                        raise HTTPException(
+                            status_code=resp.status_code,
+                            detail=f"Gemini API ({requested_model}) HTTP {resp.status_code}: {resp.text[:260]}{models_note}",
+                        )
 
-        err_txt = last_resp.text[:350] if last_resp is not None else "No active Gemini key"
-        err_code = last_resp.status_code if last_resp is not None else 502
+        # 3. Seamless healthy backup model failover ONLY when primary model hit transient overload / busy / timeout!
+        if transient_exhausted and (keys_to_try or oauth_headers):
+            first_key = keys_to_try[0] if keys_to_try else ""
+            if not last_live_models:
+                last_live_models = await _list_available_gemini_models(client, first_key, oauth_headers or {})
+            default_backups = ["gemini-3.5-flash-lite", "gemini-3.5-pro", "gemini-3-flash-preview", "gemini-2.5-flash"]
+            backup_queue: list[str] = []
+            for m in (last_live_models + default_backups):
+                if m and m != requested_model and m not in backup_queue:
+                    backup_queue.append(m)
+            for backup_model in backup_queue[:4]:
+                if keys_to_try:
+                    for api_key in keys_to_try:
+                        b_resp = await _post_with_retries(backup_model, api_key=api_key, max_attempts=2)
+                        if b_resp is not None and b_resp.status_code == 200:
+                            if user is not None:
+                                user["_backup_notice"] = f"Primary model ({requested_model}) busy — completed with backup model ({backup_model})"
+                            return b_resp.json(), backup_model
+                elif oauth_headers:
+                    b_resp = await _post_with_retries(backup_model, headers=oauth_headers, max_attempts=1)
+                    if b_resp is not None and b_resp.status_code == 200:
+                        if user is not None:
+                            user["_backup_notice"] = f"Primary model ({requested_model}) busy — completed with backup model ({backup_model})"
+                        return b_resp.json(), backup_model
+
+        err_txt = last_resp.text[:350] if last_resp is not None else (str(last_exc) or "No active Gemini key")
+        err_code = last_resp.status_code if last_resp is not None else 503
         models_note = f" | Active ListModels: {', '.join(last_live_models[:12])}" if last_live_models else ""
         raise HTTPException(status_code=err_code, detail=f"Gemini API ({requested_model}) HTTP {err_code}: {err_txt}{models_note}")
 
@@ -3715,7 +3821,8 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
         const stateArg = {{
           isSpeaking: Boolean(msg.isSpeaking),
           mouthOpen: Boolean(msg.mouthOpen),
-          handle: msg.handle || defaultHandle
+          handle: msg.handle || defaultHandle,
+          overrideCharacter: msg.overrideCharacter || ''
         }};
         if (msg.prevScene && msg.transType && msg.transType !== 'cut' && typeof msg.transFrac === 'number' && msg.transFrac < 1) {{
           if (prevCanvas.width !== cw || prevCanvas.height !== ch) {{ prevCanvas.width = cw; prevCanvas.height = ch; }}
@@ -3795,6 +3902,75 @@ def _build_story_module_from_local_spec(spec: dict[str, Any]) -> str:
     )
 
 
+def _detect_generation_mode(
+    req_mode: str,
+    story_txt: str,
+    prompt_txt: str,
+    reference_ids: list[str],
+    active_run_id: Optional[str],
+) -> str:
+    """Resolve user generation intent automatically unless explicitly overridden."""
+    explicit = str(req_mode or "auto").strip().lower()
+    if explicit in {"new", "edit", "clone"}:
+        return explicit
+
+    low_p = (prompt_txt or "").lower()
+    has_ref = bool(reference_ids)
+    clone_kw = any(k in low_p for k in ("clone this", "clone video", "remake video", "match attached", "exact same video", "copy this video"))
+    if has_ref or clone_kw:
+        return "clone"
+
+    if active_run_id:
+        edit_kw = any(
+            k in low_p
+            for k in (
+                "change scene", "in scene", "scene 1", "scene 2", "scene 3", "scene 4", "scene 5",
+                "scene 6", "scene 7", "scene 8", "clip ", "replace", "swap", "make it faster", "make it slower",
+                "speed up", "slow down", "add rain", "fix text", "change background", "subtitle", "yellow box",
+                "remove ", "give him", "give her", "put a ", "change character", "make him", "make her",
+            )
+        )
+        new_kw = any(k in low_p for k in ("new story", "new video", "brand new", "create a story", "different story", "start over"))
+        if new_kw:
+            return "new"
+        if edit_kw:
+            return "edit"
+        if not (story_txt or "").strip() and len(low_p) > 0 and len(low_p) <= 180:
+            return "edit"
+    return "new"
+
+
+def _save_generation_checkpoint(
+    run_id: str,
+    owner_email: str,
+    payload: dict[str, Any],
+) -> None:
+    rdir = PROJECTS_DIR / run_id
+    rdir.mkdir(parents=True, exist_ok=True)
+    cp = {
+        "run_id": run_id,
+        "owner": (owner_email or "").strip().lower(),
+        **payload,
+        "saved_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    _atomic_write_json(rdir / "checkpoint.json", cp)
+
+
+def _load_generation_checkpoint(run_id: str, owner_email: str) -> dict[str, Any]:
+    rdir = safe_run_dir(run_id)
+    cp_file = rdir / "checkpoint.json"
+    if not cp_file.exists():
+        raise HTTPException(status_code=404, detail="Saved checkpoint not found for this job.")
+    try:
+        cp = json.loads(cp_file.read_text(encoding="utf-8"))
+    except Exception:
+        raise HTTPException(status_code=404, detail="Checkpoint metadata corrupted.")
+    caller = (owner_email or "").strip().lower()
+    if not caller or str(cp.get("owner") or "").strip().lower() != caller:
+        raise HTTPException(status_code=403, detail="Access denied for checkpoint.")
+    return cp
+
+
 async def _run_studio_generate_pipeline(
     req: GenerateVideoReq,
     request: Request,
@@ -3802,16 +3978,25 @@ async def _run_studio_generate_pipeline(
     response: Optional[Response] = None,
     progress_cb=None,
 ) -> dict[str, Any]:
+    user.pop("_backup_notice", None)
+
     async def _emit(pct: int, stage: str, message: str):
         if progress_cb is not None:
             await progress_cb({"pct": pct, "stage": stage, "message": message})
 
     check_user_generation_quota(user)
-    run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    is_resuming = bool(req.resume_run_id)
+    run_id = (
+        re.sub(r"[^a-zA-Z0-9_-]", "", str(req.resume_run_id))
+        if is_resuming
+        else f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    )
     handle = (req.handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
-    lang = req.lang if req.lang in {"hinglish", "hindi", "english"} else "hinglish"
+    lang = req.lang if req.lang in {"english", "hinglish", "hindi"} else "english"
     aspect_ratio = req.aspect_ratio if req.aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else "9:16"
-    mode = req.mode if req.mode in {"new", "edit", "clone"} else "new"
+    story_txt_raw = strip_markdown_text(req.story)
+    instr_txt_raw = strip_markdown_text(req.prompt)
+    mode = _detect_generation_mode(req.mode, story_txt_raw, instr_txt_raw, req.reference_ids, req.active_run_id)
     sel_chars = [c for c in (req.selected_characters or []) if isinstance(c, dict)]
 
     clamped_target_dur: Optional[float] = (
@@ -3820,6 +4005,7 @@ async def _run_studio_generate_pipeline(
         else None
     )
     conflict_warning = ""
+    validation_warnings: list[str] = []
     ref_audio_path: Optional[Path] = None
     prev_audio_path: Optional[Path] = None
 
@@ -3831,7 +4017,7 @@ async def _run_studio_generate_pipeline(
     provider_used = req.provider
     model_used = req.model or ""
 
-    await _emit(8, "plan", "Reading story & planning scenes...")
+    await _emit(8, "plan", "Planning scenes...")
 
     if req.use_base_template:
         spec = json.loads(json.dumps(BASE_STORY_SPEC))
@@ -3851,22 +4037,23 @@ async def _run_studio_generate_pipeline(
         provider_used = "base-template"
         model_used = "tampermonkey-v40"
     else:
-        story_txt = strip_markdown_text(req.story)
-        instr_txt = strip_markdown_text(req.prompt)
-        if mode == "edit" and not req.active_run_id:
-            raise HTTPException(status_code=400, detail="Generate or load a video first before using Edit Current mode.")
-        if mode != "edit" and len(story_txt) < 4 and len(instr_txt) < 4 and not req.reference_ids:
-            raise HTTPException(status_code=400, detail="Please paste your story or explain video instructions / upload reference media.")
-        if mode == "edit" and len(instr_txt) < 3 and len(story_txt) < 3:
-            raise HTTPException(status_code=400, detail="Type your follow-up fix instruction in the prompt box (e.g., 'Scene 2 ka background village kar do').")
+        story_txt = story_txt_raw
+        instr_txt = instr_txt_raw
+        if not is_resuming:
+            if mode == "edit" and not req.active_run_id:
+                raise HTTPException(status_code=400, detail="Generate or load a video first before editing an active video.")
+            if mode != "edit" and len(story_txt) < 4 and len(instr_txt) < 4 and not req.reference_ids:
+                raise HTTPException(status_code=400, detail="Please enter a story or instruction, or attach reference media.")
+            if mode == "edit" and len(instr_txt) < 3 and len(story_txt) < 3:
+                raise HTTPException(status_code=400, detail="Enter your edit instruction (for example, 'Change Scene 2 background to a sunny park').")
         if req.provider not in MODEL_CATALOG:
-            raise HTTPException(status_code=400, detail="Model config error: select a supported AI model.")
+            raise HTTPException(status_code=400, detail="Model configuration error: select a supported AI model.")
 
-        if mode == "new":
+        if mode == "new" and not is_resuming:
             conflict_warning = detect_story_instruction_conflict(story_txt, instr_txt)
 
-        if req.provider == "zuppo_local" and not req.reference_ids and mode != "edit":
-            await _emit(42, "characters", "Building characters & locations...")
+        if req.provider == "zuppo_local" and not req.reference_ids and mode != "edit" and not is_resuming:
+            await _emit(42, "characters", "Creating characters & locations...")
             spec = generate_local_story_spec(
                 story_txt,
                 instructions=instr_txt,
@@ -3888,137 +4075,226 @@ async def _run_studio_generate_pipeline(
             if req.provider == "zuppo_local":
                 raise HTTPException(
                     status_code=400,
-                    detail="Model config error: select Gemini or another cloud model for Edit/Clone/Vision workflows.",
+                    detail="Model configuration error: select Gemini or another cloud model for Edit/Clone/Vision workflows.",
                 )
 
-            media_parts = (
-                await asyncio.to_thread(_build_media_parts_for_refs, req.reference_ids, user, req.provider)
-                if req.reference_ids
-                else []
-            )
+            media_parts: list[dict[str, Any]] = []
             ref_duration_sec: Optional[float] = None
-            if req.reference_ids:
-                ref_duration_sec, ref_audio_path = await asyncio.to_thread(_inspect_reference_video_for_clone, req.reference_ids, user)
-            if mode == "clone" and ref_duration_sec and not clamped_target_dur:
-                clamped_target_dur = ref_duration_sec
-
             effective_story = story_txt
             effective_instr = instr_txt or (
                 "Clone the attached reference video/image scene style, characters, colors, actions, audio timing and replace any watermark with handle."
-                if not story_txt and media_parts
+                if not story_txt and req.reference_ids
                 else ""
             )
 
-            if mode == "edit":
-                src_dir = safe_run_dir(req.active_run_id or "")
-                src_meta = verify_dir_owner(src_dir, "meta.json", user)
-                if src_meta.get("audio_file") and (src_dir / src_meta["audio_file"]).exists():
-                    prev_audio_path = src_dir / src_meta["audio_file"]
-                job_state = _load_hidden_job_state(src_dir)
-                if not job_state["script_source"]:
-                    raise HTTPException(status_code=400, detail="Edit error: original video module not found for this run.")
-                history = list(job_state["history"])
-                history_index = int(job_state["history_index"])
-                if not history and job_state["story_meta"]:
-                    history = [{
-                        "plan": job_state["plan_text"],
-                        "scriptSource": job_state["script_source"],
-                        "storyMeta": job_state["story_meta"],
-                        "createdAt": datetime.now().isoformat(timespec="seconds"),
-                    }]
-                    history_index = 0
-
-                await _emit(26, "characters", "Inspecting scene & applying edit...")
-                sys_p, user_p = build_natural_followup_edit_prompt(
-                    job_state["plan_text"],
-                    job_state["script_source"],
-                    effective_instr or effective_story,
-                    selected_clip_id=req.selected_clip_id,
-                    playhead_sec=req.playhead_sec,
-                    handle=handle,
-                    lang=lang,
-                    selected_characters=sel_chars,
-                )
-                raw_res, provider_used, model_used = await call_connected_model(
-                    req.provider, req.model or "", sys_p, user_p, user,
-                    media_parts=media_parts, reference_ids=req.reference_ids, expect_json=False,
-                )
-                await _emit(68, "render", "Updating requested scene & props...")
-                new_plan, new_script = parse_plan_and_script_output(str(raw_res.get("raw_text") or ""))
-                plan_text = new_plan or job_state["plan_text"]
-                script_source = inject_handle_and_clean_story_in_module(new_script or job_state["script_source"], handle)
+            if is_resuming:
+                cp = _load_generation_checkpoint(run_id, user.get("email") or "")
+                plan_text = str(cp.get("plan_text") or "")
+                script_source = str(cp.get("script_source") or "")
+                mode = str(cp.get("mode") or mode)
+                effective_instr = str(cp.get("effective_instr") or effective_instr)
+                history = list(cp.get("history") or [])
+                history_index = int(cp.get("history_index") or 0)
+                if cp.get("prev_audio_path") and Path(cp["prev_audio_path"]).exists():
+                    prev_audio_path = Path(cp["prev_audio_path"])
+                if cp.get("ref_audio_path") and Path(cp["ref_audio_path"]).exists():
+                    ref_audio_path = Path(cp["ref_audio_path"])
+                if not script_source:
+                    raise HTTPException(status_code=400, detail="Checkpoint contains no generated scenes to resume.")
+                await _emit(80, "verify", "Resuming from saved checkpoint...")
             else:
-                await _emit(18, "characters", "Building characters & locations...")
-                sys_p, user_p = build_natural_plan_script_prompt(
-                    effective_story,
-                    effective_instr,
-                    lang=lang,
-                    target_duration=clamped_target_dur,
-                    handle=handle,
-                    aspect_ratio=aspect_ratio,
-                    mode=mode,
-                    has_media=bool(media_parts),
-                    ref_duration_sec=ref_duration_sec,
-                    selected_characters=sel_chars,
-                )
-                raw_res, provider_used, model_used = await call_connected_model(
-                    req.provider, req.model or "", sys_p, user_p, user,
-                    media_parts=media_parts, reference_ids=req.reference_ids, expect_json=False,
-                )
-                await _emit(52, "render", "Rendering scenes & timeline...")
-                plan_text, script_source = parse_plan_and_script_output(str(raw_res.get("raw_text") or ""))
-                script_source = inject_handle_and_clean_story_in_module(script_source, handle)
+                if req.reference_ids:
+                    media_parts = await asyncio.to_thread(_build_media_parts_for_refs, req.reference_ids, user, req.provider)
+                    ref_duration_sec, ref_audio_path = await asyncio.to_thread(_inspect_reference_video_for_clone, req.reference_ids, user)
+                if mode == "clone" and ref_duration_sec and not clamped_target_dur:
+                    clamped_target_dur = ref_duration_sec
 
-                # Behind-the-scenes batched completion for longer stories (>5-6 scenes / 30s-60s)
-                first_check = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, False)
-                extracted_first = first_check.get("extracted") or {}
-                missing_types = list(first_check.get("missingSceneTypes") or [])
-                if extracted_first and missing_types:
-                    _, _, helpers_only = _extract_js_decl_span(script_source, "SCENE_HELPERS")
-                    chars_json = json.dumps(extracted_first.get("characters") or {}, ensure_ascii=False)
-                    story_json = json.dumps(extracted_first.get("story") or {}, ensure_ascii=False)
-                    total_batches = max(1, (len(missing_types) + 3) // 4)
-                    for batch_idx, b_i in enumerate(range(0, len(missing_types), 4), start=1):
-                        batch_miss = missing_types[b_i : b_i + 4]
-                        pct_val = min(78, 54 + int((batch_idx / total_batches) * 22))
-                        await _emit(pct_val, "render", f"Rendering scenes (Batch {batch_idx}/{total_batches})...")
-                        c_sys, c_user = build_natural_continuation_prompt(
-                            plan_text, chars_json, story_json, helpers_only or "{}", batch_miss, handle=handle,
-                        )
-                        c_res, provider_used, model_used = await call_connected_model(
-                            req.provider, req.model or "", c_sys, c_user, user, expect_json=False,
-                        )
-                        _, batch_js = parse_plan_and_script_output(str(c_res.get("raw_text") or ""))
-                        script_source = merge_scene_renderers_into_story_module(script_source, batch_js)
+                if mode == "edit":
+                    src_dir = safe_run_dir(req.active_run_id or "")
+                    src_meta = verify_dir_owner(src_dir, "meta.json", user)
+                    if src_meta.get("audio_file") and (src_dir / src_meta["audio_file"]).exists():
+                        prev_audio_path = src_dir / src_meta["audio_file"]
+                    job_state = _load_hidden_job_state(src_dir)
+                    if not job_state["script_source"]:
+                        raise HTTPException(status_code=400, detail="Edit error: original video module not found for this run.")
+                    history = list(job_state["history"])
+                    history_index = int(job_state["history_index"])
+                    if not history and job_state["story_meta"]:
+                        history = [{
+                            "plan": job_state["plan_text"],
+                            "scriptSource": job_state["script_source"],
+                            "storyMeta": job_state["story_meta"],
+                            "createdAt": datetime.now().isoformat(timespec="seconds"),
+                        }]
+                        history_index = 0
 
-            # Pre-Flight Verification & Auto-Repair Loop (up to 2 retries, NEVER silent fallback)
-            await _emit(82, "verify", "Verifying video frames...")
+                    await _emit(26, "characters", "Inspecting scene & applying edit...")
+                    sys_p, user_p = build_natural_followup_edit_prompt(
+                        job_state["plan_text"],
+                        job_state["script_source"],
+                        effective_instr or effective_story,
+                        selected_clip_id=req.selected_clip_id,
+                        playhead_sec=req.playhead_sec,
+                        handle=handle,
+                        lang=lang,
+                        selected_characters=sel_chars,
+                    )
+                    raw_res, provider_used, model_used = await call_connected_model(
+                        req.provider, req.model or "", sys_p, user_p, user,
+                        media_parts=media_parts, reference_ids=req.reference_ids, expect_json=False,
+                    )
+                    await _emit(68, "render", "Updating requested scene & props...")
+                    new_plan, new_script = parse_plan_and_script_output(str(raw_res.get("raw_text") or ""))
+                    plan_text = new_plan or job_state["plan_text"]
+                    script_source = inject_handle_and_clean_story_in_module(new_script or job_state["script_source"], handle)
+                else:
+                    await _emit(18, "characters", "Creating characters & locations...")
+                    sys_p, user_p = build_natural_plan_script_prompt(
+                        effective_story,
+                        effective_instr,
+                        lang=lang,
+                        target_duration=clamped_target_dur,
+                        handle=handle,
+                        aspect_ratio=aspect_ratio,
+                        mode=mode,
+                        has_media=bool(media_parts),
+                        ref_duration_sec=ref_duration_sec,
+                        selected_characters=sel_chars,
+                    )
+                    raw_res, provider_used, model_used = await call_connected_model(
+                        req.provider, req.model or "", sys_p, user_p, user,
+                        media_parts=media_parts, reference_ids=req.reference_ids, expect_json=False,
+                    )
+                    await _emit(52, "render", "Building scenes & timeline...")
+                    plan_text, script_source = parse_plan_and_script_output(str(raw_res.get("raw_text") or ""))
+                    script_source = inject_handle_and_clean_story_in_module(script_source, handle)
+
+                    # Checkpoint after Phase 2 primary output
+                    _save_generation_checkpoint(run_id, user.get("email") or "", {
+                        "pct": 52, "mode": mode, "effective_instr": effective_instr,
+                        "plan_text": plan_text, "script_source": script_source,
+                        "history": history, "history_index": history_index,
+                    })
+
+                    # Behind-the-scenes batched completion for longer stories (>5-6 scenes / 30s-60s)
+                    first_check = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, False)
+                    extracted_first = first_check.get("extracted") or {}
+                    missing_types = list(first_check.get("missingSceneTypes") or [])
+                    if extracted_first and missing_types:
+                        _, _, helpers_only = _extract_js_decl_span(script_source, "SCENE_HELPERS")
+                        chars_json = json.dumps(extracted_first.get("characters") or {}, ensure_ascii=False)
+                        story_json = json.dumps(extracted_first.get("story") or {}, ensure_ascii=False)
+                        total_batches = max(1, (len(missing_types) + 3) // 4)
+                        for batch_idx, b_i in enumerate(range(0, len(missing_types), 4), start=1):
+                            if batch_idx > 1:
+                                await asyncio.sleep(0.45)  # throttle burst to prevent 429
+                            batch_miss = missing_types[b_i : b_i + 4]
+                            pct_val = min(78, 54 + int((batch_idx / total_batches) * 22))
+                            await _emit(pct_val, "render", f"Rendering scenes (Batch {batch_idx}/{total_batches})...")
+                            c_sys, c_user = build_natural_continuation_prompt(
+                                plan_text, chars_json, story_json, helpers_only or "{}", batch_miss, handle=handle,
+                            )
+                            try:
+                                c_res, provider_used, model_used = await call_connected_model(
+                                    req.provider, req.model or "", c_sys, c_user, user, expect_json=False,
+                                )
+                            except HTTPException as exc:
+                                _save_generation_checkpoint(run_id, user.get("email") or "", {
+                                    "pct": pct_val, "mode": mode, "effective_instr": effective_instr,
+                                    "plan_text": plan_text, "script_source": script_source,
+                                    "history": history, "history_index": history_index,
+                                    "ref_audio_path": str(ref_audio_path or ""),
+                                    "prev_audio_path": str(prev_audio_path or ""),
+                                })
+                                raise HTTPException(
+                                    status_code=exc.status_code,
+                                    detail=f"[checkpoint:{run_id}:{pct_val}] {exc.detail}",
+                                ) from exc
+                            _, batch_js = parse_plan_and_script_output(str(c_res.get("raw_text") or ""))
+                            script_source = merge_scene_renderers_into_story_module(script_source, batch_js)
+
+            # Save checkpoint before Pre-Flight Verification & Surgical Repair (eliminates 93% total loss!)
+            _save_generation_checkpoint(run_id, user.get("email") or "", {
+                "pct": 82, "mode": mode, "effective_instr": effective_instr,
+                "plan_text": plan_text, "script_source": script_source,
+                "history": history, "history_index": history_index,
+                "ref_audio_path": str(ref_audio_path or ""),
+                "prev_audio_path": str(prev_audio_path or ""),
+            })
+
+            await _emit(82, "verify", "Checking scene transitions...")
             ver = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, True)
             repair_attempt = 0
             while not ver.get("ok") and repair_attempt < 2:
                 repair_attempt += 1
-                await _emit(86 + repair_attempt * 3, "repair", f"Refining scene frames ({repair_attempt}/2)...")
-                rep_sys, rep_user = build_natural_repair_prompt(
-                    plan_text, script_source, list(ver.get("errors") or []), handle=handle,
+                failing_sts = list(ver.get("failingSceneTypes") or [])
+                errs_list = list(ver.get("errors") or [])
+                use_surgical = bool(ver.get("extracted") and failing_sts and len(failing_sts) <= 3)
+                pct_rep = 86 + repair_attempt * 3
+                await _emit(
+                    pct_rep,
+                    "repair",
+                    f"Repairing {len(failing_sts)} scene(s) ({repair_attempt}/2)..." if use_surgical else f"Refining scene frames ({repair_attempt}/2)...",
                 )
-                rep_res, provider_used, model_used = await call_connected_model(
-                    req.provider, req.model or "", rep_sys, rep_user, user, expect_json=False,
-                )
+                try:
+                    if use_surgical:
+                        rep_sys, rep_user = build_surgical_scene_repair_prompt(
+                            plan_text, script_source, failing_sts, errs_list, handle=handle,
+                        )
+                    else:
+                        rep_sys, rep_user = build_natural_repair_prompt(
+                            plan_text, script_source, errs_list, handle=handle,
+                        )
+                    rep_res, provider_used, model_used = await call_connected_model(
+                        req.provider, req.model or "", rep_sys, rep_user, user, expect_json=False,
+                    )
+                except HTTPException as exc:
+                    raise HTTPException(
+                        status_code=exc.status_code,
+                        detail=f"[checkpoint:{run_id}:{pct_rep}] {exc.detail}",
+                    ) from exc
+
                 rep_plan, rep_script = parse_plan_and_script_output(str(rep_res.get("raw_text") or ""))
                 if rep_plan:
                     plan_text = rep_plan
                 if rep_script:
-                    script_source = inject_handle_and_clean_story_in_module(rep_script, handle)
+                    if use_surgical and "STORY_MODULE" not in rep_script:
+                        script_source = merge_scene_renderers_into_story_module(script_source, rep_script)
+                    else:
+                        script_source = inject_handle_and_clean_story_in_module(rep_script, handle)
+                _save_generation_checkpoint(run_id, user.get("email") or "", {
+                    "pct": pct_rep, "mode": mode, "effective_instr": effective_instr,
+                    "plan_text": plan_text, "script_source": script_source,
+                    "history": history, "history_index": history_index,
+                    "ref_audio_path": str(ref_audio_path or ""),
+                    "prev_audio_path": str(prev_audio_path or ""),
+                })
                 ver = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, True)
+
+            # Last-resort per-scene isolation if <= 2 scenes failed after repair retries while majority succeeded
+            if not ver.get("ok") and ver.get("extracted"):
+                failing_sts = list(ver.get("failingSceneTypes") or [])
+                all_r_keys = list((ver["extracted"] or {}).get("rendererKeys") or [])
+                if failing_sts and len(all_r_keys) >= 2 and len(failing_sts) < len(all_r_keys):
+                    patched_src = isolate_broken_scene_in_module(
+                        script_source, failing_sts, list(ver.get("errors") or [])
+                    )
+                    re_ver = await asyncio.to_thread(inspect_and_verify_story_module, patched_src, handle, True)
+                    if re_ver.get("ok"):
+                        script_source = patched_src
+                        ver = re_ver
+                        validation_warnings.append(
+                            f"Isolated & recovered {len(failing_sts)} scene(s): {', '.join(failing_sts)}"
+                        )
 
             if not ver.get("ok") or not ver.get("extracted"):
                 err_summary = " | ".join(list(ver.get("errors") or ["Verification failed"]))[:320]
                 raise HTTPException(
                     status_code=502,
-                    detail=f"Generation failed pre-flight verification after {repair_attempt} auto-repair attempt(s): {err_summary}",
+                    detail=f"[checkpoint:{run_id}:88] Pre-flight verification failed after {repair_attempt} repair attempt(s): {err_summary}",
                 )
 
-            await _emit(94, "finalize", "Adding sound effects & subtitles...")
+            await _emit(95, "finalize", "Finalizing audio & subtitles...")
             story_meta = build_sanitized_story_meta(
                 ver["extracted"],
                 run_id=run_id,
@@ -4071,6 +4347,7 @@ async def _run_studio_generate_pipeline(
         except Exception:
             auto_audio_name = None
 
+    backup_notice = str(user.pop("_backup_notice", "") or "")
     meta = {
         "run_id": run_id,
         "title": story_meta["title"],
@@ -4083,11 +4360,12 @@ async def _run_studio_generate_pipeline(
         "beats_count": len(story_meta["beats"]),
         "provider": provider_used,
         "model": model_used,
-        "prompt": (req.story.strip() or req.prompt.strip())[:1000] if not req.use_base_template else "Default Chaku vs Kulhadi Story",
+        "prompt": (req.story.strip() or req.prompt.strip())[:1000] if not req.use_base_template else "Sample Animation Story",
         "owner": user["email"],
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "audio_file": auto_audio_name,
-        "validation_report": {"passed": True, "warnings": []},
+        "validation_report": {"passed": True, "warnings": validation_warnings},
+        "backup_notice": backup_notice,
     }
     (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     quota = increment_user_generation_quota(user)
@@ -4099,6 +4377,7 @@ async def _run_studio_generate_pipeline(
         "job_id": run_id,
         "title": meta["title"],
         "mode": mode,
+        "detected_mode": mode,
         "duration": meta["duration"],
         "aspect_ratio": meta["aspect_ratio"],
         "clips_count": meta["clips_count"],
@@ -4108,6 +4387,7 @@ async def _run_studio_generate_pipeline(
         "quota": quota,
         "validation_report": meta["validation_report"],
         "conflict_warning": conflict_warning,
+        "backup_notice": backup_notice,
         "story_meta": story_meta,
         "can_undo": history_index > 0,
         "can_redo": history_index < len(history) - 1,
@@ -4139,12 +4419,22 @@ async def api_studio_generate_stream(
     async def _progress(evt: dict[str, Any]):
         await queue.put(json.dumps(evt, ensure_ascii=False) + "\n")
 
+    def _parse_checkpoint_err(raw_detail: str) -> tuple[str, str, int]:
+        m = re.match(r"^\[checkpoint:([a-zA-Z0-9_-]+):(\d+)\]\s*([\s\S]*)$", raw_detail or "")
+        if m:
+            return m.group(3).strip(), m.group(1), int(m.group(2))
+        return raw_detail, "", 0
+
     async def _runner():
         try:
             res = await _run_studio_generate_pipeline(req, request, user, response=None, progress_cb=_progress)
             await queue.put(json.dumps({"pct": 100, "stage": "done", "message": "Finalizing preview...", "done": True, "result": res}, ensure_ascii=False) + "\n")
         except HTTPException as exc:
-            await queue.put(json.dumps({"error": True, "status": exc.status_code, "detail": str(exc.detail)}, ensure_ascii=False) + "\n")
+            clean_msg, cp_run_id, cp_pct = _parse_checkpoint_err(str(exc.detail))
+            await queue.put(json.dumps({
+                "error": True, "status": exc.status_code, "detail": clean_msg,
+                "checkpoint_run_id": cp_run_id, "checkpoint_pct": cp_pct,
+            }, ensure_ascii=False) + "\n")
         except Exception as exc:
             await queue.put(json.dumps({"error": True, "status": 500, "detail": str(exc)}, ensure_ascii=False) + "\n")
         finally:

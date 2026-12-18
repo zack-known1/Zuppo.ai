@@ -146,36 +146,40 @@
                 <button class="btn accent sm" id="extSendToPromptBtn" type="button">✨ Use Story in Video Generator</button>
               </div>
             </div>
-            <textarea id="extStoryTextarea" rows="7" placeholder="Yahan video ki puri story transcribe hokar aayegi..."></textarea>
+            <textarea id="extStoryTextarea" rows="7" placeholder="Transcribed story text from the video will appear here..."></textarea>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- SELECT CHARACTER MODAL (BUILT-IN/VIDEO + USER CUSTOM CHARACTERS) -->
+    <!-- SELECT CHARACTER MODAL (UNIVERSAL FULL-BODY LIBRARY + USER CUSTOM CHARACTERS) -->
     <div class="modal-backdrop hidden" id="characterPickerModal">
       <div class="modal-card modal-wide char-modal-card">
         <div class="modal-hdr">
-          <h2>👤 Select Characters</h2>
+          <h2>👤 Universal Character Library</h2>
           <button class="icon-btn" id="closeCharPickerBtn" title="Close">✕</button>
         </div>
-        <div class="char-tabs-bar">
-          <button type="button" class="char-tab-btn active" data-chartab="builtin">🎭 Video / Built-in Cast</button>
-          <button type="button" class="char-tab-btn" data-chartab="custom">✨ My Custom Characters</button>
+        <div class="char-tabs-bar" id="charCategoryTabs">
+          <button type="button" class="char-tab-btn active" data-charcat="all">All</button>
+          <button type="button" class="char-tab-btn" data-charcat="people">People</button>
+          <button type="button" class="char-tab-btn" data-charcat="professions">Professions</button>
+          <button type="button" class="char-tab-btn" data-charcat="seniors_kids">Seniors &amp; Kids</button>
+          <button type="button" class="char-tab-btn" data-charcat="animals">Animals &amp; Others</button>
+          <button type="button" class="char-tab-btn" data-charcat="custom">My Custom</button>
         </div>
 
-        <div class="char-tab-pane" id="charPaneBuiltin">
+        <div class="char-tab-pane" id="charPaneCatalog">
           <div id="charVideoDetectedWrap" class="hidden">
-            <div class="char-sec-lbl">Detected in Current Video</div>
+            <div class="char-sec-lbl">Active Video Cast</div>
             <div class="char-grid" id="charVideoGrid"></div>
           </div>
-          <div class="char-sec-lbl">Built-in Preset Cast (Click to select one or multiple)</div>
+          <div class="char-sec-lbl" id="charGridHeading">Preset Cast (Click to pin or leave empty for Auto-Match)</div>
           <div class="char-grid" id="charBuiltinGrid"></div>
         </div>
 
         <div class="char-tab-pane hidden" id="charPaneCustom">
           <div class="char-custom-hdr">
-            <span class="char-sec-lbl" style="margin:0;">Saved Custom Characters</span>
+            <span class="char-sec-lbl" style="margin:0;">My Saved Custom Characters</span>
             <button type="button" class="btn accent sm" id="openNewCustomCharBtn">+ Create Character</button>
           </div>
           <div class="char-grid" id="charCustomGrid"></div>
@@ -186,22 +190,34 @@
               <button type="button" class="icon-btn" id="cancelCharBuilderBtn" title="Cancel">✕</button>
             </div>
             <div class="char-builder-body">
-              <canvas id="charBuilderPreview" width="110" height="145" class="char-builder-canvas"></canvas>
+              <canvas id="charBuilderPreview" width="118" height="162" class="char-builder-canvas"></canvas>
               <div class="char-builder-fields">
                 <div class="char-builder-row">
-                  <div class="field" style="flex:1.4;">
+                  <div class="field" style="flex:1.2;">
                     <label>Name</label>
-                    <input type="text" id="cbNameInput" placeholder="e.g. Raja Vikram" maxlength="28" />
+                    <input type="text" id="cbNameInput" placeholder="e.g. Dr. Patel" maxlength="28" />
                   </div>
                   <div class="field" style="flex:1;">
+                    <label>Category</label>
+                    <select id="cbCategorySel">
+                      <option value="people">People</option>
+                      <option value="professions">Professions</option>
+                      <option value="seniors_kids">Seniors &amp; Kids</option>
+                      <option value="animals">Animals &amp; Others</option>
+                    </select>
+                  </div>
+                  <div class="field" style="flex:0.9;">
                     <label>Species</label>
                     <select id="cbSpeciesSel">
                       <option value="human">Human</option>
                       <option value="monkey">Monkey</option>
                       <option value="dog">Dog</option>
+                      <option value="cat">Cat</option>
                       <option value="lion">Lion</option>
+                      <option value="cow">Cow</option>
                       <option value="bird">Bird</option>
                       <option value="ghost">Ghost</option>
+                      <option value="robot">Friendly Robot</option>
                     </select>
                   </div>
                 </div>
@@ -209,20 +225,26 @@
                   <label class="char-col-item"><span>Skin/Fur</span><input type="color" id="cbSkinColor" value="#e5a773" /></label>
                   <label class="char-col-item"><span>Top/Outfit</span><input type="color" id="cbTopColor" value="#2563eb" /></label>
                   <label class="char-col-item"><span>Bottom</span><input type="color" id="cbBottomColor" value="#1e293b" /></label>
-                  <label class="char-col-item"><span>Hair/Cap</span><input type="color" id="cbHairColor" value="#1a1412" /></label>
+                  <label class="char-col-item"><span>Hair/Headwear</span><input type="color" id="cbHairColor" value="#1a1412" /></label>
                 </div>
                 <div class="char-traits-wrap" id="cbTraitsWrap">
                   <label class="char-trait-chk"><input type="checkbox" value="glasses" /> Glasses</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="sunglasses" /> Sunglasses</label>
                   <label class="char-trait-chk"><input type="checkbox" value="moustache" /> Moustache</label>
-                  <label class="char-trait-chk"><input type="checkbox" value="hat" /> Hat/Cap</label>
-                  <label class="char-trait-chk"><input type="checkbox" value="turban" /> Turban/Pagdi</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="beard" /> Beard</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="turban" /> Turban</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="cap" /> Cap</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="hat" /> Hat</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="doctor_coat" /> Doctor Coat</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="stethoscope" /> Stethoscope</label>
                   <label class="char-trait-chk"><input type="checkbox" value="apron" /> Apron</label>
                   <label class="char-trait-chk"><input type="checkbox" value="saree" /> Saree</label>
-                  <label class="char-trait-chk"><input type="checkbox" value="tie" /> Tie</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="suit_tie" /> Suit &amp; Tie</label>
                   <label class="char-trait-chk"><input type="checkbox" value="hoodie" /> Hoodie</label>
                   <label class="char-trait-chk"><input type="checkbox" value="headband" /> Headband</label>
                   <label class="char-trait-chk"><input type="checkbox" value="headphones" /> Headphones</label>
-                  <label class="char-trait-chk"><input type="checkbox" value="bun" /> Bun/LongHair</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="long_hair" /> Long Hair</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="bun" /> Hair Bun</label>
                 </div>
                 <div class="row-actions" style="justify-content:flex-end;">
                   <button type="button" class="btn green sm" id="saveCustomCharBtn">💾 Save Character</button>
@@ -233,9 +255,9 @@
         </div>
 
         <div class="char-modal-footer">
-          <span id="charSelectionSummary" style="font-size:11.5px; color:#94a3b8;">0 characters locked</span>
+          <span id="charSelectionSummary" style="font-size:11.5px; color:#94a3b8;">Auto-Match from Story (0 pinned)</span>
           <div class="row-actions">
-            <button type="button" class="btn secondary sm" id="clearCharSelectionBtn">Clear All</button>
+            <button type="button" class="btn secondary sm" id="clearCharSelectionBtn">Use Auto-Match</button>
             <button type="button" class="btn accent sm" id="doneCharPickerBtn">Done ✓</button>
           </div>
         </div>
@@ -287,10 +309,22 @@
     </header>
 
     <div class="studio-split">
-      <!-- LEFT VERTICAL RAIL: SIDEBAR TOGGLES & BOTTOM-LEFT ACCOUNT AVATAR -->
+      <!-- LEFT VERTICAL RAIL: SIDEBAR TOGGLES, MODE SHORTCUTS & ACCOUNT AVATAR -->
       <nav class="left-rail" aria-label="Studio Navigation">
         <button class="rail-btn" id="togglePromptSidebarBtn" type="button" title="Toggle Prompt Sidebar">◧</button>
-        <button class="rail-btn" id="railNewPromptBtn" type="button" title="Open Story Prompt">✨</button>
+        <div class="rail-sep"></div>
+        <button class="rail-shortcut-btn active" id="railModeNewBtn" data-mode="new" type="button" title="Start a new story video">
+          <span class="rail-ico">✨</span>
+          <span class="rail-lbl">New Video</span>
+        </button>
+        <button class="rail-shortcut-btn" id="railModeEditBtn" data-mode="edit" type="button" title="Edit active video scenes, characters, or subtitles">
+          <span class="rail-ico">🛠</span>
+          <span class="rail-lbl">Edit Current</span>
+        </button>
+        <button class="rail-shortcut-btn" id="railModeCloneBtn" data-mode="clone" type="button" title="Attach a reference video or screenshot to clone">
+          <span class="rail-ico">🎯</span>
+          <span class="rail-lbl">Clone Video</span>
+        </button>
 
         <div class="user-menu-wrap">
           <button class="user-avatar-btn" id="userAvatarBtn" type="button" title="Account">
@@ -305,15 +339,15 @@
         </div>
       </nav>
 
-      <!-- LEFT PANEL: ROOMY SIDEBAR WITH TOP DROPDOWNS & BOTTOM-ANCHORED CHATGPT/GEMINI COMPOSER -->
+      <!-- LEFT PANEL: ROOMY SIDEBAR WITH TOP DROPDOWNS & UNIFIED SMART PROMPT COMPOSER -->
       <aside class="left-panel" id="leftPromptSidebar">
         <div class="sidebar-top-hdr">
           <div class="composer-dropdowns">
-            <select id="samplePromptSelect" class="mini-select" title="Load sample story">
+            <select id="samplePromptSelect" class="mini-select" title="Load a sample story">
               <option value="">Samples</option>
-              <option value="kisan">The Honest Woodcutter</option>
-              <option value="chai">The Roadside Tea Stall Comedy</option>
-              <option value="dosti">Two Friends and the Bear</option>
+              <option value="woodcutter">The Honest Woodcutter</option>
+              <option value="teaStall">The Roadside Tea Stall Comedy</option>
+              <option value="twoFriends">Two Friends and the Bear</option>
             </select>
             <select id="historySelect" class="mini-select" title="Previous videos">
               <option value="">History (0)</option>
@@ -325,16 +359,15 @@
         <div class="sidebar-middle-space">
           <div class="sidebar-welcome-card">
             <div class="welcome-badge">AI Story Studio • Max 1 Min</div>
-            <p class="welcome-text">Upar <strong>Story Paste Area</strong> me apni story paste karein, aur niche <strong>Instructions</strong> me batayein character, look, clone style, aur scenes kaise banane hain.</p>
+            <p class="welcome-text">Paste a story, type a quick edit request, or attach a reference clip below — the studio automatically detects whether to create, edit, or clone your video.</p>
           </div>
         </div>
 
         <div class="composer-shell" id="composerDropZone">
-          <!-- MODE SWITCH: NEW VIDEO | EDIT CURRENT VIDEO | CLONE VIDEO -->
-          <div class="mode-switch-bar" id="composerModeSwitch" role="tablist" aria-label="Generation Mode">
-            <button type="button" class="mode-pill-btn active" data-mode="new">✨ New Video</button>
-            <button type="button" class="mode-pill-btn" data-mode="edit" id="modeEditBtn" title="Generate a video first to apply follow-up patch edits">🛠 Edit Current</button>
-            <button type="button" class="mode-pill-btn" data-mode="clone">🎯 Clone Video</button>
+          <!-- SUBTLE AUTO-DETECTED INTENT INDICATOR -->
+          <div class="detected-intent-row" id="detectedIntentRow">
+            <span class="detected-intent-pill" id="detectedIntentBadge">Auto: New Story</span>
+            <button type="button" class="detected-override-btn hidden" id="overrideNewModeBtn" title="Switch back to creating a brand-new video">Switch to New Video</button>
           </div>
 
           <!-- ATTACHED REFERENCE VIDEOS / IMAGES / SCREENSHOTS -->
@@ -349,9 +382,9 @@
               <option value="4:5">4:5</option>
             </select>
             <select id="storyLangSelect" class="opt-select opt-lang" title="Subtitle Language">
-              <option value="hinglish" selected>Hinglish</option>
+              <option value="english" selected>English</option>
+              <option value="hinglish">Hinglish</option>
               <option value="hindi">Hindi</option>
-              <option value="english">English</option>
             </select>
             <input type="text" id="storyDurationInput" list="durationPresets" class="opt-dur" placeholder="Auto (≤1m)" title="Max video length: 1 min (60 sec). Example: 30 sec, 45 sec, 1 min" />
             <datalist id="durationPresets">
@@ -365,9 +398,9 @@
 
           <!-- COMPACT SELECT CHARACTER PICKER BAR -->
           <div class="char-picker-bar">
-            <button type="button" class="char-picker-btn" id="openCharPickerBtn" title="Pick built-in or custom characters to lock into this video">
+            <button type="button" class="char-picker-btn" id="openCharPickerBtn" title="Choose universal characters or let AI auto-match from your story">
               <span>👤 Select Character</span>
-              <span class="char-count-pill" id="charCountPill">Auto</span>
+              <span class="char-count-pill" id="charCountPill">Auto-Match</span>
             </button>
             <div class="selected-char-chips hidden" id="selectedCharChips"></div>
           </div>
@@ -375,24 +408,24 @@
           <div class="composer-field-block">
             <div class="composer-field-hdr">
               <span>📖 Story Paste Area</span>
-              <span class="composer-field-sub">Max 1 min</span>
+              <span class="composer-field-sub">Optional • Max 1 min</span>
             </div>
             <textarea
               id="storyTextInput"
               rows="3"
-              placeholder="Yahan apni story paste karein (Hindi, Hinglish, ya English)..."
+              placeholder="Paste your full story here (leave blank for quick edits or clone prompts)..."
             ></textarea>
           </div>
 
           <div class="composer-field-block composer-instr-block">
             <div class="composer-field-hdr">
-              <span id="instrFieldLabel">🎬 Video Instructions &amp; Clone Prompt</span>
-              <span class="composer-field-sub" id="instrFieldSub">Character / Style / Clone</span>
+              <span id="instrFieldLabel">✨ Prompt / Instructions / Edit Request</span>
+              <span class="composer-field-sub" id="instrFieldSub">Style • Edit • Clone</span>
             </div>
             <textarea
               id="storyPromptInput"
               rows="2"
-              placeholder="Explain karein video kaisi banani hai, character kaisa lena hai, clone kaise karna hai (ya Ctrl+V image/video)..."
+              placeholder="Describe visual style, request a scene edit, or attach a reference video/screenshot (Ctrl+V)..."
             ></textarea>
           </div>
           <div class="conflict-warn-pill hidden" id="storyConflictWarn"></div>
@@ -444,12 +477,11 @@
           </div>
           <iframe id="previewFrame" class="hidden" title="Video Preview Player"></iframe>
 
-          <!-- CENTERED ANIMATED % CIRCULAR PROGRESS LOADER -->
+          <!-- MINIMAL BORDERLESS CENTER PROGRESS LOADER (CIRCLE + % + TEXT ONLY) -->
           <div class="gen-progress-overlay hidden" id="genProgressOverlay" role="status" aria-live="polite">
-            <div class="gen-progress-card">
+            <div class="gen-progress-bare">
               <div class="gen-ring-wrap">
-                <div class="gen-ring-halo"></div>
-                <svg class="gen-ring-svg" width="140" height="140" viewBox="0 0 140 140">
+                <svg class="gen-ring-svg" width="136" height="136" viewBox="0 0 140 140">
                   <defs>
                     <linearGradient id="zuppoRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
                       <stop offset="0%" stop-color="#38bdf8"/>
@@ -465,7 +497,7 @@
                 <div class="gen-ring-pct" id="genRingPct">0%</div>
               </div>
               <div class="gen-progress-title" id="genProgressTitle">Generating...</div>
-              <div class="gen-progress-sub" id="genProgressSub">Reading story &amp; planning scenes...</div>
+              <div class="gen-progress-sub" id="genProgressSub">Planning scenes...</div>
             </div>
           </div>
         </div>
