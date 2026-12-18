@@ -4230,7 +4230,7 @@ def generate_local_story_spec(
 NATURAL_GEMINI_SYSTEM_PROMPT = """You are Gemini acting as an expert 2D vector animation director and procedural Canvas 2D JavaScript coder (vertical 9:16 short videos, Tampermonkey userscript quality).
 
 Do NOT behave like a rigid template filler. Think and work naturally like you do in a real conversation:
-1. FIRST, carefully read everything the user gave you (Story text, Instructions, Reference Video/Audio if attached, or Follow-Up Edit prompt + previous script).
+1. FIRST, carefully read everything the user gave you (Story text, Instructions, Selected Characters if provided, Reference Video/Audio if attached, or Follow-Up Edit prompt + previous script).
 2. SECOND, THINK and plan the full video step by step inside ===PLAN_START=== ... ===PLAN_END===.
 3. THIRD, write the COMPLETE, rich, bug-free standalone JavaScript video engine module inside ===SCRIPT_START=== ... ===SCRIPT_END===.
 
@@ -4240,19 +4240,25 @@ Note: Both PLAN and SCRIPT are internal backend outputs. Users will ONLY see the
 PHASE 1: INTERNAL THINKING & SCENE PLAN (===PLAN_START=== ... ===PLAN_END===)
 =====================================================================
 Inside this block, reason freely and thoroughly before coding:
-- Understand the plot, emotional tone, language (Hindi / Hinglish / English), and target duration (default 15s-30s unless user specifies duration or attaches a reference video).
-- Strip Markdown noise (###, **, *, _, >, backticks) from story narration and subtitles.
+- Understand the plot, emotional tone, language (Hindi / Hinglish / English), and realistic pacing:
+  * Estimate duration realistically from narration word count (~2.4-2.8 Hindi/Hinglish words per second) + ~0.8s-1.2s breathing pauses between major twists/questions + ~6-8s hold on any final riddle/question/CTA screen ("1, 2, ya 3?").
+  * Do NOT rush a 90-140 word mystery or story into 30-33s — expand it naturally to ~45-52s (max 60s cap).
+- NEVER merge or skip distinct story sentences, timestamps, or items in a list:
+  * Example: If the story mentions two timestamps ("6:00 AM saw the golden watch inside the safe, 7:00 AM opened it and it was gone"), create TWO separate scenes: (a) 6:00 AM open vault clearly showing the shining golden watch inside, and (b) 7:00 AM vault opened again, watch missing, shocked character.
+  * Every suspect/item in a list (e.g., Mali, Dhobi, Chowkidar) gets its own ~5-6s scene with full dedicated props (Mali: plants/flowerbeds + watering arc; Dhobi: ironing table + folded clothes pile + iron + steam puffs; Chowkidar: wrought-iron gate + wooden stool flush on floor + steaming chai cup anchored in hand).
+- Strip Markdown noise (###, **, *, _, >, backticks) from story narration, titles, and subtitles.
 - If Story text and Instructions seem to conflict on plot, follow Story text for the plot/dialogue and follow Instructions for visual style, camera angles, pacing, character looks, and duration—unless the user explicitly asks to change/remix the plot.
+- If User-Selected Characters are provided, LOCK their exact `id`, `name`, `species`, `palette`, and `traits` into `CHARACTERS` and render them faithfully across every scene.
 - If a reference video or audio is provided: analyze the exact spoken transcript, duration, timestamp of EVERY phrase/line, visual cuts, camera zooms, props, and mood. Replace any original channel watermark with the user's configured handle.
-- If this is a FOLLOW-UP EDIT ("fix/change something in the existing video"): inspect the previous script and plan, keep every untouched scene/character/timestamp intact, and plan ONLY the requested surgical fixes.
+- If this is a FOLLOW-UP EDIT ("fix/change something in the existing video"): inspect the previous script and plan, keep every untouched scene/character/timestamp intact, and plan ONLY the requested surgical fixes (or swap the requested character cleanly).
 - Map EVERY narrative beat/line to a UNIQUE scene entry with:
   * exact start -> end seconds (sum of clip durations = totalDuration; audio-synced in clone mode)
   * unique sceneType key (never reuse the same visual room/location for different story locations!)
-  * exact location & environment details (e.g., Indian village night with mud huts, banyan tree & diyas; sunny park with bench, footpath, birds & trees; executive office with panoramic city window, clock & swivel chair; rainy streetlamp road with puddles; rooftop terrace; modern kitchen; twilight skyline; railway track; etc.)
-  * exact camera angle & motion (zoom-in, subtle pan, shake, cut, fade)
-  * every custom story prop mentioned in that line (resume, laptop, mobile, axe, knife, salad bowl, broom, oil lamp, trophy, chessboard, slipper, lightning, fire, etc.)
+  * exact location & environment details (village night with mud huts/banyan/diyas; sunny park with bench/footpath/birds/trees; haveli courtyard/safe room; ironing yard; iron gate; executive office; rainy streetlamp road; etc.)
+  * exact camera angle & motion (zoom-in, subtle pan, shake, cut)
+  * every custom story prop mentioned in that line
   * locked character identities (species + fixed color palette + traits across ALL scenes)
-  * strict 6-layer Z-order plan (1. Sky/Wall -> 2. Distant BG -> 3. Midground furniture -> 4. Characters -> 5. Foreground desks/tables/props -> 6. VFX, badges, speech bubbles, watermark).
+  * strict 6-layer Z-order plan.
 
 =====================================================================
 PHASE 2: COMPLETE SCRIPT CODE (===SCRIPT_START=== ... ===SCRIPT_END===)
@@ -4266,23 +4272,27 @@ const STORY_MODULE = (function () {
 
   // 1. LOCKED CHARACTER PROFILES (consistent across all scenes)
   const CHARACTERS = {
-    // Example: human, monkey, dog, lion, bird, ghost, etc.
+    // Example: { id: "thakur", name: "Thakur Sahab", species: "human", palette: { skin: "#e5a773", top: "#f8fafc", bottom: "#1e293b", hair: "#1a1412" }, traits: ["turban", "moustache"] }
   };
 
   // 2. EXACT STORY TIMELINE, SUBTITLES & SFX
   const STORY = {
     title: "Clean Title (no markdown)",
     handle: "@zuppo.ai4", // override with injected userHandle
-    totalDuration: 30.0,
+    totalDuration: 46.0,
     fps: 30,
     clips: [
-      { uid: "c_1", sceneType: "sc1_unique_name", title: "Short Label", color: "#0284c7", srcStart: 0.0, srcDuration: 4.0, speed: 1.0, zoom: 1.0 }
+      { uid: "c_1", sceneType: "sc1_unique_name", title: "Short Label", color: "#0284c7", srcStart: 0.0, srcDuration: 5.0, speed: 1.0, zoom: 1.0 }
     ],
     beats: [
-      { uid: "b_1", start: 0.0, end: 2.0, hindi: "...", hinglish: "...", english: "...", goldWord: "..." }
+      { uid: "b_1", start: 0.0, end: 2.5, hindi: "...", hinglish: "...", english: "...", goldWord: "..." }
     ],
     sfx: [
-      { at: 0.5, type: "pop" }
+      // Rich procedural SFX types supported by studio:
+      // mysteryIntro, nightAmbience, peacefulChime, vaultCreak, goldWatchTick, sparklePing,
+      // shockSting, detectiveStep, waterPour, ironSteamHiss, cupClink, gateCreak,
+      // clockTickTock, whoosh, pop, confettiChime, punchlineSting, thunder, roar, heartBreak
+      { at: 0.2, type: "mysteryIntro" }
     ]
   };
 
@@ -4297,18 +4307,19 @@ const STORY_MODULE = (function () {
   const SCENE_HELPERS = {
     // Build ALL reusable procedural Canvas 2D helpers needed for this story:
     // - drawWatermark(ctx, handle)
-    // - drawCloud / drawTree / drawVillageHut / drawBuilding / drawRoom / drawStreetlamp etc.
-    // - drawHuman(ctx, charDef, opts, t) — universal bottom-center feet anchor (x, y) on y=410..490
+    // - drawBadge(ctx, text, x, y, bgColor, textColor, maxW, fontSize) — MUST set ctx.font BEFORE ctx.measureText, step down font size if textW + 26 > maxW (maxW <= 324)!
+    // - drawPillRow(ctx, labels, y, maxTotalW, gap) — compute shared pill width (324 - gap*(n-1))/n centered at x=180!
+    // - drawCloud / drawTree (outer silhouette pass first, then green canopy fills — ZERO internal circle strokes!)
+    // - drawHuman(ctx, charDef, opts, t) — universal bottom-center feet anchor (x, y) on y=415..458
     // - drawAnimal / drawMonkey / drawDog / drawLion / drawBird / drawGhost as required
-    // - drawBadge / drawSpeechBubble / drawFire / drawLightning / drawHeart / drawCustomProps
+    // - drawSpeechBubble / drawFire / drawLightning / drawHeart / drawCustomProps
   };
 
   // 4. ONE UNIQUE DETAILED PROCEDURAL RENDERER PER sceneType IN STORY.clips
   const SCENE_RENDERERS = {
     sc1_unique_name(ctx, lt, clipSrcDur, zoom, state) {
       // Virtual canvas: 360 x 640
-      // Sky/walls y=0..380 | Ground/feet y=410..490 | Subtitles y=495..565 | Watermark y=605..625
-      // Follow strict 6-layer Z-order. Every object, prop & emotion matches this exact beat!
+      // Follow strict Non-Overlapping Vertical Layout Zones & 6-layer Z-order!
     }
   };
 
@@ -4330,20 +4341,27 @@ const STORY_MODULE = (function () {
   return { CHARACTERS, STORY, SCENE_HELPERS, SCENE_RENDERERS, renderScene };
 })();
 
-Strict Visual & Coding Quality Rules:
-- Every clip.sceneType MUST have its own matching function in SCENE_RENDERERS (NEVER use Object.values(SCENE_RENDERERS)[0] as a silent fallback).
-- Every scene location MUST genuinely match the story text (never dump park/village/street scenes into an office box).
-- Keep exact locked character species, colors, and outfits across every scene:
-  * Humans: shaded round head, hair/cap/bun, expressive eyes (blink + sad/shocked/crying/laughing/happy), thin wire glasses (never opaque black rectangles covering the eyes), lip-sync mouth when state.isSpeaking is true, shaded capsule torso, collar/tie/apron/saree, clean stick limbs & shoes.
-  * Monkeys: distinct fur body, tan belly, round ears, tan muzzle, animated curled tail, agile limbs—never draw a human body labeled monkey.
-  * Dogs, lions, birds, ghosts, objects: authentic stylized shapes & animations.
-- Tree canopies (`drawTree`): draw the dark outline circles FIRST on an outer pass (or fill silhouette with #090d16 at radius + 2.4), then draw all green canopy fills on top so there are ZERO overlapping black circle-stroke intersections inside the foliage.
-- Watermark (`drawWatermark`): draw light translucent white/gold text (`rgba(254, 240, 138, 0.9)`) with a subtle dark stroke (`rgba(9, 13, 22, 0.78)`) at `y = 612` so it stays crisp above the bottom HUD edge even on dark/green ground.
-- Strict Z-order: sky/wall -> distant scenery -> midground furniture (chair back/bench/bed) -> characters (hide/clip lower legs behind foreground desk/table when seated!) -> foreground desks/tables/computers/bushes -> VFX, speech bubbles, tilted badges, and subtle handle watermark.
-- For fire/flames: draw compact, organic multi-layered flames (glow + deep red outer S-curve + amber mid + yellow-white core + rising embers), never giant flat triangles.
-- Clean subtitles: keep key faces/props above y=495 so bottom auto-wrapped subtitles never block the action. Do NOT render subtitle text inside SCENE_RENDERERS (the studio renders wrapped STORY.beats captions cleanly at y=495..565).
-- Zero external dependencies: pure Canvas 2D API (ctx.*) and standard JS math ONLY. Do NOT call fetch, DOM APIs, window, document, localStorage, cookies, or external URLs/images.
-- Always check helper definitions before calling them so no ReferenceError or freeze occurs at any timestamp (e.g., mid-video scene transitions)."""
+Strict Visual, Anatomy, Safe-Zone & Coding Quality Rules:
+1. **Strict Non-Overlapping Vertical Layout Zones (`360 x 640` virtual canvas):**
+   - Top Header / Badge Zone: `y = 36..88`, `x = 18..342` (max width `324px`).
+   - Secondary Clock / Label Zone: `y = 98..150` (keep clear of top badges & safe/vault box).
+   - Main Visual Action Zone: `y = 110..462`, ground/feet baseline `y = 415..458`.
+     * On multi-card riddle endings ("1, 2 or 3?"), place suspect cards in `y = 105..345`, `"1, 2 or 3?"` prompt at `y = 376`, and compact `"COMMENT ANSWER • FOLLOW FOR PART 2"` pills strictly inside `y = 408..466` — NEVER below `y = 472`!
+   - Subtitle Safe Zone: `y = 492..575` (dedicated band — NO scene pills, CTAs, or buttons allowed here, and do NOT render subtitle text inside SCENE_RENDERERS; the studio renders STORY.beats cleanly here).
+   - Watermark Safe Zone: `y = 602..624`, light readable contrast (`rgba(255, 255, 255, 0.72)` with subtle dark stroke `rgba(9, 13, 22, 0.78)` at `y = 614`) — never invisible dark text on dark green!
+2. **Dynamic Pill / Badge Auto-Sizing:**
+   - ALWAYS set `ctx.font` FIRST, call `ctx.measureText(text).width`, and compute pill width dynamically `Math.min(maxW, textW + 26)` (with `maxW <= 324`). If `textW + 26 > maxW`, step down font size in a loop until text fits cleanly with >= 10px padding each side.
+   - Multi-pill rows (like `1. MALI | 2. DHOBI | 3. GUARD`) MUST compute shared width `(324 - gap * (n - 1)) / n` centered at `x = 180` so edges never clip off-canvas.
+3. **Clean Character Anatomy & Face Alignment:**
+   - Anchor `(x, y)` strictly at **bottom-center feet point** on the ground baseline (`y = 415..458`).
+   - Connect neck, torso, shoulder joints, upper/lower arms, and hands seamlessly — NO detached floating arms/hands and NO floating neck ovals above the shirt.
+   - Draw hats/caps/turbans cleanly above the brow line so eyes are NEVER covered.
+   - Draw eyebrows, eyes (white sclera + dark pupils), **moustache strictly ABOVE the upper lip** (never a red blob overlapping the moustache), and a clean distinct mouth (`smile`, `neutral`, `surprised 'O'`, `worried/sad`, `talking` lip-sync when `state.isSpeaking`).
+   - Monkeys: distinct fur body, tan belly, round ears, tan muzzle, animated curled tail, agile limbs — never draw a human body labeled monkey.
+4. **Strict 6-Layer Z-Order & Prop Accuracy:**
+   - 1. Sky/wall gradient, moon/sun, clouds, stars -> 2. Distant scenery, haveli/trees (draw tree canopy fills cleanly with NO internal intersecting black circle strokes!) -> 3. Midground furniture (chair back, iron gate bars, wooden stool flush on floor, park bench, table back) -> 4. Characters (clip/hide lower legs behind foreground desk/ironing table when seated/standing behind!) -> 5. Foreground props (open vault with visible golden watch in 6:00 AM shot; real plants/flowerbeds with colorful flowers directly under Mali's water stream; ironing table with folded clothes & steaming iron for Dhobi; steaming tea cup anchored in Chowkidar's hand) -> 6. VFX, dynamically sized badges, and handle watermark.
+5. **Every `clip.sceneType` MUST have its own matching function in `SCENE_RENDERERS`** (NEVER use `Object.values(SCENE_RENDERERS)[0]` fallback).
+6. **Zero external dependencies:** pure Canvas 2D API (`ctx.*`) and standard JS math ONLY. Do NOT call fetch, DOM APIs, window, document, localStorage, cookies, or external URLs/images."""
 
 
 def build_natural_plan_script_prompt(
@@ -4357,8 +4375,9 @@ def build_natural_plan_script_prompt(
     has_media: bool = False,
     ref_duration_sec: float | None = None,
     ref_transcript: str = "",
+    selected_characters: list[dict[str, Any]] | None = None,
 ) -> tuple[str, str]:
-    """Build natural 2-phase (PLAN -> STORY_MODULE) prompt without rigid JSON schema clamping."""
+    """Build natural 2-phase (PLAN -> STORY_MODULE) prompt with realistic pacing & locked user characters."""
     user_handle = (handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
     eff_mode = "clone" if mode == "clone" else "new"
     clean_story = strip_markdown_text(story_text)
@@ -4372,6 +4391,26 @@ def build_natural_plan_script_prompt(
     capped_dur = min(MAX_VIDEO_DURATION_SEC, max(5.0, float(target_duration))) if target_duration else None
     if eff_mode == "clone" and ref_duration_sec and ref_duration_sec > 0:
         capped_dur = min(MAX_VIDEO_DURATION_SEC, max(3.0, float(ref_duration_sec)))
+
+    # Realistic duration estimate from word count (~2.5 words/sec + pauses + riddle hold)
+    word_count = len(clean_story.split())
+    has_riddle = any(k in clean_story.lower() for k in ("?", "kaun", "कौन", "1, 2", "comment", "guess", "batao", "बताओ"))
+    if not capped_dur and word_count > 0:
+        est = word_count / 2.55 + (6.5 if has_riddle else 2.5) + min(6.0, max(1.0, word_count / 25.0))
+        if word_count >= 75:
+            est = max(45.0, min(54.0, est))
+        else:
+            est = max(18.0, min(54.0, est))
+        capped_dur_hint = round(est, 1)
+    else:
+        capped_dur_hint = None
+
+    char_lock_block = ""
+    if selected_characters:
+        char_lock_block = (
+            "\nUSER-SELECTED LOCKED CHARACTERS (MUST include these exact characters, species, palettes, traits, and roles in `STORY_MODULE.CHARACTERS` and render them in the matching scenes!):\n"
+            + json.dumps(selected_characters, ensure_ascii=False, indent=2)
+        )
 
     pure_hindi_only = any(
         k in clean_instr.lower() for k in ("pure hindi", "only hindi", "no english", "keval hindi", "sirf hindi")
@@ -4395,17 +4434,19 @@ Focus Language: {lang_label}
 Aspect Ratio Target: {aspect_ratio}
 {dur_line}
 {tr_section}
+{char_lock_block}
 {f'Additional Story Text (Markdown stripped):\n"""{clean_story}"""' if clean_story else ''}
 {f'Clone Instructions:\n"""{clean_instr}"""' if clean_instr else ''}
 {hindi_note}
 
 First write your thorough scene-by-scene plan inside ===PLAN_START=== ... ===PLAN_END===, then write the complete standalone `STORY_MODULE` JavaScript inside ===SCRIPT_START=== ... ===SCRIPT_END===."""
     else:
-        dur_line = (
-            f"Target totalDuration: {capped_dur:.1f}s (strictly <= 60.0s; sum of clips.srcDuration / speed must match ~{capped_dur:.1f}s)."
-            if capped_dur
-            else "Choose a well-paced totalDuration between 18s and 45s (strictly <= 60.0s) matching the full story."
-        )
+        if capped_dur:
+            dur_line = f"Target totalDuration: {capped_dur:.1f}s (strictly <= 60.0s; sum of clips.srcDuration / speed must match ~{capped_dur:.1f}s)."
+        elif capped_dur_hint:
+            dur_line = f"Story has {word_count} words — pace naturally at ~{capped_dur_hint:.1f}s (typically 45-52s for multi-scene mystery/list stories, strictly <= 60.0s; NEVER rush or skip story beats/timestamps/suspects!)."
+        else:
+            dur_line = "Choose a well-paced totalDuration between 20s and 48s (strictly <= 60.0s) matching every story beat."
         media_line = "\nReference media is attached — inspect its characters, palette, style, and framing." if has_media else ""
         story_block = (
             f'STORY PASTE AREA (Single Source of Truth for Plot & Narration — Markdown already stripped):\n"""{clean_story}"""'
@@ -4420,13 +4461,14 @@ First write your thorough scene-by-scene plan inside ===PLAN_START=== ... ===PLA
         user_msg = f"""MODE: NEW VIDEO
 {story_block}
 {instr_block}
+{char_lock_block}
 
 Watermark Handle: {user_handle}
 Focus Subtitle Language: {lang_label} (fill `hindi`, `hinglish`, `english`, and `goldWord` cleanly on every beat)
 Aspect Ratio Target: {aspect_ratio}
 {dur_line}{media_line}{hindi_note}
 
-First think through every scene, location, prop, character species/palette, and 6-layer Z-order inside ===PLAN_START=== ... ===PLAN_END===.
+First think through every scene, location, prop, character species/palette, safe-zone placement, and 6-layer Z-order inside ===PLAN_START=== ... ===PLAN_END===.
 Then write the complete standalone `STORY_MODULE` JavaScript inside ===SCRIPT_START=== ... ===SCRIPT_END===."""
 
     return NATURAL_GEMINI_SYSTEM_PROMPT, user_msg
@@ -4481,20 +4523,29 @@ def build_natural_followup_edit_prompt(
     playhead_sec: float | None = None,
     handle: str = "@zuppo.ai4",
     lang: str = "hinglish",
+    selected_characters: list[dict[str, Any]] | None = None,
 ) -> tuple[str, str]:
     """Follow-Up Edit prompt: inspect hidden plan + STORY_MODULE and patch ONLY what user asked."""
     sys_p = NATURAL_GEMINI_SYSTEM_PROMPT + """
 
 FOLLOW-UP EDIT MODE INSTRUCTIONS:
 You are editing an EXISTING working `STORY_MODULE` script based on the user's follow-up request.
-1. Inside ===PLAN_START=== ... ===PLAN_END===, inspect the existing plan and script, identify ONLY the scene(s), prop(s), character detail(s), timing/speed, or subtitle line(s) that need changing, and preserve every untouched scene, character palette, and timestamp intact.
+1. Inside ===PLAN_START=== ... ===PLAN_END===, inspect the existing plan and script, identify ONLY the scene(s), prop(s), character swap(s), timing/speed, or subtitle line(s) that need changing, and preserve every untouched scene, character palette, and timestamp intact.
 2. Inside ===SCRIPT_START=== ... ===SCRIPT_END===, output the complete updated `const STORY_MODULE = (function () { ... })();` with ONLY the requested changes applied cleanly (all untouched scenes, helpers, characters, and beats preserved verbatim)."""
+
+    char_block = (
+        "\nUSER-SELECTED CHARACTERS (apply/swap cleanly if requested or matching role):\n"
+        + json.dumps(selected_characters, ensure_ascii=False, indent=2)
+        if selected_characters
+        else ""
+    )
 
     user_msg = f"""ACTIVE FOLLOW-UP EDIT REQUEST
 Selected Clip UID: {selected_clip_id or 'none'}
 Playhead Time: {f'{playhead_sec:.2f}s' if playhead_sec is not None else '0.00s'}
 Configured Handle: {handle}
 Focus Language: {lang}
+{char_block}
 
 PREVIOUS INTERNAL PLAN:
 ===PLAN_START===
@@ -4610,10 +4661,15 @@ def merge_scene_renderers_into_story_module(script_source: str, batch_js: str) -
 
 
 def inject_handle_and_clean_story_in_module(script_source: str, handle: str) -> str:
-    """Ensure STORY.handle inside STORY_MODULE uses the user's configured handle."""
+    """Ensure STORY.handle inside STORY_MODULE uses the user's configured handle and remove silent Object.values()[0] renderer fallbacks."""
     clean_h = (handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
     escaped_h = json.dumps(clean_h, ensure_ascii=False)
-    ro, rc, story_obj_src = _extract_js_decl_span(script_source, "STORY")
+    out = re.sub(
+        r"SCENE_RENDERERS\s*\[\s*([a-zA-Z0-9_$]+)\s*\]\s*\|\|\s*Object\.values\s*\(\s*SCENE_RENDERERS\s*\)\s*\[\s*0\s*\]",
+        r"SCENE_RENDERERS[\1]",
+        str(script_source or ""),
+    )
+    ro, rc, story_obj_src = _extract_js_decl_span(out, "STORY")
     if ro != -1 and story_obj_src:
         patched = re.sub(
             r'(\bhandle\s*:\s*)(?:"[^"]*"|\'[^\']*\')',
@@ -4621,8 +4677,8 @@ def inject_handle_and_clean_story_in_module(script_source: str, handle: str) -> 
             story_obj_src,
             count=1,
         )
-        return script_source[:ro] + patched + script_source[rc:]
-    return script_source
+        return out[:ro] + patched + out[rc:]
+    return out
 
 
 def inspect_and_verify_story_module(
@@ -4909,6 +4965,7 @@ def build_sanitized_story_meta(
     target_duration: float | None = None,
     instructions: str = "",
     mode: str = "new",
+    selected_characters: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Normalize STORY_MODULE metadata into sanitized storyMeta for the frontend & InShot editor (zero raw script)."""
     raw_story = (extracted or {}).get("story") or {}
@@ -4920,6 +4977,22 @@ def build_sanitized_story_meta(
             clean_cid = re.sub(r"[^a-zA-Z0-9_]", "", str(cid)) or f"char_{len(characters) + 1}"
             if isinstance(cobj, dict):
                 characters[clean_cid] = _sanitize_character(clean_cid, cobj)
+    if isinstance(selected_characters, list):
+        for sc_idx, sel in enumerate(selected_characters, start=1):
+            if not isinstance(sel, dict):
+                continue
+            raw_sid = str(sel.get("id") or f"custom_{sc_idx}")
+            clean_sid = re.sub(r"[^a-zA-Z0-9_]", "", raw_sid) or f"custom_{sc_idx}"
+            sel_name_l = str(sel.get("name") or "").strip().lower()
+            target_key = clean_sid if clean_sid in characters else None
+            if target_key is None and sel_name_l:
+                for ek, ev in characters.items():
+                    if str(ev.get("name") or "").strip().lower() == sel_name_l:
+                        target_key = ek
+                        break
+            if target_key is None:
+                target_key = clean_sid
+            characters[target_key] = _sanitize_character(target_key, sel)
     if not characters:
         characters = {"char1": _sanitize_character("char1", {"name": "Hero", "species": "human"})}
 

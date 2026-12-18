@@ -152,6 +152,96 @@
       </div>
     </div>
 
+    <!-- SELECT CHARACTER MODAL (BUILT-IN/VIDEO + USER CUSTOM CHARACTERS) -->
+    <div class="modal-backdrop hidden" id="characterPickerModal">
+      <div class="modal-card modal-wide char-modal-card">
+        <div class="modal-hdr">
+          <h2>👤 Select Characters</h2>
+          <button class="icon-btn" id="closeCharPickerBtn" title="Close">✕</button>
+        </div>
+        <div class="char-tabs-bar">
+          <button type="button" class="char-tab-btn active" data-chartab="builtin">🎭 Video / Built-in Cast</button>
+          <button type="button" class="char-tab-btn" data-chartab="custom">✨ My Custom Characters</button>
+        </div>
+
+        <div class="char-tab-pane" id="charPaneBuiltin">
+          <div id="charVideoDetectedWrap" class="hidden">
+            <div class="char-sec-lbl">Detected in Current Video</div>
+            <div class="char-grid" id="charVideoGrid"></div>
+          </div>
+          <div class="char-sec-lbl">Built-in Preset Cast (Click to select one or multiple)</div>
+          <div class="char-grid" id="charBuiltinGrid"></div>
+        </div>
+
+        <div class="char-tab-pane hidden" id="charPaneCustom">
+          <div class="char-custom-hdr">
+            <span class="char-sec-lbl" style="margin:0;">Saved Custom Characters</span>
+            <button type="button" class="btn accent sm" id="openNewCustomCharBtn">+ Create Character</button>
+          </div>
+          <div class="char-grid" id="charCustomGrid"></div>
+
+          <div class="char-builder-card hidden" id="charBuilderCard">
+            <div class="char-builder-hdr">
+              <span id="charBuilderTitle">Create Custom Character</span>
+              <button type="button" class="icon-btn" id="cancelCharBuilderBtn" title="Cancel">✕</button>
+            </div>
+            <div class="char-builder-body">
+              <canvas id="charBuilderPreview" width="110" height="145" class="char-builder-canvas"></canvas>
+              <div class="char-builder-fields">
+                <div class="char-builder-row">
+                  <div class="field" style="flex:1.4;">
+                    <label>Name</label>
+                    <input type="text" id="cbNameInput" placeholder="e.g. Raja Vikram" maxlength="28" />
+                  </div>
+                  <div class="field" style="flex:1;">
+                    <label>Species</label>
+                    <select id="cbSpeciesSel">
+                      <option value="human">Human</option>
+                      <option value="monkey">Monkey</option>
+                      <option value="dog">Dog</option>
+                      <option value="lion">Lion</option>
+                      <option value="bird">Bird</option>
+                      <option value="ghost">Ghost</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="char-color-row">
+                  <label class="char-col-item"><span>Skin/Fur</span><input type="color" id="cbSkinColor" value="#e5a773" /></label>
+                  <label class="char-col-item"><span>Top/Outfit</span><input type="color" id="cbTopColor" value="#2563eb" /></label>
+                  <label class="char-col-item"><span>Bottom</span><input type="color" id="cbBottomColor" value="#1e293b" /></label>
+                  <label class="char-col-item"><span>Hair/Cap</span><input type="color" id="cbHairColor" value="#1a1412" /></label>
+                </div>
+                <div class="char-traits-wrap" id="cbTraitsWrap">
+                  <label class="char-trait-chk"><input type="checkbox" value="glasses" /> Glasses</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="moustache" /> Moustache</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="hat" /> Hat/Cap</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="turban" /> Turban/Pagdi</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="apron" /> Apron</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="saree" /> Saree</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="tie" /> Tie</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="hoodie" /> Hoodie</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="headband" /> Headband</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="headphones" /> Headphones</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="bun" /> Bun/LongHair</label>
+                </div>
+                <div class="row-actions" style="justify-content:flex-end;">
+                  <button type="button" class="btn green sm" id="saveCustomCharBtn">💾 Save Character</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="char-modal-footer">
+          <span id="charSelectionSummary" style="font-size:11.5px; color:#94a3b8;">0 characters locked</span>
+          <div class="row-actions">
+            <button type="button" class="btn secondary sm" id="clearCharSelectionBtn">Clear All</button>
+            <button type="button" class="btn accent sm" id="doneCharPickerBtn">Done ✓</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- CLEAN STUDIO HEADER WITH PROMINENT LOGO & RIGHT TOOLS POPUP -->
     <header class="studio-header">
       <div class="header-brand">
@@ -273,6 +363,15 @@
             <input type="text" id="storyHandleInput" class="opt-handle" value="@zuppo.ai4" title="Watermark Handle" />
           </div>
 
+          <!-- COMPACT SELECT CHARACTER PICKER BAR -->
+          <div class="char-picker-bar">
+            <button type="button" class="char-picker-btn" id="openCharPickerBtn" title="Pick built-in or custom characters to lock into this video">
+              <span>👤 Select Character</span>
+              <span class="char-count-pill" id="charCountPill">Auto</span>
+            </button>
+            <div class="selected-char-chips hidden" id="selectedCharChips"></div>
+          </div>
+
           <div class="composer-field-block">
             <div class="composer-field-hdr">
               <span>📖 Story Paste Area</span>
@@ -344,6 +443,31 @@
             </p>
           </div>
           <iframe id="previewFrame" class="hidden" title="Video Preview Player"></iframe>
+
+          <!-- CENTERED ANIMATED % CIRCULAR PROGRESS LOADER -->
+          <div class="gen-progress-overlay hidden" id="genProgressOverlay" role="status" aria-live="polite">
+            <div class="gen-progress-card">
+              <div class="gen-ring-wrap">
+                <div class="gen-ring-halo"></div>
+                <svg class="gen-ring-svg" width="140" height="140" viewBox="0 0 140 140">
+                  <defs>
+                    <linearGradient id="zuppoRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stop-color="#38bdf8"/>
+                      <stop offset="50%" stop-color="#a855f7"/>
+                      <stop offset="100%" stop-color="#facc15"/>
+                    </linearGradient>
+                  </defs>
+                  <circle class="gen-ring-track" cx="70" cy="70" r="58" stroke-width="10" fill="none" />
+                  <circle class="gen-ring-fill" id="genRingFill" cx="70" cy="70" r="58" stroke-width="10" fill="none"
+                          stroke="url(#zuppoRingGrad)" stroke-linecap="round"
+                          stroke-dasharray="364.42" stroke-dashoffset="364.42" />
+                </svg>
+                <div class="gen-ring-pct" id="genRingPct">0%</div>
+              </div>
+              <div class="gen-progress-title" id="genProgressTitle">Generating...</div>
+              <div class="gen-progress-sub" id="genProgressSub">Reading story &amp; planning scenes...</div>
+            </div>
+          </div>
         </div>
       </main>
     </div>

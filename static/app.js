@@ -24,6 +24,10 @@
     playheadSec: 0,
     attachedAudioFile: null,
     attachedMediaRefs: [],
+    selectedCharacters: [],
+    customCharacters: [],
+    videoCharacters: [],
+    editingCustomCharId: null,
     activeRunId: null,
     runs: []
   };
@@ -882,10 +886,478 @@
         state.hasActiveVideo = true;
         state.canUndo = Boolean(bp.can_undo);
         state.canRedo = Boolean(bp.can_redo);
+        updateDetectedVideoCharacters(bp.story_meta);
         updateHistoryButtonsUI();
       }
     } catch {}
   };
+
+  // =========================================================================
+  // 2D. SELECT CHARACTER PICKER (BUILT-IN/VIDEO + USER CUSTOM CHARACTERS)
+  // =========================================================================
+  const BUILTIN_CHARACTER_PRESETS = [
+    { id: 'detective_dimag', name: 'Detective Dimag', species: 'human', palette: { skin: '#e8ad78', top: '#475569', bottom: '#1e293b', hair: '#1a1412' }, traits: ['hat', 'glasses', 'tie'] },
+    { id: 'thakur_sahab', name: 'Thakur Sahab', species: 'human', palette: { skin: '#e5a773', top: '#f8fafc', bottom: '#1e293b', hair: '#cbd5e1' }, traits: ['turban', 'moustache'] },
+    { id: 'mali', name: 'Mali (Gardener)', species: 'human', palette: { skin: '#d89b66', top: '#15803d', bottom: '#334155', hair: '#1a1412' }, traits: ['hat', 'apron'] },
+    { id: 'dhobi', name: 'Dhobi (Ironer)', species: 'human', palette: { skin: '#e2a36e', top: '#facc15', bottom: '#475569', hair: '#1a1412' }, traits: ['moustache', 'headband'] },
+    { id: 'chowkidar', name: 'Chowkidar (Guard)', species: 'human', palette: { skin: '#d4945e', top: '#92400e', bottom: '#1e293b', hair: '#334155' }, traits: ['hat', 'moustache'] },
+    { id: 'pappu', name: 'Pappu', species: 'human', palette: { skin: '#e5a773', top: '#1f8a70', bottom: '#2b303a', hair: '#1a1412' }, traits: ['tie'] },
+    { id: 'motu', name: 'Motu Halwai', species: 'human', palette: { skin: '#f2b880', top: '#facc15', bottom: '#334155', hair: '#1a1412' }, traits: ['apron', 'moustache'] },
+    { id: 'inspector', name: 'Inspector', species: 'human', palette: { skin: '#e2a36e', top: '#b45309', bottom: '#78350f', hair: '#1a1412' }, traits: ['hat', 'moustache'] },
+    { id: 'girlfriend', name: 'Girlfriend', species: 'human', palette: { skin: '#f4be86', top: '#f472b6', bottom: '#2b2b30', hair: '#1a1412' }, traits: ['bun', 'glasses'] },
+    { id: 'bandar', name: 'Bandar (Monkey)', species: 'monkey', palette: { skin: '#f1c294', fur: '#8c5327', belly: '#f1c294', top: '#8c5327', bottom: '#633716', hair: '#633716' }, traits: ['curved_tail', 'round_ears'] }
+  ];
+
+  const ROLE_OPTIONS = ['Auto-assign', 'Hero', 'Boss', 'Detective', 'Suspect 1', 'Suspect 2', 'Suspect 3'];
+
+  function _openCharsIdb() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) return reject(new Error('no-idb'));
+      const req = window.indexedDB.open('zuppo_custom_chars_v1', 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('chars')) db.createObjectStore('chars');
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  function loadCustomCharacters() {
+    try {
+      const raw = localStorage.getItem('zuppo_custom_characters_v1');
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) state.customCharacters = arr;
+      }
+    } catch {}
+    _openCharsIdb().then(db => {
+      const tx = db.transaction('chars', 'readonly');
+      const r = tx.objectStore('chars').get('library');
+      r.onsuccess = () => {
+        if (Array.isArray(r.result) && r.result.length && !state.customCharacters.length) {
+          state.customCharacters = r.result;
+          renderCharacterModalGrids();
+        }
+      };
+    }).catch(() => {});
+  }
+
+  function saveCustomCharacters() {
+    try { localStorage.setItem('zuppo_custom_characters_v1', JSON.stringify(state.customCharacters)); } catch {}
+    _openCharsIdb().then(db => {
+      const tx = db.transaction('chars', 'readwrite');
+      tx.objectStore('chars').put(state.customCharacters, 'library');
+    }).catch(() => {});
+  }
+
+  function drawMiniCharAvatar(canvas, ch) {
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    const pal = ch.palette || {};
+    const sp = String(ch.species || 'human').toLowerCase();
+    const traits = Array.isArray(ch.traits) ? ch.traits : [];
+    const skin = pal.skin || pal.belly || '#e5a773';
+    const top = pal.fur || pal.top || '#2563eb';
+    const bot = pal.bottom || '#1e293b';
+    const hair = pal.hair || '#1a1412';
+    const cx = W * 0.5, baseY = H - 10;
+
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = '#090d16';
+    ctx.lineWidth = 2;
+
+    if (sp === 'bird') {
+      ctx.fillStyle = top;
+      ctx.beginPath(); ctx.ellipse(cx, H * 0.55, 20, 14, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx + 12, H * 0.42, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath(); ctx.moveTo(cx + 21, H * 0.40); ctx.lineTo(cx + 30, H * 0.44); ctx.lineTo(cx + 21, H * 0.48); ctx.closePath(); ctx.fill();
+      return;
+    }
+
+    if (sp === 'ghost') {
+      ctx.fillStyle = top === '#2563eb' ? '#e2e8f0' : top;
+      ctx.beginPath();
+      ctx.arc(cx, H * 0.42, 22, Math.PI, 0);
+      ctx.lineTo(cx + 22, H * 0.78);
+      ctx.lineTo(cx + 10, H * 0.72);
+      ctx.lineTo(cx, H * 0.78);
+      ctx.lineTo(cx - 10, H * 0.72);
+      ctx.lineTo(cx - 22, H * 0.78);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#090d16';
+      ctx.beginPath(); ctx.arc(cx - 7, H * 0.42, 3, 0, Math.PI * 2); ctx.arc(cx + 7, H * 0.42, 3, 0, Math.PI * 2); ctx.fill();
+      return;
+    }
+
+    if (sp === 'monkey') {
+      // Curled tail
+      ctx.strokeStyle = top; ctx.lineWidth = 4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(cx - 14, baseY - 22); ctx.bezierCurveTo(cx - 36, baseY - 28, cx - 34, baseY - 58, cx - 22, baseY - 64); ctx.stroke();
+    }
+
+    // Legs & body
+    ctx.strokeStyle = '#090d16'; ctx.lineWidth = 2;
+    ctx.fillStyle = bot;
+    ctx.fillRect(cx - 10, baseY - 26, 8, 22);
+    ctx.fillRect(cx + 2, baseY - 26, 8, 22);
+    ctx.fillStyle = top;
+    ctx.beginPath(); ctx.roundRect(cx - 16, baseY - 64, 32, 40, 12); ctx.fill(); ctx.stroke();
+    if (sp !== 'human') {
+      ctx.fillStyle = skin;
+      ctx.beginPath(); ctx.ellipse(cx, baseY - 44, 9, 13, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    if (traits.includes('apron')) {
+      ctx.fillStyle = '#f8fafc'; ctx.fillRect(cx - 11, baseY - 52, 22, 24);
+    }
+    if (traits.includes('tie')) {
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath(); ctx.moveTo(cx - 3, baseY - 62); ctx.lineTo(cx + 3, baseY - 62); ctx.lineTo(cx, baseY - 42); ctx.closePath(); ctx.fill();
+    }
+    if (traits.includes('saree')) {
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath(); ctx.moveTo(cx - 14, baseY - 60); ctx.lineTo(cx + 15, baseY - 30); ctx.lineTo(cx + 8, baseY - 26); ctx.lineTo(cx - 15, baseY - 52); ctx.closePath(); ctx.fill();
+    }
+
+    // Head
+    const hy = baseY - 82;
+    if (sp === 'monkey' || sp === 'lion' || sp === 'dog') {
+      ctx.fillStyle = top;
+      ctx.beginPath(); ctx.arc(cx - 18, hy - 2, 6, 0, Math.PI * 2); ctx.arc(cx + 18, hy - 2, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    ctx.fillStyle = sp === 'human' ? skin : top;
+    ctx.beginPath(); ctx.arc(cx, hy, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (sp === 'human') {
+      ctx.fillStyle = hair;
+      ctx.beginPath(); ctx.ellipse(cx, hy - 13, 18, 8, 0, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.fillStyle = skin;
+      ctx.beginPath(); ctx.ellipse(cx, hy + 5, 11, 8, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    if (traits.includes('turban')) {
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath(); ctx.ellipse(cx, hy - 16, 20, 10, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    } else if (traits.includes('hat')) {
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(cx - 21, hy - 16, 42, 4);
+      ctx.fillRect(cx - 12, hy - 28, 24, 12);
+    }
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(cx - 5, hy - 2, 3.5, 0, Math.PI * 2); ctx.arc(cx + 5, hy - 2, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#090d16';
+    ctx.beginPath(); ctx.arc(cx - 5, hy - 2, 1.7, 0, Math.PI * 2); ctx.arc(cx + 5, hy - 2, 1.7, 0, Math.PI * 2); ctx.fill();
+    if (traits.includes('glasses')) {
+      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(cx - 5, hy - 2, 5, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx + 5, hy - 2, 5, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (traits.includes('moustache')) {
+      ctx.fillStyle = '#18181b';
+      ctx.beginPath(); ctx.ellipse(cx - 4, hy + 4, 5, 2, -0.2, 0, Math.PI * 2); ctx.ellipse(cx + 4, hy + 4, 5, 2, 0.2, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function updateDetectedVideoCharacters(storyMeta) {
+    const charsObj = (storyMeta && storyMeta.characters) || {};
+    state.videoCharacters = Object.values(charsObj).map(c => ({
+      id: c.id,
+      name: c.name || c.id,
+      species: c.species || 'human',
+      palette: c.palette || {},
+      traits: Array.isArray(c.traits) ? c.traits : []
+    }));
+  }
+
+  function renderSelectedCharacterChips() {
+    const chipsWrap = $('selectedCharChips');
+    const pill = $('charCountPill');
+    if (pill) {
+      pill.textContent = state.selectedCharacters.length ? `${state.selectedCharacters.length} Locked` : 'Auto';
+    }
+    if ($('charSelectionSummary')) {
+      $('charSelectionSummary').textContent = `${state.selectedCharacters.length} character(s) locked`;
+    }
+    if (!chipsWrap) return;
+    chipsWrap.innerHTML = '';
+    if (!state.selectedCharacters.length) {
+      chipsWrap.classList.add('hidden');
+      return;
+    }
+    chipsWrap.classList.remove('hidden');
+    state.selectedCharacters.forEach((sc, idx) => {
+      const chip = document.createElement('span');
+      chip.className = 'sel-char-chip';
+      const dot = document.createElement('span');
+      dot.className = 'sel-char-dot';
+      dot.style.background = (sc.palette && (sc.palette.fur || sc.palette.top)) || '#38bdf8';
+      const lbl = document.createElement('span');
+      const roleTag = sc.role && sc.role !== 'Auto-assign' ? ` (${sc.role})` : '';
+      lbl.textContent = `${sc.name}${roleTag}`;
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'sel-char-x';
+      x.textContent = '×';
+      x.onclick = () => {
+        state.selectedCharacters.splice(idx, 1);
+        renderSelectedCharacterChips();
+        renderCharacterModalGrids();
+      };
+      chip.append(dot, lbl, x);
+      chipsWrap.appendChild(chip);
+    });
+  }
+
+  function toggleCharacterSelection(charObj) {
+    const idx = state.selectedCharacters.findIndex(x => x.id === charObj.id);
+    if (idx >= 0) {
+      state.selectedCharacters.splice(idx, 1);
+    } else {
+      state.selectedCharacters.push({
+        id: charObj.id,
+        name: charObj.name,
+        species: charObj.species || 'human',
+        palette: { ...(charObj.palette || {}) },
+        traits: [...(charObj.traits || [])],
+        role: 'Auto-assign'
+      });
+    }
+    renderSelectedCharacterChips();
+    renderCharacterModalGrids();
+  }
+
+  function makeCharCardElement(ch, isCustom = false) {
+    const selItem = state.selectedCharacters.find(x => x.id === ch.id);
+    const card = document.createElement('div');
+    card.className = `char-card${selItem ? ' selected' : ''}`;
+    const cv = document.createElement('canvas');
+    cv.width = 74; cv.height = 84;
+    cv.style.borderRadius = '8px';
+    drawMiniCharAvatar(cv, ch);
+    const nm = document.createElement('div');
+    nm.className = 'char-card-name';
+    nm.textContent = ch.name;
+    const meta = document.createElement('div');
+    meta.className = 'char-card-meta';
+    meta.textContent = `${ch.species || 'human'}${ch.traits && ch.traits.length ? ' • ' + ch.traits.slice(0, 2).join(', ') : ''}`;
+
+    card.append(cv, nm, meta);
+    card.onclick = e => {
+      if (e.target.closest('select') || e.target.closest('button')) return;
+      toggleCharacterSelection(ch);
+    };
+
+    if (selItem) {
+      const rSel = document.createElement('select');
+      rSel.className = 'char-role-sel';
+      ROLE_OPTIONS.forEach(r => {
+        const o = document.createElement('option');
+        o.value = r; o.textContent = r;
+        if (selItem.role === r) o.selected = true;
+        rSel.appendChild(o);
+      });
+      rSel.onchange = ev => {
+        selItem.role = ev.target.value;
+        renderSelectedCharacterChips();
+      };
+      card.appendChild(rSel);
+    }
+
+    if (isCustom) {
+      const acts = document.createElement('div');
+      acts.className = 'char-custom-actions';
+      const ed = document.createElement('button');
+      ed.type = 'button'; ed.className = 'char-mini-act'; ed.textContent = 'Edit';
+      ed.onclick = ev => { ev.stopPropagation(); openCustomCharBuilder(ch); };
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'char-mini-act del'; del.textContent = 'Delete';
+      del.onclick = ev => {
+        ev.stopPropagation();
+        state.customCharacters = state.customCharacters.filter(c => c.id !== ch.id);
+        state.selectedCharacters = state.selectedCharacters.filter(c => c.id !== ch.id);
+        saveCustomCharacters();
+        renderSelectedCharacterChips();
+        renderCharacterModalGrids();
+      };
+      acts.append(ed, del);
+      card.appendChild(acts);
+    }
+    return card;
+  }
+
+  function renderCharacterModalGrids() {
+    const vWrap = $('charVideoDetectedWrap');
+    const vGrid = $('charVideoGrid');
+    if (vWrap && vGrid) {
+      vGrid.innerHTML = '';
+      if (state.videoCharacters.length) {
+        vWrap.classList.remove('hidden');
+        state.videoCharacters.forEach(ch => vGrid.appendChild(makeCharCardElement(ch, false)));
+      } else {
+        vWrap.classList.add('hidden');
+      }
+    }
+    if ($('charBuiltinGrid')) {
+      $('charBuiltinGrid').innerHTML = '';
+      BUILTIN_CHARACTER_PRESETS.forEach(ch => $('charBuiltinGrid').appendChild(makeCharCardElement(ch, false)));
+    }
+    if ($('charCustomGrid')) {
+      const cg = $('charCustomGrid');
+      cg.innerHTML = '';
+      if (!state.customCharacters.length) {
+        cg.innerHTML = '<div style="grid-column:1/-1; color:#94a3b8; font-size:11.5px; padding:10px 0;">No custom characters yet — click "+ Create Character" above to build your own cast!</div>';
+      } else {
+        state.customCharacters.forEach(ch => cg.appendChild(makeCharCardElement(ch, true)));
+      }
+    }
+    renderSelectedCharacterChips();
+  }
+
+  function readBuilderCharacter() {
+    const name = ($('cbNameInput')?.value || '').trim() || 'Custom Hero';
+    const species = $('cbSpeciesSel')?.value || 'human';
+    const skin = $('cbSkinColor')?.value || '#e5a773';
+    const top = $('cbTopColor')?.value || '#2563eb';
+    const bottom = $('cbBottomColor')?.value || '#1e293b';
+    const hair = $('cbHairColor')?.value || '#1a1412';
+    const traits = Array.from(document.querySelectorAll('#cbTraitsWrap input:checked')).map(i => i.value);
+    return {
+      id: state.editingCustomCharId || ('cust_' + name.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 18) + '_' + Date.now().toString(36).slice(-3)),
+      name,
+      species,
+      palette: { skin, skinShade: skin, top, topShade: top, bottom, hair, fur: top, belly: skin, outline: '#14100c' },
+      traits
+    };
+  }
+
+  function updateBuilderPreview() {
+    drawMiniCharAvatar($('charBuilderPreview'), readBuilderCharacter());
+  }
+
+  function openCustomCharBuilder(existing = null) {
+    state.editingCustomCharId = existing ? existing.id : null;
+    if ($('charBuilderTitle')) $('charBuilderTitle').textContent = existing ? `Edit "${existing.name}"` : 'Create Custom Character';
+    if ($('cbNameInput')) $('cbNameInput').value = existing ? existing.name : '';
+    if ($('cbSpeciesSel')) $('cbSpeciesSel').value = existing ? (existing.species || 'human') : 'human';
+    const pal = (existing && existing.palette) || {};
+    if ($('cbSkinColor')) $('cbSkinColor').value = pal.skin || '#e5a773';
+    if ($('cbTopColor')) $('cbTopColor').value = pal.top || pal.fur || '#2563eb';
+    if ($('cbBottomColor')) $('cbBottomColor').value = pal.bottom || '#1e293b';
+    if ($('cbHairColor')) $('cbHairColor').value = pal.hair || '#1a1412';
+    const tSet = new Set((existing && existing.traits) || []);
+    document.querySelectorAll('#cbTraitsWrap input[type="checkbox"]').forEach(chk => {
+      chk.checked = tSet.has(chk.value);
+    });
+    $('charBuilderCard')?.classList.remove('hidden');
+    updateBuilderPreview();
+  }
+
+  if ($('openCharPickerBtn')) {
+    $('openCharPickerBtn').onclick = () => {
+      renderCharacterModalGrids();
+      $('characterPickerModal')?.classList.remove('hidden');
+    };
+  }
+  if ($('closeCharPickerBtn')) $('closeCharPickerBtn').onclick = () => $('characterPickerModal')?.classList.add('hidden');
+  if ($('doneCharPickerBtn')) $('doneCharPickerBtn').onclick = () => $('characterPickerModal')?.classList.add('hidden');
+  if ($('clearCharSelectionBtn')) {
+    $('clearCharSelectionBtn').onclick = () => {
+      state.selectedCharacters = [];
+      renderCharacterModalGrids();
+    };
+  }
+  document.querySelectorAll('.char-tab-btn').forEach(btn => {
+    btn.onclick = () => {
+      const t = btn.dataset.chartab;
+      document.querySelectorAll('.char-tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+      $('charPaneBuiltin')?.classList.toggle('hidden', t !== 'builtin');
+      $('charPaneCustom')?.classList.toggle('hidden', t !== 'custom');
+    };
+  });
+  if ($('openNewCustomCharBtn')) $('openNewCustomCharBtn').onclick = () => openCustomCharBuilder(null);
+  if ($('cancelCharBuilderBtn')) $('cancelCharBuilderBtn').onclick = () => $('charBuilderCard')?.classList.add('hidden');
+  ['cbNameInput', 'cbSpeciesSel', 'cbSkinColor', 'cbTopColor', 'cbBottomColor', 'cbHairColor'].forEach(id => {
+    if ($(id)) $(id).addEventListener('input', updateBuilderPreview);
+    if ($(id)) $(id).addEventListener('change', updateBuilderPreview);
+  });
+  document.querySelectorAll('#cbTraitsWrap input').forEach(chk => chk.addEventListener('change', updateBuilderPreview));
+  if ($('saveCustomCharBtn')) {
+    $('saveCustomCharBtn').onclick = () => {
+      const built = readBuilderCharacter();
+      const idx = state.customCharacters.findIndex(c => c.id === built.id);
+      if (idx >= 0) state.customCharacters[idx] = built;
+      else state.customCharacters.push(built);
+      const selIdx = state.selectedCharacters.findIndex(c => c.id === built.id);
+      if (selIdx >= 0) state.selectedCharacters[selIdx] = { ...built, role: state.selectedCharacters[selIdx].role };
+      else state.selectedCharacters.push({ ...built, role: 'Auto-assign' });
+      saveCustomCharacters();
+      $('charBuilderCard')?.classList.add('hidden');
+      renderCharacterModalGrids();
+    };
+  }
+  loadCustomCharacters();
+  renderSelectedCharacterChips();
+
+  // =========================================================================
+  // 2E. CENTERED ANIMATED % CIRCULAR PROGRESS LOADER
+  // =========================================================================
+  const RING_CIRC = 364.42;
+  let progTimerId = null;
+  let progCurrent = 0;
+  let progTarget = 8;
+
+  function _paintCircularRing(pct, subText) {
+    const clamped = Math.max(0, Math.min(100, pct));
+    if ($('genRingFill')) {
+      $('genRingFill').style.strokeDashoffset = String(RING_CIRC * (1 - clamped / 100));
+    }
+    if ($('genRingPct')) $('genRingPct').textContent = `${Math.round(clamped)}%`;
+    if (subText && $('genProgressSub')) $('genProgressSub').textContent = subText;
+  }
+
+  function startCircularProgressLoader(subText = 'Reading story & planning scenes...') {
+    if (progTimerId) { clearInterval(progTimerId); progTimerId = null; }
+    $('promptStatusLog')?.classList.add('hidden');
+    const ov = $('genProgressOverlay');
+    if (ov) {
+      ov.classList.remove('hidden', 'fading-out');
+    }
+    if ($('genProgressTitle')) $('genProgressTitle').textContent = 'Generating...';
+    progCurrent = 2;
+    progTarget = 12;
+    _paintCircularRing(progCurrent, subText);
+    progTimerId = setInterval(() => {
+      if (progCurrent < progTarget) {
+        progCurrent = Math.min(progTarget, progCurrent + Math.max(0.35, (progTarget - progCurrent) * 0.14));
+      } else if (progCurrent < 93) {
+        progCurrent = Math.min(93, progCurrent + 0.18);
+      }
+      _paintCircularRing(progCurrent, null);
+    }, 80);
+  }
+
+  function advanceCircularProgress(pct, subText) {
+    progTarget = Math.max(progTarget, Math.min(95, Number(pct) || 0));
+    if (progCurrent < progTarget) progCurrent = Math.max(progCurrent, progTarget - 4);
+    _paintCircularRing(progCurrent, subText);
+  }
+
+  async function finishCircularProgressLoader(ok) {
+    if (progTimerId) { clearInterval(progTimerId); progTimerId = null; }
+    const ov = $('genProgressOverlay');
+    if (!ov) return;
+    if (ok) {
+      _paintCircularRing(100, 'Finalizing preview...');
+      await new Promise(r => setTimeout(r, 340));
+      ov.classList.add('fading-out');
+      await new Promise(r => setTimeout(r, 260));
+    }
+    ov.classList.add('hidden');
+    ov.classList.remove('fading-out');
+  }
 
   $('attachAudioBtn').onclick = () => $('attachAudioInput').click();
   $('attachAudioInput').onchange = e => {
@@ -959,6 +1431,7 @@
       handle: $('storyHandleInput').value.trim() || '@zuppo.ai4',
       use_base_template: false,
       reference_ids: state.attachedMediaRefs.map(x => x.ref_id),
+      selected_characters: state.selectedCharacters,
       mode: state.mode,
       active_run_id: state.mode === 'edit' ? state.activeRunId : null,
       selected_clip_id: state.selectedClipUid || '',
@@ -974,23 +1447,57 @@
         frame.src = 'about:blank';
         frame.classList.add('hidden');
       }
-      if ($('emptyPreviewState')) $('emptyPreviewState').classList.remove('hidden');
+      if ($('emptyPreviewState')) $('emptyPreviewState').classList.add('hidden');
       setPreviewToolbarEnabled(false);
     }
-    const modeLabel = state.mode === 'edit'
-      ? 'Applying surgical scene edit'
-      : (state.mode === 'clone' ? 'Analyzing reference & building video' : 'Planning scenes & rendering video');
-    setStatusLog($('promptStatusLog'), `${modeLabel} via ${activeProv ? activeProv.badge : provider} (${model})...`);
+    const initMsg = state.mode === 'edit'
+      ? 'Inspecting scene & applying surgical edit...'
+      : (state.mode === 'clone' ? 'Analyzing reference media & timeline...' : 'Reading story & planning scenes...');
+    startCircularProgressLoader(initMsg);
 
     try {
-      const res = await apiJson('/api/studio/generate', {
+      const streamResp = await fetch('/api/studio/generate/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
+      if (!streamResp.ok) {
+        const errTxt = await streamResp.text();
+        let detail = errTxt;
+        try { detail = JSON.parse(errTxt).detail || errTxt; } catch {}
+        throw new Error(detail || `Request failed (${streamResp.status})`);
+      }
+
+      const reader = streamResp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let res = null;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() || '';
+        for (const ln of lines) {
+          const clean = ln.trim();
+          if (!clean) continue;
+          let evt = null;
+          try { evt = JSON.parse(clean); } catch { continue; }
+          if (evt.error) {
+            throw new Error(evt.detail || 'Generation failed.');
+          }
+          if (typeof evt.pct === 'number' && !evt.done) {
+            advanceCircularProgress(evt.pct, evt.message || '');
+          }
+          if (evt.done && evt.result) {
+            res = evt.result;
+          }
+        }
+      }
+      if (!res) throw new Error('Generation stream ended without a completed video.');
 
       if (state.attachedAudioFile) {
-        setStatusLog($('promptStatusLog'), 'Syncing attached audio...');
+        advanceCircularProgress(97, 'Syncing attached audio...');
         const fd = new FormData();
         fd.append('file', state.attachedAudioFile);
         await apiJson(`/api/studio/runs/${res.run_id}/audio`, { method: 'POST', body: fd });
@@ -1001,27 +1508,29 @@
       state.hasActiveVideo = true;
       state.canUndo = Boolean(res.can_undo);
       state.canRedo = Boolean(res.can_redo);
+      updateDetectedVideoCharacters(res.story_meta);
       updateHistoryButtonsUI();
 
+      await finishCircularProgressLoader(true);
+      loadPreviewRun(res);
+      await loadRunsHistory();
+
       const usedTag = res.provider === 'zuppo_local' ? 'Smart Engine (Zero-API)' : `${res.provider}/${res.model}`;
-      const vrWarns = Array.isArray(res.validation_report?.warnings) ? res.validation_report.warnings.slice() : [];
-      if (res.conflict_warning) vrWarns.unshift(res.conflict_warning);
-      if (vrWarns.length) {
-        setStatusLog(
-          $('promptStatusLog'),
-          `⚠ Ready (${res.duration}s • ${res.clips_count} scenes via ${usedTag}): ${vrWarns.join(' ')}`,
-          'warn'
-        );
+      if (res.conflict_warning) {
+        setStatusLog($('promptStatusLog'), `⚠ ${res.conflict_warning}`, 'warn', 7000);
       } else {
         setStatusLog(
           $('promptStatusLog'),
-          `✓ Ready (${res.duration}s • ${res.clips_count} scenes via ${usedTag}). Use Edit Current for follow-up fixes!`,
-          'ok'
+          `✓ Ready (${res.duration}s • ${res.clips_count} scenes via ${usedTag})`,
+          'ok',
+          4000
         );
       }
-      loadPreviewRun(res);
-      await loadRunsHistory();
     } catch (err) {
+      await finishCircularProgressLoader(false);
+      if (!state.hasActiveVideo && $('emptyPreviewState')) {
+        $('emptyPreviewState').classList.remove('hidden');
+      }
       setStatusLog($('promptStatusLog'), `${err.message}`, 'error');
     } finally {
       $('generateVideoBtn').disabled = false;

@@ -35,7 +35,7 @@ from typing import Any, Optional
 
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -1062,6 +1062,7 @@ class GenerateVideoReq(BaseModel):
     handle: str = "@zuppo.ai4"
     use_base_template: bool = False
     reference_ids: list[str] = Field(default_factory=list)
+    selected_characters: list[dict[str, Any]] = Field(default_factory=list)
     mode: str = "new"
     active_run_id: Optional[str] = None
     selected_clip_id: str = ""
@@ -3794,19 +3795,24 @@ def _build_story_module_from_local_spec(spec: dict[str, Any]) -> str:
     )
 
 
-@app.post("/api/studio/generate")
-async def api_studio_generate(
+async def _run_studio_generate_pipeline(
     req: GenerateVideoReq,
     request: Request,
-    user: dict = Depends(require_verified_access),
-    response: Response = None,
-):
+    user: dict[str, Any],
+    response: Optional[Response] = None,
+    progress_cb=None,
+) -> dict[str, Any]:
+    async def _emit(pct: int, stage: str, message: str):
+        if progress_cb is not None:
+            await progress_cb({"pct": pct, "stage": stage, "message": message})
+
     check_user_generation_quota(user)
     run_id = f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
     handle = (req.handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
     lang = req.lang if req.lang in {"hinglish", "hindi", "english"} else "hinglish"
     aspect_ratio = req.aspect_ratio if req.aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else "9:16"
     mode = req.mode if req.mode in {"new", "edit", "clone"} else "new"
+    sel_chars = [c for c in (req.selected_characters or []) if isinstance(c, dict)]
 
     clamped_target_dur: Optional[float] = (
         max(5.0, min(60.0, float(req.target_duration)))
@@ -3825,6 +3831,8 @@ async def api_studio_generate(
     provider_used = req.provider
     model_used = req.model or ""
 
+    await _emit(8, "plan", "Reading story & planning scenes...")
+
     if req.use_base_template:
         spec = json.loads(json.dumps(BASE_STORY_SPEC))
         spec["id"] = run_id
@@ -3838,6 +3846,7 @@ async def api_studio_generate(
         story_meta = build_sanitized_story_meta(
             {"characters": spec["characters"], "story": {**spec, "totalDuration": spec["duration"]}},
             run_id=run_id, lang=lang, handle=handle, aspect_ratio=aspect_ratio, mode="new",
+            selected_characters=sel_chars,
         )
         provider_used = "base-template"
         model_used = "tampermonkey-v40"
@@ -3857,6 +3866,7 @@ async def api_studio_generate(
             conflict_warning = detect_story_instruction_conflict(story_txt, instr_txt)
 
         if req.provider == "zuppo_local" and not req.reference_ids and mode != "edit":
+            await _emit(42, "characters", "Building characters & locations...")
             spec = generate_local_story_spec(
                 story_txt,
                 instructions=instr_txt,
@@ -3870,6 +3880,7 @@ async def api_studio_generate(
             story_meta = build_sanitized_story_meta(
                 {"characters": spec["characters"], "story": {**spec, "totalDuration": spec["duration"]}},
                 run_id=run_id, lang=lang, handle=handle, aspect_ratio=aspect_ratio, instructions=instr_txt, mode=mode,
+                selected_characters=sel_chars,
             )
             provider_used = "zuppo_local"
             model_used = "zuppo-story-unlimited"
@@ -3917,6 +3928,7 @@ async def api_studio_generate(
                     }]
                     history_index = 0
 
+                await _emit(26, "characters", "Inspecting scene & applying edit...")
                 sys_p, user_p = build_natural_followup_edit_prompt(
                     job_state["plan_text"],
                     job_state["script_source"],
@@ -3925,15 +3937,18 @@ async def api_studio_generate(
                     playhead_sec=req.playhead_sec,
                     handle=handle,
                     lang=lang,
+                    selected_characters=sel_chars,
                 )
                 raw_res, provider_used, model_used = await call_connected_model(
                     req.provider, req.model or "", sys_p, user_p, user,
                     media_parts=media_parts, reference_ids=req.reference_ids, expect_json=False,
                 )
+                await _emit(68, "render", "Updating requested scene & props...")
                 new_plan, new_script = parse_plan_and_script_output(str(raw_res.get("raw_text") or ""))
                 plan_text = new_plan or job_state["plan_text"]
                 script_source = inject_handle_and_clean_story_in_module(new_script or job_state["script_source"], handle)
             else:
+                await _emit(18, "characters", "Building characters & locations...")
                 sys_p, user_p = build_natural_plan_script_prompt(
                     effective_story,
                     effective_instr,
@@ -3944,11 +3959,13 @@ async def api_studio_generate(
                     mode=mode,
                     has_media=bool(media_parts),
                     ref_duration_sec=ref_duration_sec,
+                    selected_characters=sel_chars,
                 )
                 raw_res, provider_used, model_used = await call_connected_model(
                     req.provider, req.model or "", sys_p, user_p, user,
                     media_parts=media_parts, reference_ids=req.reference_ids, expect_json=False,
                 )
+                await _emit(52, "render", "Rendering scenes & timeline...")
                 plan_text, script_source = parse_plan_and_script_output(str(raw_res.get("raw_text") or ""))
                 script_source = inject_handle_and_clean_story_in_module(script_source, handle)
 
@@ -3960,8 +3977,11 @@ async def api_studio_generate(
                     _, _, helpers_only = _extract_js_decl_span(script_source, "SCENE_HELPERS")
                     chars_json = json.dumps(extracted_first.get("characters") or {}, ensure_ascii=False)
                     story_json = json.dumps(extracted_first.get("story") or {}, ensure_ascii=False)
-                    for b_i in range(0, len(missing_types), 4):
+                    total_batches = max(1, (len(missing_types) + 3) // 4)
+                    for batch_idx, b_i in enumerate(range(0, len(missing_types), 4), start=1):
                         batch_miss = missing_types[b_i : b_i + 4]
+                        pct_val = min(78, 54 + int((batch_idx / total_batches) * 22))
+                        await _emit(pct_val, "render", f"Rendering scenes (Batch {batch_idx}/{total_batches})...")
                         c_sys, c_user = build_natural_continuation_prompt(
                             plan_text, chars_json, story_json, helpers_only or "{}", batch_miss, handle=handle,
                         )
@@ -3972,10 +3992,12 @@ async def api_studio_generate(
                         script_source = merge_scene_renderers_into_story_module(script_source, batch_js)
 
             # Pre-Flight Verification & Auto-Repair Loop (up to 2 retries, NEVER silent fallback)
+            await _emit(82, "verify", "Verifying video frames...")
             ver = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, True)
             repair_attempt = 0
             while not ver.get("ok") and repair_attempt < 2:
                 repair_attempt += 1
+                await _emit(86 + repair_attempt * 3, "repair", f"Refining scene frames ({repair_attempt}/2)...")
                 rep_sys, rep_user = build_natural_repair_prompt(
                     plan_text, script_source, list(ver.get("errors") or []), handle=handle,
                 )
@@ -3996,6 +4018,7 @@ async def api_studio_generate(
                     detail=f"Generation failed pre-flight verification after {repair_attempt} auto-repair attempt(s): {err_summary}",
                 )
 
+            await _emit(94, "finalize", "Adding sound effects & subtitles...")
             story_meta = build_sanitized_story_meta(
                 ver["extracted"],
                 run_id=run_id,
@@ -4005,6 +4028,7 @@ async def api_studio_generate(
                 target_duration=clamped_target_dur,
                 instructions=effective_instr,
                 mode=mode,
+                selected_characters=sel_chars,
             )
 
     if mode == "edit" and history:
@@ -4067,9 +4091,10 @@ async def api_studio_generate(
     }
     (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     quota = increment_user_generation_quota(user)
-    maybe_update_oauth_cookie(response, user, request)
+    if response is not None:
+        maybe_update_oauth_cookie(response, user, request)
 
-    return {
+    result = {
         "run_id": run_id,
         "job_id": run_id,
         "title": meta["title"],
@@ -4088,6 +4113,57 @@ async def api_studio_generate(
         "can_redo": history_index < len(history) - 1,
         "preview_url": f"/preview/{run_id}",
     }
+    await _emit(100, "done", "Finalizing preview...")
+    return result
+
+
+@app.post("/api/studio/generate")
+async def api_studio_generate(
+    req: GenerateVideoReq,
+    request: Request,
+    user: dict = Depends(require_verified_access),
+    response: Response = None,
+):
+    return await _run_studio_generate_pipeline(req, request, user, response=response)
+
+
+@app.post("/api/studio/generate/stream")
+async def api_studio_generate_stream(
+    req: GenerateVideoReq,
+    request: Request,
+    user: dict = Depends(require_verified_access),
+):
+    """Stream real pipeline milestone progress events (NDJSON) for the centered % circular loader."""
+    queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
+
+    async def _progress(evt: dict[str, Any]):
+        await queue.put(json.dumps(evt, ensure_ascii=False) + "\n")
+
+    async def _runner():
+        try:
+            res = await _run_studio_generate_pipeline(req, request, user, response=None, progress_cb=_progress)
+            await queue.put(json.dumps({"pct": 100, "stage": "done", "message": "Finalizing preview...", "done": True, "result": res}, ensure_ascii=False) + "\n")
+        except HTTPException as exc:
+            await queue.put(json.dumps({"error": True, "status": exc.status_code, "detail": str(exc.detail)}, ensure_ascii=False) + "\n")
+        except Exception as exc:
+            await queue.put(json.dumps({"error": True, "status": 500, "detail": str(exc)}, ensure_ascii=False) + "\n")
+        finally:
+            await queue.put(None)
+
+    task = asyncio.create_task(_runner())
+
+    async def _gen():
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield item
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return StreamingResponse(_gen(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/studio/runs/{run_id}/history")
