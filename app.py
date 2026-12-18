@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import hashlib
 import hmac
 import importlib.util
@@ -458,7 +459,7 @@ def _resolve_pass_plan_and_limit(rec: Optional[dict[str, Any]]) -> tuple[str, in
         plan = "free"
     default_lim = 10 if plan == "premium" else 5
     daily_limit = max(1, raw_lim or default_lim)
-    style_access = ["classic_2d", "premium"] if plan == "premium" else ["classic_2d"]
+    style_access = ["2d_classic", "classic_2d", "premium"] if plan == "premium" else ["2d_classic", "classic_2d"]
     return plan, daily_limit, style_access
 
 
@@ -1439,8 +1440,9 @@ class GenerateVideoReq(BaseModel):
     use_base_template: bool = False
     reference_ids: list[str] = Field(default_factory=list)
     selected_characters: list[dict[str, Any]] = Field(default_factory=list)
-    style_tier: str = "classic_2d"
+    style_tier: str = "2d_classic"
     mode: str = "auto"
+    job_id: Optional[str] = None
     active_run_id: Optional[str] = None
     resume_run_id: Optional[str] = None
     selected_clip_id: str = ""
@@ -3911,6 +3913,140 @@ async def _emit_admin_api_switch_notice(user: Optional[dict[str, Any]]) -> None:
             pass
 
 
+_JOBS_LOCK = threading.Lock()
+_ACTIVE_JOBS: dict[str, dict[str, Any]] = {}
+_ACTIVE_JOB_VAR: contextvars.ContextVar[str] = contextvars.ContextVar("active_job_id", default="")
+
+
+class JobCancelledError(Exception):
+    """Raised immediately when an active generation job is stopped by the user."""
+
+
+def _sanitize_job_id(raw: Optional[str]) -> str:
+    clean = re.sub(r"[^a-zA-Z0-9_-]", "", str(raw or "").strip())[:64]
+    return clean
+
+
+def _register_active_job(job_id: str, owner_email: str, *, task: Optional[asyncio.Task] = None) -> dict[str, Any]:
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    rec: dict[str, Any] = {
+        "job_id": job_id,
+        "owner": (owner_email or "").strip().lower(),
+        "cancelled": False,
+        "status": "running",
+        "cancel_event": threading.Event(),
+        "procs": set(),
+        "clients": set(),
+        "temp_dirs": [],
+        "task": task,
+        "loop": loop,
+        "created_at": time.time(),
+    }
+    with _JOBS_LOCK:
+        _ACTIVE_JOBS[job_id] = rec
+    return rec
+
+
+def _unregister_active_job(job_id: str) -> None:
+    with _JOBS_LOCK:
+        _ACTIVE_JOBS.pop(job_id, None)
+
+
+def _register_job_temp_dir(path: Optional[Path]) -> None:
+    jid = _ACTIVE_JOB_VAR.get("")
+    if not jid or path is None:
+        return
+    with _JOBS_LOCK:
+        rec = _ACTIVE_JOBS.get(jid)
+        if rec is not None and path not in rec["temp_dirs"]:
+            rec["temp_dirs"].append(path)
+
+
+def _register_job_client(client: Optional[httpx.AsyncClient], *, register: bool) -> None:
+    jid = _ACTIVE_JOB_VAR.get("")
+    if not jid or client is None:
+        return
+    with _JOBS_LOCK:
+        rec = _ACTIVE_JOBS.get(jid)
+        if rec is None:
+            return
+        if register:
+            rec["clients"].add(client)
+        else:
+            rec["clients"].discard(client)
+
+
+def _check_job_not_cancelled(job_id: str = "") -> None:
+    jid = job_id or _ACTIVE_JOB_VAR.get("")
+    if not jid:
+        return
+    with _JOBS_LOCK:
+        rec = _ACTIVE_JOBS.get(jid)
+        if rec and (rec.get("cancelled") or rec["cancel_event"].is_set()):
+            raise JobCancelledError("Generation stopped.")
+
+
+def _cleanup_job_temp_frames(dirs: list[Path]) -> None:
+    for d in dirs:
+        try:
+            for p in d.glob("kf_*.jpg"):
+                p.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _cancel_active_job(job_id: str, requester_email: str = "", *, is_admin: bool = False) -> dict[str, Any]:
+    clean_id = _sanitize_job_id(job_id)
+    if not clean_id:
+        return {"ok": True, "status": "not_found", "job_id": ""}
+    with _JOBS_LOCK:
+        rec = _ACTIVE_JOBS.get(clean_id)
+        if not rec:
+            return {"ok": True, "status": "not_active", "job_id": clean_id}
+        owner = str(rec.get("owner") or "")
+        req_low = (requester_email or "").strip().lower()
+        if not is_admin and owner and req_low and owner != req_low:
+            raise HTTPException(status_code=403, detail="You cannot stop another user's generation job.")
+        rec["cancelled"] = True
+        rec["status"] = "cancelled"
+        rec["cancel_event"].set()
+        procs = list(rec.get("procs") or [])
+        clients = list(rec.get("clients") or [])
+        temp_dirs = list(rec.get("temp_dirs") or [])
+        task = rec.get("task")
+        loop = rec.get("loop")
+
+    for proc in procs:
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=0.5)
+                except Exception:
+                    proc.kill()
+        except Exception:
+            pass
+
+    for cl in clients:
+        try:
+            if loop and loop.is_running():
+                loop.call_soon_threadsafe(lambda c=cl: asyncio.create_task(c.aclose()))
+        except Exception:
+            pass
+
+    if task is not None and loop and loop.is_running():
+        try:
+            loop.call_soon_threadsafe(task.cancel)
+        except Exception:
+            pass
+
+    _cleanup_job_temp_frames(temp_dirs)
+    return {"ok": True, "status": "cancelled", "job_id": clean_id}
+
+
 async def _call_gemini_raw(
     use_model: str,
     payload: dict[str, Any],
@@ -3943,172 +4079,190 @@ async def _call_gemini_raw(
     requested_model = normalize_gemini_model_name(use_model)
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=15.0)) as client:
-        last_resp: Optional[httpx.Response] = None
-        last_exc: Optional[Exception] = None
-        last_live_models: list[str] = []
-        transient_exhausted = False
+        _register_job_client(client, register=True)
         try:
-            payload_chars = len(json.dumps(payload, ensure_ascii=False))
-        except Exception:
-            payload_chars = 4000
+            last_resp: Optional[httpx.Response] = None
+            last_exc: Optional[Exception] = None
+            last_live_models: list[str] = []
+            transient_exhausted = False
+            try:
+                payload_chars = len(json.dumps(payload, ensure_ascii=False))
+            except Exception:
+                payload_chars = 4000
 
-        async def _post_with_retries(target_model: str, *, api_key: str = "", headers: Optional[dict[str, str]] = None, max_attempts: int = 3) -> Optional[httpx.Response]:
-            nonlocal last_resp, last_exc, transient_exhausted
-            ep = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
-            # Strictly NEVER mix Authorization: Bearer with x-goog-api-key!
-            if api_key:
-                req_hdrs = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
-            else:
-                req_hdrs = {"Content-Type": "application/json", **dict(headers or {})}
+            async def _post_with_retries(target_model: str, *, api_key: str = "", headers: Optional[dict[str, str]] = None, max_attempts: int = 3) -> Optional[httpx.Response]:
+                nonlocal last_resp, last_exc, transient_exhausted
+                ep = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
+                # Strictly NEVER mix Authorization: Bearer with x-goog-api-key!
+                if api_key:
+                    req_hdrs = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+                else:
+                    req_hdrs = {"Content-Type": "application/json", **dict(headers or {})}
 
-            for att in range(max_attempts):
-                try:
-                    resp = await client.post(ep, headers=req_hdrs, json=payload)
-                    last_resp = resp
-                except (httpx.TimeoutException, httpx.TransportError) as exc:
-                    last_exc = exc
-                    transient_exhausted = True
-                    if att + 1 < max_attempts:
-                        await asyncio.sleep(_retry_after_delay(None, att))
-                        continue
-                    return None
-
-                if resp.status_code == 200:
-                    return resp
-
-                err_low = (resp.text or "").lower()
-                if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "maxoutputtokens", "systeminstruction", "developer instruction", "thinking", "thinkingbudget", "includethoughts")):
-                    adapted = _adapt_gemini_payload_for_retry(payload, resp.text)
+                for att in range(max_attempts):
+                    _check_job_not_cancelled()
                     try:
-                        resp2 = await client.post(ep, headers=req_hdrs, json=adapted)
-                        last_resp = resp2
-                        if resp2.status_code == 200:
-                            return resp2
-                        resp = resp2
+                        resp = await client.post(ep, headers=req_hdrs, json=payload)
+                        last_resp = resp
+                    except (JobCancelledError, asyncio.CancelledError):
+                        raise
                     except (httpx.TimeoutException, httpx.TransportError) as exc:
+                        _check_job_not_cancelled()
                         last_exc = exc
                         transient_exhausted = True
+                        if att + 1 < max_attempts:
+                            await asyncio.sleep(_retry_after_delay(None, att))
+                            continue
                         return None
 
-                # Fail fast on 429 quota/rate exhaustion when rotating across pool keys!
-                if _is_quota_limit_error(resp.status_code, resp.text):
-                    transient_exhausted = True
+                    _check_job_not_cancelled()
+                    if resp.status_code == 200:
+                        return resp
+
+                    err_low = (resp.text or "").lower()
+                    if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "maxoutputtokens", "systeminstruction", "developer instruction", "thinking", "thinkingbudget", "includethoughts")):
+                        adapted = _adapt_gemini_payload_for_retry(payload, resp.text)
+                        try:
+                            resp2 = await client.post(ep, headers=req_hdrs, json=adapted)
+                            last_resp = resp2
+                            if resp2.status_code == 200:
+                                return resp2
+                            resp = resp2
+                        except (JobCancelledError, asyncio.CancelledError):
+                            raise
+                        except (httpx.TimeoutException, httpx.TransportError) as exc:
+                            _check_job_not_cancelled()
+                            last_exc = exc
+                            transient_exhausted = True
+                            return None
+
+                    # Fail fast on 429 quota/rate exhaustion when rotating across pool keys!
+                    if _is_quota_limit_error(resp.status_code, resp.text):
+                        transient_exhausted = True
+                        return resp
+
+                    if _is_transient_gemini_error(resp.status_code, resp.text):
+                        transient_exhausted = True
+                        if att + 1 < max_attempts:
+                            await asyncio.sleep(_retry_after_delay(resp, att))
+                            continue
+                        return resp
                     return resp
+                return last_resp
 
-                if _is_transient_gemini_error(resp.status_code, resp.text):
-                    transient_exhausted = True
-                    if att + 1 < max_attempts:
-                        await asyncio.sleep(_retry_after_delay(resp, att))
-                        continue
-                    return resp
-                return resp
-            return last_resp
+            # 1. Try Primary Model across API keys (User Key FIRST -> Admin Key Pool #1, #2, ...)
+            user_key_failed_quota = False
+            for k_idx, api_key in enumerate(keys_to_try):
+                _check_job_not_cancelled()
+                is_user_key = bool(user_own_key and api_key == user_own_key)
+                has_next_key = (k_idx + 1 < len(keys_to_try)) or has_remaining_fallback_keys
+                if not is_user_key and (user_key_failed_quota or user.get("_user_key_exhausted")):
+                    await _emit_admin_api_switch_notice(user)
 
-        # 1. Try Primary Model across API keys (User Key FIRST -> Admin Key Pool #1, #2, ...)
-        user_key_failed_quota = False
-        for k_idx, api_key in enumerate(keys_to_try):
-            is_user_key = bool(user_own_key and api_key == user_own_key)
-            has_next_key = (k_idx + 1 < len(keys_to_try)) or has_remaining_fallback_keys
-            if not is_user_key and (user_key_failed_quota or user.get("_user_key_exhausted")):
-                await _emit_admin_api_switch_notice(user)
-
-            attempts_for_key = 2 if has_next_key else len(_GEMINI_RETRY_DELAYS)
-            resp = await _post_with_retries(requested_model, api_key=api_key, max_attempts=attempts_for_key)
-            if resp is not None and resp.status_code == 200:
-                tok_est = max(1, (payload_chars + len(resp.text or "")) // 4)
-                if is_user_key:
-                    _record_user_key_stats(user, "gemini", True)
-                    _record_user_last_key_source(user, "user_key")
-                else:
-                    prio = _record_pool_key_usage("gemini", api_key, tokens_est=tok_est)
-                    src_tag = "admin_fallback" if (user_key_failed_quota or user.get("_switched_to_admin_api")) else f"admin_pool #{prio or 1}"
-                    _record_user_last_key_source(user, src_tag)
-                return resp.json(), requested_model
-
-            if resp is not None:
-                err_low = (resp.text or "").lower()
-                if resp.status_code == 404 or (resp.status_code == 400 and any(k in err_low for k in ("not found", "is not supported", "unknown model", "invalid model"))):
-                    last_live_models = await _list_available_gemini_models(client, api_key, {})
-                    models_note = f" | Active ListModels on key: {', '.join(last_live_models[:12])}" if last_live_models else ""
-                    raise HTTPException(
-                        status_code=resp.status_code,
-                        detail=f"Gemini API ({requested_model}) HTTP {resp.status_code}: {resp.text[:260]}{models_note}",
-                    )
-                if _is_quota_limit_error(resp.status_code, resp.text) or resp.status_code in {401, 403}:
-                    if is_user_key:
-                        user_key_failed_quota = True
-                        user["_user_key_exhausted"] = True
-                        _mark_key_cooldown(api_key, 120.0)
-                        _record_user_key_stats(user, "gemini", False, f"HTTP {resp.status_code}: {resp.text[:120]}")
-                    else:
-                        _record_pool_key_error("gemini", api_key, resp.status_code, resp.text)
-                    continue
-                if _is_transient_gemini_error(resp.status_code, resp.text):
-                    if is_user_key:
-                        _mark_key_cooldown(api_key, 45.0)
-                    else:
-                        _record_pool_key_error("gemini", api_key, resp.status_code, resp.text)
-                    continue
-
-        # 2. Try Google OAuth Bearer ONLY when no API key is attached in this pass
-        oauth_headers: Optional[dict[str, str]] = None
-        if oauth_token and not has_remaining_fallback_keys:
-            tok_rec = get_user_oauth_tokens(user) or {}
-            if "generative-language" in (tok_rec.get("scope") or ""):
-                if tok_rec.get("expires_at", 0) <= time.time() + 30:
-                    refreshed = await refresh_google_access_token(user["sid"], tok_rec, user=user)
-                    if refreshed:
-                        oauth_token = refreshed
-                _, _, gcp_proj = get_google_oauth_creds()
-                oauth_headers = {"Authorization": f"Bearer {oauth_token}"}
-                if gcp_proj:
-                    oauth_headers["x-goog-user-project"] = gcp_proj
-                resp = await _post_with_retries(requested_model, headers=oauth_headers, max_attempts=2)
+                attempts_for_key = 2 if has_next_key else len(_GEMINI_RETRY_DELAYS)
+                resp = await _post_with_retries(requested_model, api_key=api_key, max_attempts=attempts_for_key)
                 if resp is not None and resp.status_code == 200:
-                    _record_user_last_key_source(user, "google_oauth")
+                    tok_est = max(1, (payload_chars + len(resp.text or "")) // 4)
+                    if is_user_key:
+                        _record_user_key_stats(user, "gemini", True)
+                        _record_user_last_key_source(user, "user_key")
+                    else:
+                        prio = _record_pool_key_usage("gemini", api_key, tokens_est=tok_est)
+                        src_tag = "admin_fallback" if (user_key_failed_quota or user.get("_switched_to_admin_api")) else f"admin_pool #{prio or 1}"
+                        _record_user_last_key_source(user, src_tag)
                     return resp.json(), requested_model
+
                 if resp is not None:
                     err_low = (resp.text or "").lower()
                     if resp.status_code == 404 or (resp.status_code == 400 and any(k in err_low for k in ("not found", "is not supported", "unknown model", "invalid model"))):
-                        last_live_models = await _list_available_gemini_models(client, "", oauth_headers)
-                        models_note = f" | Active ListModels on OAuth: {', '.join(last_live_models[:12])}" if last_live_models else ""
+                        last_live_models = await _list_available_gemini_models(client, api_key, {})
+                        models_note = f" | Active ListModels on key: {', '.join(last_live_models[:12])}" if last_live_models else ""
                         raise HTTPException(
                             status_code=resp.status_code,
                             detail=f"Gemini API ({requested_model}) HTTP {resp.status_code}: {resp.text[:260]}{models_note}",
                         )
+                    if _is_quota_limit_error(resp.status_code, resp.text) or resp.status_code in {401, 403}:
+                        if is_user_key:
+                            user_key_failed_quota = True
+                            user["_user_key_exhausted"] = True
+                            _mark_key_cooldown(api_key, 120.0)
+                            _record_user_key_stats(user, "gemini", False, f"HTTP {resp.status_code}: {resp.text[:120]}")
+                        else:
+                            _record_pool_key_error("gemini", api_key, resp.status_code, resp.text)
+                        continue
+                    if _is_transient_gemini_error(resp.status_code, resp.text):
+                        if is_user_key:
+                            _mark_key_cooldown(api_key, 45.0)
+                        else:
+                            _record_pool_key_error("gemini", api_key, resp.status_code, resp.text)
+                        continue
 
-        # 3. Healthy backup model failover ONLY when no external fallback keys remain and primary model hit transient overload/quota
-        if transient_exhausted and not has_remaining_fallback_keys and (keys_to_try or oauth_headers):
-            first_key = keys_to_try[0] if keys_to_try else ""
-            if not last_live_models:
-                last_live_models = await _list_available_gemini_models(client, first_key, oauth_headers or {})
-            default_backups = ["gemini-3.5-flash-lite", "gemini-3.5-pro", "gemini-3-flash-preview", "gemini-2.5-flash"]
-            backup_queue: list[str] = []
-            for m in (last_live_models + default_backups):
-                if m and m != requested_model and m not in backup_queue:
-                    backup_queue.append(m)
-            for backup_model in backup_queue[:4]:
-                if keys_to_try:
-                    for api_key in keys_to_try:
-                        b_resp = await _post_with_retries(backup_model, api_key=api_key, max_attempts=2)
+            # 2. Try Google OAuth Bearer ONLY when no API key is attached in this pass
+            oauth_headers: Optional[dict[str, str]] = None
+            if oauth_token and not has_remaining_fallback_keys:
+                _check_job_not_cancelled()
+                tok_rec = get_user_oauth_tokens(user) or {}
+                if "generative-language" in (tok_rec.get("scope") or ""):
+                    if tok_rec.get("expires_at", 0) <= time.time() + 30:
+                        refreshed = await refresh_google_access_token(user["sid"], tok_rec, user=user)
+                        if refreshed:
+                            oauth_token = refreshed
+                    _, _, gcp_proj = get_google_oauth_creds()
+                    oauth_headers = {"Authorization": f"Bearer {oauth_token}"}
+                    if gcp_proj:
+                        oauth_headers["x-goog-user-project"] = gcp_proj
+                    resp = await _post_with_retries(requested_model, headers=oauth_headers, max_attempts=2)
+                    if resp is not None and resp.status_code == 200:
+                        _record_user_last_key_source(user, "google_oauth")
+                        return resp.json(), requested_model
+                    if resp is not None:
+                        err_low = (resp.text or "").lower()
+                        if resp.status_code == 404 or (resp.status_code == 400 and any(k in err_low for k in ("not found", "is not supported", "unknown model", "invalid model"))):
+                            last_live_models = await _list_available_gemini_models(client, "", oauth_headers)
+                            models_note = f" | Active ListModels on OAuth: {', '.join(last_live_models[:12])}" if last_live_models else ""
+                            raise HTTPException(
+                                status_code=resp.status_code,
+                                detail=f"Gemini API ({requested_model}) HTTP {resp.status_code}: {resp.text[:260]}{models_note}",
+                            )
+
+            # 3. Healthy backup model failover ONLY when no external fallback keys remain and primary model hit transient overload/quota
+            if transient_exhausted and not has_remaining_fallback_keys and (keys_to_try or oauth_headers):
+                _check_job_not_cancelled()
+                first_key = keys_to_try[0] if keys_to_try else ""
+                if not last_live_models:
+                    last_live_models = await _list_available_gemini_models(client, first_key, oauth_headers or {})
+                default_backups = ["gemini-3.5-flash-lite", "gemini-3.5-pro", "gemini-3-flash-preview", "gemini-2.5-flash"]
+                backup_queue: list[str] = []
+                for m in (last_live_models + default_backups):
+                    if m and m != requested_model and m not in backup_queue:
+                        backup_queue.append(m)
+                for backup_model in backup_queue[:4]:
+                    _check_job_not_cancelled()
+                    if keys_to_try:
+                        for api_key in keys_to_try:
+                            _check_job_not_cancelled()
+                            b_resp = await _post_with_retries(backup_model, api_key=api_key, max_attempts=2)
+                            if b_resp is not None and b_resp.status_code == 200:
+                                is_uk = bool(user_own_key and api_key == user_own_key)
+                                if not is_uk:
+                                    _record_pool_key_usage("gemini", api_key, tokens_est=max(1, payload_chars // 4))
+                                if user is not None:
+                                    user["_backup_notice"] = f"Primary model ({requested_model}) busy — completed with backup model ({backup_model})"
+                                return b_resp.json(), backup_model
+                    elif oauth_headers:
+                        b_resp = await _post_with_retries(backup_model, headers=oauth_headers, max_attempts=1)
                         if b_resp is not None and b_resp.status_code == 200:
-                            is_uk = bool(user_own_key and api_key == user_own_key)
-                            if not is_uk:
-                                _record_pool_key_usage("gemini", api_key, tokens_est=max(1, payload_chars // 4))
                             if user is not None:
                                 user["_backup_notice"] = f"Primary model ({requested_model}) busy — completed with backup model ({backup_model})"
                             return b_resp.json(), backup_model
-                elif oauth_headers:
-                    b_resp = await _post_with_retries(backup_model, headers=oauth_headers, max_attempts=1)
-                    if b_resp is not None and b_resp.status_code == 200:
-                        if user is not None:
-                            user["_backup_notice"] = f"Primary model ({requested_model}) busy — completed with backup model ({backup_model})"
-                        return b_resp.json(), backup_model
 
-        err_txt = last_resp.text[:350] if last_resp is not None else (str(last_exc) or "No active Gemini key")
-        err_code = last_resp.status_code if last_resp is not None else 503
-        models_note = f" | Active ListModels: {', '.join(last_live_models[:12])}" if last_live_models else ""
-        raise HTTPException(status_code=err_code, detail=f"Gemini API ({requested_model}) HTTP {err_code}: {err_txt}{models_note}")
+            _check_job_not_cancelled()
+            err_txt = last_resp.text[:350] if last_resp is not None else (str(last_exc) or "No active Gemini key")
+            err_code = last_resp.status_code if last_resp is not None else 503
+            models_note = f" | Active ListModels: {', '.join(last_live_models[:12])}" if last_live_models else ""
+            raise HTTPException(status_code=err_code, detail=f"Gemini API ({requested_model}) HTTP {err_code}: {err_txt}{models_note}")
+        finally:
+            _register_job_client(client, register=False)
 
 
 execute_gemini_with_pool = _call_gemini_raw
@@ -4484,6 +4638,8 @@ def _extract_video_keyframes(
     duration_sec: float = 0.0,
 ) -> list[tuple[Path, float]]:
     """Extract lightweight JPEG keyframes using fast input-seeking (-ss before -i), with -skip_frame fallback."""
+    _check_job_not_cancelled()
+    _register_job_temp_dir(out_dir)
     ffmpeg_bin = _find_ffmpeg_cmd()
     fp_bin = _find_ffprobe_cmd(ffmpeg_bin)
     if not ffmpeg_bin:
@@ -4503,6 +4659,7 @@ def _extract_video_keyframes(
 
     # Strategy 1: Fast input-seeking before -i -> single lightweight JPEG frame per timestamp
     for idx, ts in enumerate(timestamps):
+        _check_job_not_cancelled()
         if time.time() >= budget_deadline:
             break
         out_jpg = out_dir / f"kf_{idx:02d}.jpg"
@@ -4521,6 +4678,8 @@ def _extract_video_keyframes(
             res = _run_subprocess(cmd, timeout=15)
             if res.returncode == 0 and out_jpg.exists() and out_jpg.stat().st_size > 200:
                 extracted.append((out_jpg, ts))
+        except JobCancelledError:
+            raise
         except subprocess.TimeoutExpired:
             try:
                 out_jpg.unlink(missing_ok=True)
@@ -4534,6 +4693,7 @@ def _extract_video_keyframes(
         return extracted
 
     # Strategy 2: Fast keyframe-only fallback (-skip_frame nokey) when seek fails
+    _check_job_not_cancelled()
     if time.time() < budget_deadline:
         fb_tpl = str(out_dir / "kf_fb_%02d.jpg")
         fb_cmd = [
@@ -4555,6 +4715,8 @@ def _extract_video_keyframes(
                 if fb_files:
                     fb_step = eff_dur / max(1, len(fb_files))
                     return [(f, round(i * fb_step, 2)) for i, f in enumerate(fb_files) if f.stat().st_size > 200]
+        except JobCancelledError:
+            raise
         except Exception:
             pass
 
@@ -4581,35 +4743,44 @@ async def _upload_video_to_gemini_file_api(
             "Content-Type": mime,
         }
         async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=15.0)) as client:
-            up = await client.post(
-                "https://generativelanguage.googleapis.com/upload/v1beta/files",
-                headers=headers,
-                content=raw,
-            )
-            if up.status_code not in {200, 201}:
-                return None
-            fobj = (up.json() or {}).get("file") or up.json() or {}
-            file_uri = str(fobj.get("uri") or "").strip()
-            file_name = str(fobj.get("name") or "").strip()
-            state = str(fobj.get("state") or "ACTIVE").upper()
-            if not file_uri or not file_name:
-                return None
-            # Poll until File API marks the video ACTIVE (up to ~24s)
-            deadline = time.time() + 24.0
-            while state == "PROCESSING" and time.time() < deadline:
-                await asyncio.sleep(1.5)
-                chk = await client.get(
-                    f"https://generativelanguage.googleapis.com/v1beta/{file_name}",
-                    headers={"x-goog-api-key": api_key},
-                    timeout=15.0,
+            _register_job_client(client, register=True)
+            try:
+                _check_job_not_cancelled()
+                up = await client.post(
+                    "https://generativelanguage.googleapis.com/upload/v1beta/files",
+                    headers=headers,
+                    content=raw,
                 )
-                if chk.status_code == 200:
-                    finfo = chk.json() or {}
-                    state = str(finfo.get("state") or "").upper()
-                    file_uri = str(finfo.get("uri") or file_uri).strip()
-                    if state == "FAILED":
-                        return None
-            return file_uri if state == "ACTIVE" else None
+                if up.status_code not in {200, 201}:
+                    return None
+                fobj = (up.json() or {}).get("file") or up.json() or {}
+                file_uri = str(fobj.get("uri") or "").strip()
+                file_name = str(fobj.get("name") or "").strip()
+                state = str(fobj.get("state") or "ACTIVE").upper()
+                if not file_uri or not file_name:
+                    return None
+                # Poll until File API marks the video ACTIVE (up to ~24s)
+                deadline = time.time() + 24.0
+                while state == "PROCESSING" and time.time() < deadline:
+                    _check_job_not_cancelled()
+                    await asyncio.sleep(1.5)
+                    _check_job_not_cancelled()
+                    chk = await client.get(
+                        f"https://generativelanguage.googleapis.com/v1beta/{file_name}",
+                        headers={"x-goog-api-key": api_key},
+                        timeout=15.0,
+                    )
+                    if chk.status_code == 200:
+                        finfo = chk.json() or {}
+                        state = str(finfo.get("state") or "").upper()
+                        file_uri = str(finfo.get("uri") or file_uri).strip()
+                        if state == "FAILED":
+                            return None
+                return file_uri if state == "ACTIVE" else None
+            finally:
+                _register_job_client(client, register=False)
+    except (JobCancelledError, asyncio.CancelledError):
+        raise
     except Exception:
         return None
 
@@ -4943,6 +5114,7 @@ async def call_connected_model(
 
         user_key_failed_here = False
         for k_idx, api_key in enumerate(keys_to_try):
+            _check_job_not_cancelled()
             tried_any_key = True
             is_uk = bool(user_own_key and api_key == user_own_key)
             has_next = k_idx + 1 < len(keys_to_try)
@@ -4963,13 +5135,17 @@ async def call_connected_model(
                     has_remaining_fallback_keys=has_next,
                 )
                 return raw, pid, used_m
+            except (JobCancelledError, asyncio.CancelledError):
+                raise
             except (HTTPException, LLMParseError) as exc:
+                _check_job_not_cancelled()
                 last_err = exc
                 if isinstance(exc, HTTPException) and is_uk and _is_quota_limit_error(exc.status_code, str(exc.detail)):
                     user_key_failed_here = True
                     user["_user_key_exhausted"] = True
                 continue
             except Exception as exc:
+                _check_job_not_cancelled()
                 last_err = exc
                 continue
 
@@ -5357,11 +5533,25 @@ def _detect_generation_mode(
     if explicit in {"new", "edit", "clone"}:
         return explicit
 
-    low_p = (prompt_txt or "").lower()
+    combined_low = f"{prompt_txt or ''} {story_txt or ''}".lower()
     has_ref = bool(reference_ids)
-    clone_kw = any(k in low_p for k in ("clone this", "clone video", "remake video", "match attached", "exact same video", "copy this video"))
+    clone_kw = (
+        any(
+            k in combined_low
+            for k in (
+                "clone this", "clone video", "clone kr", "clone kar",
+                "remake video", "match attached", "exact same video", "copy this video",
+                "same to same", "same background", "same location", "same dialogue",
+                "same dialouge", "same animation", "same video", "sab same",
+                "copy krna", "copy karna", "same voice", "same scene",
+            )
+        )
+        or bool(re.search(r"\bclone\b", combined_low))
+    )
     if has_ref or clone_kw:
         return "clone"
+
+    low_p = (prompt_txt or "").lower()
 
     if active_run_id:
         edit_kw = any(
@@ -5431,8 +5621,9 @@ async def _run_studio_generate_pipeline(
 
     user["_progress_cb"] = progress_cb
 
-    style_tier = "premium" if str(req.style_tier or "classic_2d").strip().lower() == "premium" else "classic_2d"
+    style_tier = "premium" if str(req.style_tier or "2d_classic").strip().lower() == "premium" else "2d_classic"
     _require_active_pass_unblocked(user, style_tier=style_tier)
+    _check_job_not_cancelled()
     is_resuming = bool(req.resume_run_id)
     run_id = (
         re.sub(r"[^a-zA-Z0-9_-]", "", str(req.resume_run_id))
@@ -5552,7 +5743,7 @@ async def _run_studio_generate_pipeline(
                 await _emit(int(cp.get("pct") or 78), "verify", "Resuming from saved checkpoint...")
 
                 # Resume any remaining unfinished Stage 2 scene batches cleanly!
-                resume_check = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, False)
+                resume_check = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, False, style_tier)
                 extracted_res = resume_check.get("extracted") or {}
                 missing_res = list(resume_check.get("missingSceneTypes") or [])
                 if extracted_res and missing_res:
@@ -5561,18 +5752,22 @@ async def _run_studio_generate_pipeline(
                     story_json = json.dumps(extracted_res.get("story") or {}, ensure_ascii=False)
                     total_b = max(1, (len(missing_res) + 3) // 4)
                     for batch_idx, b_i in enumerate(range(0, len(missing_res), 4), start=1):
+                        _check_job_not_cancelled()
                         if batch_idx > 1:
                             await asyncio.sleep(0.45)
+                            _check_job_not_cancelled()
                         batch_miss = missing_res[b_i : b_i + 4]
                         pct_val = min(78, 54 + int((batch_idx / total_b) * 22))
                         await _emit(pct_val, "render", f"Rendering scenes (Resumed Batch {batch_idx}/{total_b})...")
                         c_sys, c_user = build_natural_continuation_prompt(
-                            plan_text, chars_json, story_json, helpers_only or "{}", batch_miss, handle=handle,
+                            plan_text, chars_json, story_json, helpers_only or "{}", batch_miss, handle=handle, style_tier=style_tier,
                         )
                         try:
                             c_res, provider_used, model_used = await call_connected_model(
                                 req.provider, req.model or "", c_sys, c_user, user, expect_json=False,
                             )
+                        except (JobCancelledError, asyncio.CancelledError):
+                            raise
                         except HTTPException as exc:
                             _save_generation_checkpoint(run_id, user.get("email") or "", {
                                 "pct": pct_val, "mode": mode, "effective_instr": effective_instr,
@@ -5623,6 +5818,7 @@ async def _run_studio_generate_pipeline(
                         history_index = 0
 
                     await _emit(26, "characters", "Inspecting scene & applying edit...")
+                    _check_job_not_cancelled()
                     sys_p, user_p = build_natural_followup_edit_prompt(
                         job_state["plan_text"],
                         job_state["script_source"],
@@ -5632,6 +5828,7 @@ async def _run_studio_generate_pipeline(
                         handle=handle,
                         lang=lang,
                         selected_characters=sel_chars,
+                        style_tier=style_tier,
                     )
                     raw_res, provider_used, model_used = await call_connected_model(
                         req.provider, req.model or "", sys_p, user_p, user,
@@ -5672,7 +5869,8 @@ async def _run_studio_generate_pipeline(
                     })
 
                     # Behind-the-scenes batched completion for longer stories (>5-6 scenes / 30s-60s)
-                    first_check = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, False)
+                    _check_job_not_cancelled()
+                    first_check = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, False, style_tier)
                     extracted_first = first_check.get("extracted") or {}
                     missing_types = list(first_check.get("missingSceneTypes") or [])
                     if extracted_first and missing_types:
@@ -5681,18 +5879,22 @@ async def _run_studio_generate_pipeline(
                         story_json = json.dumps(extracted_first.get("story") or {}, ensure_ascii=False)
                         total_batches = max(1, (len(missing_types) + 3) // 4)
                         for batch_idx, b_i in enumerate(range(0, len(missing_types), 4), start=1):
+                            _check_job_not_cancelled()
                             if batch_idx > 1:
                                 await asyncio.sleep(0.45)  # throttle burst to prevent 429
+                                _check_job_not_cancelled()
                             batch_miss = missing_types[b_i : b_i + 4]
                             pct_val = min(78, 54 + int((batch_idx / total_batches) * 22))
                             await _emit(pct_val, "render", f"Rendering scenes (Batch {batch_idx}/{total_batches})...")
                             c_sys, c_user = build_natural_continuation_prompt(
-                                plan_text, chars_json, story_json, helpers_only or "{}", batch_miss, handle=handle,
+                                plan_text, chars_json, story_json, helpers_only or "{}", batch_miss, handle=handle, style_tier=style_tier,
                             )
                             try:
                                 c_res, provider_used, model_used = await call_connected_model(
                                     req.provider, req.model or "", c_sys, c_user, user, expect_json=False,
                                 )
+                            except (JobCancelledError, asyncio.CancelledError):
+                                raise
                             except HTTPException as exc:
                                 _save_generation_checkpoint(run_id, user.get("email") or "", {
                                     "pct": pct_val, "mode": mode, "effective_instr": effective_instr,
@@ -5725,10 +5927,12 @@ async def _run_studio_generate_pipeline(
                 "prev_audio_path": str(prev_audio_path or ""),
             })
 
+            _check_job_not_cancelled()
             await _emit(82, "verify", "Checking scene transitions...")
-            ver = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, True)
+            ver = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, True, style_tier)
             repair_attempt = 0
             while not ver.get("ok") and repair_attempt < 2:
+                _check_job_not_cancelled()
                 repair_attempt += 1
                 failing_sts = list(ver.get("failingSceneTypes") or [])
                 errs_list = list(ver.get("errors") or [])
@@ -5742,15 +5946,17 @@ async def _run_studio_generate_pipeline(
                 try:
                     if use_surgical:
                         rep_sys, rep_user = build_surgical_scene_repair_prompt(
-                            plan_text, script_source, failing_sts, errs_list, handle=handle,
+                            plan_text, script_source, failing_sts, errs_list, handle=handle, style_tier=style_tier,
                         )
                     else:
                         rep_sys, rep_user = build_natural_repair_prompt(
-                            plan_text, script_source, errs_list, handle=handle,
+                            plan_text, script_source, errs_list, handle=handle, style_tier=style_tier,
                         )
                     rep_res, provider_used, model_used = await call_connected_model(
                         req.provider, req.model or "", rep_sys, rep_user, user, expect_json=False,
                     )
+                except (JobCancelledError, asyncio.CancelledError):
+                    raise
                 except HTTPException as exc:
                     raise HTTPException(
                         status_code=exc.status_code,
@@ -5772,7 +5978,8 @@ async def _run_studio_generate_pipeline(
                     "ref_audio_path": str(ref_audio_path or ""),
                     "prev_audio_path": str(prev_audio_path or ""),
                 })
-                ver = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, True)
+                _check_job_not_cancelled()
+                ver = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, True, style_tier)
 
             # Last-resort per-scene isolation if <= 2 scenes failed after repair retries while majority succeeded
             if not ver.get("ok") and ver.get("extracted"):
@@ -5782,7 +5989,7 @@ async def _run_studio_generate_pipeline(
                     patched_src = isolate_broken_scene_in_module(
                         script_source, failing_sts, list(ver.get("errors") or [])
                     )
-                    re_ver = await asyncio.to_thread(inspect_and_verify_story_module, patched_src, handle, True)
+                    re_ver = await asyncio.to_thread(inspect_and_verify_story_module, patched_src, handle, True, style_tier)
                     if re_ver.get("ok"):
                         script_source = patched_src
                         ver = re_ver
@@ -5937,7 +6144,31 @@ async def api_studio_generate(
     user: dict = Depends(require_verified_access),
     response: Response = None,
 ):
-    return await _run_studio_generate_pipeline(req, request, user, response=response)
+    job_id = _sanitize_job_id(req.job_id) or f"job_{uuid.uuid4().hex[:12]}"
+    _register_active_job(job_id, user.get("email") or "", task=asyncio.current_task())
+    tok = _ACTIVE_JOB_VAR.set(job_id)
+    try:
+        res = await _run_studio_generate_pipeline(req, request, user, response=response)
+        res["job_id"] = job_id
+        return res
+    except (JobCancelledError, asyncio.CancelledError) as exc:
+        raise HTTPException(status_code=499, detail="Generation stopped.") from exc
+    finally:
+        _ACTIVE_JOB_VAR.reset(tok)
+        _unregister_active_job(job_id)
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+async def api_cancel_job(
+    job_id: str,
+    user: dict = Depends(require_verified_access),
+):
+    """Cancel an active generation job immediately on backend (aborts Gemini requests & ffmpeg)."""
+    return _cancel_active_job(
+        job_id,
+        requester_email=str(user.get("email") or ""),
+        is_admin=bool(user.get("is_admin")),
+    )
 
 
 @app.post("/api/studio/generate/stream")
@@ -5947,10 +6178,12 @@ async def api_studio_generate_stream(
     user: dict = Depends(require_verified_access),
 ):
     """Stream real pipeline milestone progress events (NDJSON) for the centered % circular loader."""
+    job_id = _sanitize_job_id(req.job_id) or f"job_{uuid.uuid4().hex[:12]}"
     queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
 
     async def _progress(evt: dict[str, Any]):
-        await queue.put(json.dumps(evt, ensure_ascii=False) + "\n")
+        _check_job_not_cancelled(job_id)
+        await queue.put(json.dumps({**evt, "job_id": job_id}, ensure_ascii=False) + "\n")
 
     def _parse_checkpoint_err(raw_detail: str) -> tuple[str, str, int]:
         m = re.match(r"^\[checkpoint:([a-zA-Z0-9_-]+):(\d+)\]\s*([\s\S]*)$", raw_detail or "")
@@ -5959,21 +6192,30 @@ async def api_studio_generate_stream(
         return raw_detail, "", 0
 
     async def _runner():
+        tok = _ACTIVE_JOB_VAR.set(job_id)
         try:
             res = await _run_studio_generate_pipeline(req, request, user, response=None, progress_cb=_progress)
-            await queue.put(json.dumps({"pct": 100, "stage": "done", "message": "Finalizing preview...", "done": True, "result": res}, ensure_ascii=False) + "\n")
+            _check_job_not_cancelled(job_id)
+            if isinstance(res, dict):
+                res["job_id"] = job_id
+            await queue.put(json.dumps({"pct": 100, "stage": "done", "message": "Finalizing preview...", "done": True, "job_id": job_id, "result": res}, ensure_ascii=False) + "\n")
+        except (JobCancelledError, asyncio.CancelledError):
+            await queue.put(json.dumps({"cancelled": True, "status": "cancelled", "job_id": job_id, "detail": "Generation stopped."}, ensure_ascii=False) + "\n")
         except HTTPException as exc:
             clean_msg, cp_run_id, cp_pct = _parse_checkpoint_err(str(exc.detail))
             await queue.put(json.dumps({
                 "error": True, "status": exc.status_code, "detail": clean_msg,
-                "checkpoint_run_id": cp_run_id, "checkpoint_pct": cp_pct,
+                "checkpoint_run_id": cp_run_id, "checkpoint_pct": cp_pct, "job_id": job_id,
             }, ensure_ascii=False) + "\n")
         except Exception as exc:
-            await queue.put(json.dumps({"error": True, "status": 500, "detail": str(exc)}, ensure_ascii=False) + "\n")
+            await queue.put(json.dumps({"error": True, "status": 500, "detail": str(exc), "job_id": job_id}, ensure_ascii=False) + "\n")
         finally:
+            _ACTIVE_JOB_VAR.reset(tok)
+            _unregister_active_job(job_id)
             await queue.put(None)
 
     task = asyncio.create_task(_runner())
+    _register_active_job(job_id, user.get("email") or "", task=task)
 
     async def _gen():
         try:
@@ -5983,6 +6225,7 @@ async def api_studio_generate_stream(
                     break
                 yield item
         finally:
+            _cancel_active_job(job_id, requester_email=str(user.get("email") or ""), is_admin=True)
             if not task.done():
                 task.cancel()
 
@@ -6248,14 +6491,52 @@ def _find_ytdlp_cmd() -> Optional[list[str]]:
 
 
 def _run_subprocess(cmd: list[str], timeout: int = 240) -> subprocess.CompletedProcess:
-    return subprocess.run(
+    jid = _ACTIVE_JOB_VAR.get("")
+    if not jid:
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    _check_job_not_cancelled(jid)
+    proc = subprocess.Popen(
         cmd,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=timeout,
     )
+    with _JOBS_LOCK:
+        rec = _ACTIVE_JOBS.get(jid)
+        cancel_ev = rec["cancel_event"] if rec is not None else None
+        if rec is not None:
+            rec["procs"].add(proc)
+    deadline = time.time() + max(1.0, float(timeout))
+    try:
+        while proc.poll() is None:
+            if cancel_ev is not None and cancel_ev.is_set():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=0.5)
+                except Exception:
+                    proc.kill()
+                raise JobCancelledError("Generation stopped.")
+            if time.time() >= deadline:
+                proc.kill()
+                out_t, err_t = proc.communicate()
+                raise subprocess.TimeoutExpired(cmd, timeout, output=out_t, stderr=err_t)
+            time.sleep(0.15)
+        out_t, err_t = proc.communicate()
+        return subprocess.CompletedProcess(cmd, proc.returncode, out_t, err_t)
+    finally:
+        with _JOBS_LOCK:
+            rec = _ACTIVE_JOBS.get(jid)
+            if rec is not None:
+                rec["procs"].discard(proc)
 
 
 def _format_srt_from_beats(beats: list[dict[str, Any]]) -> str:

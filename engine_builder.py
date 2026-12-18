@@ -1514,6 +1514,33 @@ for (const c of clips) {
     } else {
       signatures[st] = midGrid;
     }
+    for (const dt of (midStats.texts || [])) {
+      const cleanT = String(dt || '').trim();
+      if (/\\bKOK\\b/i.test(cleanT) || /\\b([a-zA-Z]{2,})\\s+\\1\\b/i.test(cleanT)) {
+        errors.push('Text Typo Detected in "' + st + '": "' + cleanT + '" (proofread banner/bubble text cleanly).');
+        failing.add(st);
+      }
+    }
+  }
+}
+
+// Style-lock validation: reject armless pill stubs when styleTier === 'premium'
+if (checkRenderers && styleTier === 'premium') {
+  const helperKeys = Object.keys(mod.SCENE_HELPERS || {});
+  const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
+  const srcAll = helperKeys.map(k => typeof mod.SCENE_HELPERS[k] === 'function' ? mod.SCENE_HELPERS[k].toString() : '').join('\\n');
+  if (humanHelperFn) {
+    const tCtx = makeRasterCtx();
+    const sampleChar = Object.values(chars)[0] || { id: 'lead', species: 'human', palette: { top: '#78350f', skin: '#e5a773', bottom: '#1e293b' }, traits: ['glasses'] };
+    try {
+      humanHelperFn(tCtx, sampleChar, { x: 180, y: 450, facing: 1, pose: 'idle', emotion: 'happy', holdProp: 'glass' }, 0.5);
+    } catch (_) {}
+    const hStats = tCtx._stats;
+    if (hStats.ops < 10 || !mod.SCENE_HELPERS.drawPremiumCharacter) {
+      errors.push('Premium Style Lock Failed: SCENE_HELPERS must define drawPremiumCharacter with articulated filled sleeves, hands gripping props, filled trousers & shoes (not bare armless capsule pills).');
+    }
+  } else if (!srcAll.includes('drawPremiumCharacter')) {
+    errors.push('Premium Style Lock Failed: missing SCENE_HELPERS.drawPremiumCharacter.');
   }
 }
 
@@ -4309,12 +4336,15 @@ const STORY_MODULE = (function () {
   const SCENE_HELPERS = {
     // Build ALL reusable procedural Canvas 2D helpers needed for this story:
     // - drawWatermark(ctx, handle)
-    // - drawBadge(ctx, text, x, y, bgColor, textColor, maxW, fontSize) — MUST set ctx.font BEFORE ctx.measureText, step down font size if textW + 26 > maxW (maxW <= 324)!
+    // - drawBadge(ctx, text, x, y, bgColor, textColor, maxW, fontSize) — MUST set ctx.font BEFORE ctx.measureText, step down font size if textW + 26 > maxW (maxW <= 316)!
     // - drawPillRow(ctx, labels, y, maxTotalW, gap) — compute shared pill width (324 - gap*(n-1))/n centered at x=180!
     // - drawCloud / drawTree (outer silhouette pass first, then green canopy fills — ZERO internal circle strokes!)
-    // - drawHuman(ctx, charDef, opts, t) — universal bottom-center feet anchor (x, y) on y=415..458 (respect `state.overrideCharacter && CHARACTERS[state.overrideCharacter]` when present!)
+    // - draw2DClassicCharacter(ctx, charDef, opts, t) — 2D Classic style (shaded round head, hair cap, thin wire glasses, capsule torso with two-tone split shading + collar/tie + dark shorts hem, thin black stick legs + oval shoes + stick arms).
+    // - drawPremiumCharacter(ctx, charDef, opts, t) — Premium style (full-body articulated illustrated characters: filled shirt/jacket sleeves, bent elbow joints, skin hands gripping props, filled trousers/dhoti, sculpted shoes, vest/coat/pagdi/scarf/belt accessories).
+    // - drawHuman(ctx, charDef, opts, t) — dispatches strictly to draw2DClassicCharacter or drawPremiumCharacter per active styleTier! Bottom-center feet anchor (x, y) on y=415..466 (respect `state.overrideCharacter && CHARACTERS[state.overrideCharacter]`).
     // - drawAnimal / drawMonkey / drawDog / drawCat / drawLion / drawCow / drawBird / drawGhost / drawRobot as required
-    // - drawSpeechBubble / drawFire / drawLightning / drawHeart / drawCustomProps
+    // - drawSpeechBubble / drawTypedSpeechBubble (anchor strictly ABOVE speaker head/hat: bubbleBottom <= characterHeadTop - 10, clamped y=86..245, x=16..344!)
+    // - drawFire / drawLightning / drawHeart / drawCustomProps
   };
 
   // 4. ONE UNIQUE DETAILED PROCEDURAL RENDERER PER sceneType IN STORY.clips
@@ -4345,28 +4375,67 @@ const STORY_MODULE = (function () {
 
 Strict Visual, Anatomy, Safe-Zone & Coding Quality Rules:
 1. **Strict Non-Overlapping Vertical Layout Zones (`360 x 640` virtual canvas):**
-   - Top Header / Badge Zone: `y = 36..88`, `x = 18..342` (max width `324px`).
-   - Secondary Clock / Label Zone: `y = 98..150` (keep clear of top badges & safe/vault box).
-   - Main Visual Action Zone: `y = 110..462`, ground/feet baseline `y = 415..458`.
-     * On multi-card riddle endings ("1, 2 or 3?"), place suspect cards in `y = 105..345`, `"1, 2 or 3?"` prompt at `y = 376`, and compact `"COMMENT ANSWER • FOLLOW FOR PART 2"` pills strictly inside `y = 408..466` — NEVER below `y = 472`!
-   - Subtitle Safe Zone: `y = 492..575` (dedicated band — NO scene pills, CTAs, or buttons allowed here, and do NOT render subtitle text inside SCENE_RENDERERS; the studio renders STORY.beats cleanly here).
-   - Watermark Safe Zone: `y = 602..624`, light readable contrast (`rgba(255, 255, 255, 0.72)` with subtle dark stroke `rgba(9, 13, 22, 0.78)` at `y = 614`) — never invisible dark text on dark green!
-2. **Dynamic Pill / Badge Auto-Sizing:**
-   - ALWAYS set `ctx.font` FIRST, call `ctx.measureText(text).width`, and compute pill width dynamically `Math.min(maxW, textW + 26)` (with `maxW <= 324`). If `textW + 26 > maxW`, step down font size in a loop until text fits cleanly with >= 10px padding each side.
-   - Multi-pill rows (like `1. MALI | 2. DHOBI | 3. GUARD`) MUST compute shared width `(324 - gap * (n - 1)) / n` centered at `x = 180` so edges never clip off-canvas.
+   - Top Banner Zone: `y = 36..82`, `x = 18..342` (`maxW <= 316px`).
+   - Secondary Clock / Label Zone: `y = 92..145` (keep clear of top banners & safe/vault box).
+   - **Speech Bubbles (`drawSpeechBubble` / `drawTypedSpeechBubble`):** MUST anchor strictly ABOVE the speaker's head/hat (`bubbleBottom <= characterHeadTop - 10`, clamped inside `y = 86..245`, `x = 16..344`) with pointer triangle aimed down toward speaker — NEVER overlap faces/heads!
+   - **Lineup / Multi-Avatar Zone:** Center circular suspect portraits (`1`, `2`, `3`) at **`y = 268..290`** with radius `36-40px` so top question banners like `"JHOOTH KAUN BOL RAHA HAI?"` at `y = 92..126` and `"KAUN?"` badge below are 100% clear & unclipped!
+   - **Outro Screen Composition:** Place `"JAWAB PART 2 MEIN!"` cleanly at top-center (`y = 130..185`), `"Follow @handle"` pill + animated cursor on LEFT (`x = 32..220`, `y = 345..385`), `"WARNA JAWAB CHHOOT JAYEGA!"` pill on LEFT (`x = 24..236`, `y = 415..452`), and the full-body Detective standing clear on the **RIGHT** (`x = 286`, `y = 466`) holding the magnifying glass without overlapping ANY text or bottom subtitles!
+   - Main Visual Action Zone: `y = 110..468`, ground/feet baseline `y = 415..466`.
+   - Subtitle Safe Zone: `y = 496..576` (dedicated band — NO scene pills, CTAs, or buttons allowed here, and do NOT render subtitle text inside SCENE_RENDERERS; studio renders STORY.beats cleanly here).
+   - Watermark Safe Zone: top-right pill or subtle bottom watermark at `y = 606..626` with light readable contrast (`rgba(255, 255, 255, 0.74)` + dark stroke) — never invisible dark text!
+2. **Dynamic Pill / Badge Auto-Sizing & Text Proofreading:**
+   - ALWAYS set `ctx.font` FIRST, call `ctx.measureText(text).width`, compute pill width dynamically `Math.min(maxW, textW + 26)` (`maxW <= 316`), and step down font size in a loop until text fits cleanly with >= 10px padding each side.
+   - Multi-pill rows (`1. MALI | 2. DHOBI | 3. GUARD`) MUST compute shared width `(324 - gap * (n - 1)) / n` centered at `x = 180`.
+   - Proofread ALL banners/bubbles/cards strictly against the source transcript/story BEFORE outputting JS (fix typos like `"IS CHOR KOK"` -> `"IS CHOR KO PAKAD LIYA?"` and avoid duplicated consecutive words).
 3. **Clean Grounded Character Anatomy & Face Alignment (NO FLOATING LEGLESS TORSOS!):**
    - EVERY standing/walking human MUST draw head + neck + shaded capsule torso + BOTH arms & hands + BOTH legs & rounded shoes anchored strictly at **bottom-center feet point** on `y = 415..458`! NEVER omit legs or draw legless floating torsos (hide lower legs ONLY via `ctx.clip()` behind an actual drawn foreground desk/tabletop!).
    - Connect neck, torso, shoulder joints, upper/lower arms, and hands seamlessly — NO detached floating arms/hands and NO floating neck ovals above the shirt.
    - Draw hats/caps/turbans cleanly above the brow line (`y <= -headR + 3`) so eyes are NEVER covered.
    - Draw eyebrows, white sclera eyes + dark pupils, thin wire glasses frames (never black opaque rectangles hiding eyes!), **moustache strictly ABOVE the upper lip**, and a clean distinct mouth (`smile`, `neutral`, `surprised 'O'`, `worried/sad`, `talking` lip-sync when `state.isSpeaking`).
    - Monkeys/Dogs/Cats/Lions/Cows/Robots: distinct authentic anatomy (fur/coat/metal, species ears/horns/whiskers, animated tail or chest LEDs) — never draw a human body labeled monkey/animal/robot. Support `state && state.overrideCharacter` when resolving the focal character if `CHARACTERS[state.overrideCharacter]` exists!
-4. **Rich Flat-Vector Scenes & Strict 6-Layer Z-Order (NO PRIMITIVE RECTANGLE STUBS!):**
+4. **Rich Environments & Ban Bare Stub Props (NO PRIMITIVE RECTANGLE STUBS!):**
    - ALWAYS paint multi-stop sky/wall gradients + architectural/environmental depth (at least 25+ rich canvas drawing operations & 6+ distinct colors per scene, NEVER bare `#0f172a` solid void + 2 rectangles!).
-   - Include tilted rounded callout badges (`ctx.rotate(...)`, `fillStyle` pill + white `strokeStyle` + bold text using `ctx.measureText` dynamic width) where helpful, confetti particles on celebrations, wooden desks with glowing monitor/keyboard/papers/coffee mug, ornate safe doors, flowerbeds, folded clothes stacks, steam curls, and wrought-iron gates.
+   - 6:00 AM Safe vs 7:00 AM Theft: realistic steel vault frame + hinged door + red velvet cushion tray + detailed golden pocket watch with clock hands & sparkle at 6:00 AM; empty velvet tray + shocked raised-arms Thakur + `"GHADI GAYAB!"` red badge at 7:00 AM (never bare grey/red squares with a yellow dot!).
+   - Haveli Exterior: rainy night purple facade with side turrets, battlements, arched glowing yellow windows, wooden double door, clean overlap-free green bushes (fill circles together with NO internal black stroke lines), stone path, 5 rippling rain puddles, and animated rain streaks (switching to sunny ochre sky/walls with puddles for daytime arrival).
+   - Suspect Props: Maali (courtyard arched wall, blooming colorful tulips/plants, wet puddles & pouring green watering can), Dhobi (clothesline, folded colored clothes stack, ironing board, metallic iron & rising steam waves), Chowkidaar (tall brown slatted wooden gate, wooden stool flush on floor, puddles & steaming chai cup held in hand).
    - 1. Sky/wall gradient, moon/sun, clouds, stars -> 2. Distant scenery, haveli/trees (draw tree canopy fills cleanly with NO internal intersecting black circle strokes!) -> 3. Midground furniture (chair back, iron gate bars, wooden stool flush on floor, park bench, table back) -> 4. Grounded characters -> 5. Foreground props -> 6. VFX, dynamically sized badges, and handle watermark.
    - Multi-card riddle endings: render actual miniature suspect portraits INSIDE cards `1`, `2`, `3` (`y=105..345`), `"1, 2 or 3?"` (`y=376`), and CTA pills (`y=408..466`), strictly clear of subtitles (`y=492..575`).
 5. **Every `clip.sceneType` MUST have its own matching function in `SCENE_RENDERERS`** (NEVER use `Object.values(SCENE_RENDERERS)[0]` fallback).
 6. **Zero external dependencies:** pure Canvas 2D API (`ctx.*`) and standard JS math ONLY. Do NOT call fetch, DOM APIs, window, document, localStorage, cookies, or external URLs/images."""
+
+
+def _normalize_style_tier(raw: str) -> str:
+    low = str(raw or "").strip().lower()
+    return "premium" if low == "premium" else "2d_classic"
+
+
+def _build_style_tier_spec_block(style_tier: str) -> str:
+    eff = _normalize_style_tier(style_tier)
+    if eff == "2d_classic":
+        return (
+            "\nCHARACTER & VISUAL STYLE TIER: `2d_classic` (STRICTLY LOCKED — MATCH CHARMING 2D CAPSULE+STICK CARTOON STYLE)\n"
+            "- Define `SCENE_HELPERS.draw2DClassicCharacter(ctx, charDef, opts, t)` and route `drawHuman` / `drawCharacter` through it:\n"
+            "  * HEAD: Big round head with warm skin fill + vertical right-side shadow band (`skinShade`), simple curved dark hair cap cleanly at top, thick `#14100c` outline (`~2.4px`).\n"
+            "  * EYES & GLASSES: Crisp round white sclera eyes with dark pupils; thin wire glasses frames with a tiny nose bridge so eyes stay clear.\n"
+            "  * FACE: Clean moustache strictly above upper lip (if trait), expressive simple mouths (`smile`, dark-red `'O'` `shock`, `sad`, `laugh`), optional blue temple sweatdrop when shocked/nervous.\n"
+            "  * TORSO: Rounded capsule/pill torso with vertical two-tone split shading (`top` + `topShade` on right side), rounded dark bottom hem/shorts base (`#111827`/`#1e293b`), crisp white triangular collar + colored tie (`#dc2626`) / suit / kurta / saree / apron.\n"
+            "  * LIMBS: Thin black stick legs (`2.2-2.6px`) with small flat oval shoes anchored at bottom-center `(x, y)`, and thin black stick arms gesturing/pointing.\n"
+            "  * ANIMALS: Simplified thick-outlined cartoon animals (`monkey` with fur capsule body, tan belly & muzzle, round ears, curled stick tail — never a human body labeled monkey!)."
+        )
+    return (
+        "\nCHARACTER & VISUAL STYLE TIER: `premium` (STRICTLY LOCKED — FULL-BODY ARTICULATED ILLUSTRATED STYLE — ZERO ARMLESS/LEGLESS PILLS!)\n"
+        "- FORBIDDEN IN PREMIUM MODE: NEVER output bare armless/handless pill capsules or thin stick-figure legs! Reject any armless pill shortcut!\n"
+        "- Define `SCENE_HELPERS.drawPremiumCharacter(ctx, charDef, opts, t)` and route `drawHuman` / `drawCharacter` through it:\n"
+        "  * FULL ARTICULATED LIMBS: Thick filled shirt/jacket sleeves matching outfit (`#14100c` outline) with bent elbow joints when holding props, rounded skin-colored HANDS gripping props naturally (watering can, iron, chai cup, magnifying glass, phone, resume), filled trouser/dhoti legs (NOT stick lines!), and rounded sculpted shoes anchored at bottom-center `(x, y)`.\n"
+        "  * DETAILED LAYERED OUTFITS & PROPS (adapt per role):\n"
+        "    - `Thakur Sahab`: white kurta + tan Nehru vest + buttons, pink turban/pagdi with brooch, handlebar moustache above upper lip.\n"
+        "    - `Detective Dimag`: brown trench coat with lapels + buckled waist belt + gold buckle, cyan/teal scarf, green fedora with dark band, thin wire glasses, brass magnifying glass in hand.\n"
+        "    - `Maali`: bright green shirt, light cream trousers, orange pagdi, moustache, green watering can pouring animated blue water droplets onto blooming tulips/plants.\n"
+        "    - `Dhobi`: light-blue shirt, dark slate trousers, neat hair, standing beside/behind ironing board with colorful folded laundry stack, clothesline, metallic iron, and animated steam curls.\n"
+        "    - `Chowkidaar`: khaki security uniform with chest pockets, gold badge, dark belt & gold buckle, peaked cap strictly above brow line, seated on a wooden stool next to a slatted wooden gate holding a steaming chai cup.\n"
+        "    - Universal presets (`Doctor` white coat+stethoscope, `Nurse`, `Police`, `Lawyer`, `Chef`, `Teacher`, `Paji` turban+beard, `Businessman`, `Farmer`, `Seniors/Kids`) & rich detailed stylized animals (`Monkey`, `Dog`, `Lion`, `Bird`).\n"
+        "  * ENHANCED LIGHTING & DEPTH: Soft shadows, radial glow, animated rain droplets & rippling puddles, spinning golden medal light rays, glowing vault interior, atmospheric architectural depth."
+    )
 
 
 def build_natural_plan_script_prompt(
@@ -4381,12 +4450,12 @@ def build_natural_plan_script_prompt(
     ref_duration_sec: float | None = None,
     ref_transcript: str = "",
     selected_characters: list[dict[str, Any]] | None = None,
-    style_tier: str = "classic_2d",
+    style_tier: str = "2d_classic",
 ) -> tuple[str, str]:
     """Build natural 2-phase (PLAN -> STORY_MODULE) prompt with realistic pacing, style tier & locked characters."""
     user_handle = (handle or "@zuppo.ai4").strip() or "@zuppo.ai4"
     eff_mode = "clone" if mode == "clone" else "new"
-    eff_style = "premium" if str(style_tier or "classic_2d").strip().lower() == "premium" else "classic_2d"
+    eff_style = _normalize_style_tier(style_tier)
     clean_story = strip_markdown_text(story_text)
     clean_instr = strip_markdown_text(instructions)
     lang_label = {
@@ -4395,13 +4464,7 @@ def build_natural_plan_script_prompt(
         "hindi": "Hindi (Devanagari)",
     }.get(lang, "English")
 
-    style_spec_block = (
-        "\nCHARACTER & VISUAL STYLE TIER: 2D CLASSIC CARTOON\n"
-        "- Match rich crisp 2D flat-vector cartoon quality: thick dark #14100c outlines (2.0-2.6px), shaded round heads, expressive white sclera eyes + pupils, thin wire glasses, clean moustache strictly above upper lip, rounded shaded capsule torsos with crisp shirt collars/ties/lapels/aprons/sarees, grounded stick/jointed legs & shoes (clipped behind foreground desks only when seated), species-locked animals (curled monkey tail/round ears/tan belly), rich multi-layer backgrounds, tilted white-bordered callout badges, and crisp subtitles."
-        if eff_style == "classic_2d"
-        else "\nCHARACTER & VISUAL STYLE TIER: PREMIUM ILLUSTRATED CHARACTERS\n"
-        "- Render full-body detailed illustrated anatomy: articulated shoulders/arms/hands, expressive detailed faces, rich layered attire (lab coats/stethoscopes, tailored suits, uniforms, traditional wear, accessories), soft depth lighting gradients, drop shadows, and multi-plane architectural scenery."
-    )
+    style_spec_block = _build_style_tier_spec_block(eff_style)
 
     capped_dur = min(MAX_VIDEO_DURATION_SEC, max(5.0, float(target_duration))) if target_duration else None
     if eff_mode == "clone" and ref_duration_sec and ref_duration_sec > 0:
@@ -4511,17 +4574,22 @@ def build_natural_continuation_prompt(
     helpers_src: str,
     missing_scene_types: list[str],
     handle: str = "@zuppo.ai4",
+    style_tier: str = "2d_classic",
 ) -> tuple[str, str]:
     """Behind-the-scenes Phase 2 continuation for long stories (>5-6 scenes / 30s-60s) when any sceneTypes remain."""
-    sys_p = """You are completing the remaining `SCENE_RENDERERS` methods for an existing `STORY_MODULE` Canvas 2D script.
+    eff_style = _normalize_style_tier(style_tier)
+    style_spec_block = _build_style_tier_spec_block(eff_style)
+    sys_p = f"""You are completing the remaining `SCENE_RENDERERS` methods for an existing `STORY_MODULE` Canvas 2D script.
 Output PURE executable JavaScript ONLY inside ===SCRIPT_START=== ... ===SCRIPT_END=== (NO markdown fences, NO commentary):
 ===SCRIPT_START===
-const SCENE_RENDERERS = {
+const SCENE_RENDERERS = {{
   // Implement ONLY the requested missing sceneType functions using the locked CHARACTERS, STORY, and SCENE_HELPERS!
-};
+}};
 ===SCRIPT_END===
+{style_spec_block}
 Rules:
 - Reuse the exact locked CHARACTERS and SCENE_HELPERS provided below (do NOT redefine SCENE_HELPERS or STORY).
+- Speech bubbles MUST sit strictly above character head/hat (`bubbleBottom <= headTop - 10`), never overlapping faces; proofread all banners for typos!
 - Do NOT call undefined helpers, DOM APIs, window, document, fetch, or external URLs.
 - Follow strict 6-layer Z-order, unique scene locations, proper species anatomy, and handle watermark via SCENE_HELPERS / state.handle."""
     user_msg = f"""HIDDEN SCENE PLAN:
@@ -4554,14 +4622,18 @@ def build_natural_followup_edit_prompt(
     handle: str = "@zuppo.ai4",
     lang: str = "english",
     selected_characters: list[dict[str, Any]] | None = None,
+    style_tier: str = "2d_classic",
 ) -> tuple[str, str]:
     """Follow-Up Edit prompt: inspect hidden plan + STORY_MODULE and patch ONLY what user asked."""
-    sys_p = NATURAL_GEMINI_SYSTEM_PROMPT + """
+    eff_style = _normalize_style_tier(style_tier)
+    style_spec_block = _build_style_tier_spec_block(eff_style)
+    sys_p = NATURAL_GEMINI_SYSTEM_PROMPT + f"""
 
 FOLLOW-UP EDIT MODE INSTRUCTIONS:
 You are editing an EXISTING working `STORY_MODULE` script based on the user's follow-up request.
+{style_spec_block}
 1. Inside ===PLAN_START=== ... ===PLAN_END===, inspect the existing plan and script, identify ONLY the scene(s), prop(s), character swap(s), timing/speed, or subtitle line(s) that need changing, and preserve every untouched scene, character palette, and timestamp intact.
-2. Inside ===SCRIPT_START=== ... ===SCRIPT_END===, output the complete updated `const STORY_MODULE = (function () { ... })();` with ONLY the requested changes applied cleanly (all untouched scenes, helpers, characters, and beats preserved verbatim)."""
+2. Inside ===SCRIPT_START=== ... ===SCRIPT_END===, output the complete updated `const STORY_MODULE = (function () {{ ... }})();` with ONLY the requested changes applied cleanly and in `{eff_style}` style."""
 
     char_block = (
         "\nUSER-SELECTED CHARACTERS (apply/swap cleanly if requested or matching role):\n"
@@ -4600,8 +4672,11 @@ def build_surgical_scene_repair_prompt(
     failing_scene_types: list[str],
     errors: list[str],
     handle: str = "@zuppo.ai4",
+    style_tier: str = "2d_classic",
 ) -> tuple[str, str]:
     """Surgical repair prompt: fix ONLY the 1-2 failing SCENE_RENDERERS functions without regenerating the whole video."""
+    eff_style = _normalize_style_tier(style_tier)
+    style_spec_block = _build_style_tier_spec_block(eff_style)
     extracted = parse_plan_and_script_output(f"===SCRIPT_START===\n{broken_script}\n===SCRIPT_END===")[1]
     _, _, helpers_src = _extract_js_decl_span(extracted, "SCENE_HELPERS")
     _, _, chars_src = _extract_js_decl_span(extracted, "CHARACTERS")
@@ -4618,9 +4693,10 @@ const SCENE_RENDERERS = {{
   // Fix ONLY the requested failing sceneType(s) cleanly. Keep all healthy scenes untouched!
 }};
 ===SCRIPT_END===
+{style_spec_block}
 Rules:
-- Fix every syntax error, ReferenceError, blank/solid-color scene, or visual duplicate.
-- Every scene must be visually rich (sky/wall, distinct props/furniture, clean full-body characters anchored on y=415..458, no text outside x=18..342, handle={handle} watermark at y=602..624).
+- Fix every syntax error, ReferenceError, blank/solid-color scene, primitive stub, style violation, speech-bubble/face overlap, or text typo.
+- Every scene must be visually rich (sky/wall, distinct props/furniture, clean full-body characters anchored on y=415..466, no text outside x=18..342, handle={handle} watermark at y=602..626).
 - Reuse CHARACTERS, STORY, and SCENE_HELPERS already defined in scope (do NOT call undefined helpers, DOM APIs, fetch, or external URLs)."""
 
     user_msg = f"""ERRORS DETECTED AT VERIFICATION STAGE:
@@ -4689,11 +4765,16 @@ def build_natural_repair_prompt(
     broken_script: str,
     errors: list[str],
     handle: str = "@zuppo.ai4",
+    style_tier: str = "2d_classic",
 ) -> tuple[str, str]:
     """Pre-flight auto-repair prompt sending hidden plan + exact verifier errors + broken script back to Gemini."""
+    eff_style = _normalize_style_tier(style_tier)
+    style_spec_block = _build_style_tier_spec_block(eff_style)
     sys_p = NATURAL_GEMINI_SYSTEM_PROMPT + f"""
 
 PRE-FLIGHT REPAIR MODE:
+The previous `STORY_MODULE` script failed automated Canvas 2D verification before preview.
+{style_spec_block}
 The previous `STORY_MODULE` script failed automated Canvas 2D verification before preview.
 Fix EVERY listed error (syntax error, missing sceneType in SCENE_RENDERERS, undefined helper ReferenceError, blank/single-color scene, or identical duplicate scenes across distinct sceneTypes).
 Keep userHandle = "{handle}" and preserve all working scenes.
@@ -4805,8 +4886,10 @@ def inspect_and_verify_story_module(
     script_source: str,
     handle: str = "@zuppo.ai4",
     check_renderers: bool = True,
+    style_tier: str = "2d_classic",
 ) -> dict[str, Any]:
     """Compile STORY_MODULE in isolated Node VM, extract CHARACTERS + STORY, and run pre-flight verification."""
+    eff_style = _normalize_style_tier(style_tier)
     code = str(script_source or "").strip()
     if len(code) < 40:
         return {
@@ -4841,6 +4924,7 @@ const vm = require('vm');
 const modCode = __MOD_JSON__;
 const handleStr = __HANDLE_JSON__;
 const checkRenderers = __CHECK_RENDERERS__;
+const styleTier = __STYLE_TIER_JSON__;
 
 let mod;
 try {
@@ -4910,6 +4994,7 @@ function makeRasterCtx() {
   let pathPts = [];
   let opCount = 0;
   const usedColors = new Set();
+  const capturedTexts = [];
 
   function trackColor(col) {
     if (typeof col === 'object' && col && Array.isArray(col._stops)) {
@@ -4973,13 +5058,13 @@ function makeRasterCtx() {
     arcTo: noop,
     fill() { opCount++; paintPath(state.fillStyle); },
     stroke() { opCount++; paintPath(state.strokeStyle); },
-    fillText(t, x, y) { opCount++; paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.fillStyle); },
-    strokeText(t, x, y) { opCount++; paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.strokeStyle); },
+    fillText(t, x, y) { opCount++; capturedTexts.push(String(t || '')); paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.fillStyle); },
+    strokeText(t, x, y) { opCount++; capturedTexts.push(String(t || '')); paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.strokeStyle); },
     drawImage: noop,
     measureText: (t) => ({ width: String(t || '').length * 8 }),
     createLinearGradient() { opCount++; const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); trackColor(c); } }; return g; },
     createRadialGradient() { opCount++; const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); trackColor(c); } }; return g; },
-    get _stats() { return { ops: opCount, colors: usedColors.size }; },
+    get _stats() { return { ops: opCount, colors: usedColors.size, texts: capturedTexts }; },
     _grid: grid
   };
   return ctx;
@@ -5038,6 +5123,33 @@ for (const c of clips) {
     } else {
       signatures[st] = midGrid;
     }
+    for (const dt of (midStats.texts || [])) {
+      const cleanT = String(dt || '').trim();
+      if (/\\bKOK\\b/i.test(cleanT) || /\\b([a-zA-Z]{2,})\\s+\\1\\b/i.test(cleanT)) {
+        errors.push('Text Typo Detected in "' + st + '": "' + cleanT + '" (proofread banner/bubble text cleanly).');
+        failing.add(st);
+      }
+    }
+  }
+}
+
+// Style-lock validation: reject armless pill stubs when styleTier === 'premium'
+if (checkRenderers && styleTier === 'premium') {
+  const helperKeys = Object.keys(mod.SCENE_HELPERS || {});
+  const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
+  const srcAll = helperKeys.map(k => typeof mod.SCENE_HELPERS[k] === 'function' ? mod.SCENE_HELPERS[k].toString() : '').join('\\n');
+  if (humanHelperFn) {
+    const tCtx = makeRasterCtx();
+    const sampleChar = Object.values(chars)[0] || { id: 'lead', species: 'human', palette: { top: '#78350f', skin: '#e5a773', bottom: '#1e293b' }, traits: ['glasses'] };
+    try {
+      humanHelperFn(tCtx, sampleChar, { x: 180, y: 450, facing: 1, pose: 'idle', emotion: 'happy', holdProp: 'glass' }, 0.5);
+    } catch (_) {}
+    const hStats = tCtx._stats;
+    if (hStats.ops < 10 || !mod.SCENE_HELPERS.drawPremiumCharacter) {
+      errors.push('Premium Style Lock Failed: SCENE_HELPERS must define drawPremiumCharacter with articulated filled sleeves, hands gripping props, filled trousers & shoes (not bare armless capsule pills).');
+    }
+  } else if (!srcAll.includes('drawPremiumCharacter')) {
+    errors.push('Premium Style Lock Failed: missing SCENE_HELPERS.drawPremiumCharacter.');
   }
 }
 
@@ -5065,6 +5177,7 @@ console.log(JSON.stringify({ ok: errors.length === 0, errors, failingSceneTypes:
         .replace("__MOD_JSON__", json.dumps(code, ensure_ascii=False))
         .replace("__HANDLE_JSON__", json.dumps(handle, ensure_ascii=False))
         .replace("__CHECK_RENDERERS__", "true" if check_renderers else "false")
+        .replace("__STYLE_TIER_JSON__", json.dumps(eff_style, ensure_ascii=False))
     )
     try:
         res = subprocess.run(

@@ -32,11 +32,15 @@
     activeCharCategory: 'all',
     editingCustomCharId: null,
     plan: 'free',
-    styleAccess: ['classic_2d'],
-    styleTier: 'classic_2d',
+    styleAccess: ['2d_classic', 'classic_2d'],
+    styleTier: '2d_classic',
     quota: null,
     activeRunId: null,
     lastCheckpointRunId: '',
+    isGenerating: false,
+    currentJobId: '',
+    abortController: null,
+    cancelledJobIds: new Set(),
     runs: []
   };
   let toastTimerId = null;
@@ -218,7 +222,10 @@
     const story = ($('storyTextInput')?.value || '').trim();
     const prompt = ($('storyPromptInput')?.value || '').trim();
     const lowP = prompt.toLowerCase();
-    if (/clone this|clone video|remake video|match attached|copy this video/.test(lowP)) return 'clone';
+    const combinedLow = `${prompt} ${story}`.toLowerCase();
+    if (/\bclone\b|clone this|clone video|clone kr|clone kar|remake video|match attached|copy this video|exact same video|same to same|same background|same location|same dialogue|same dialouge|same animation|same video|sab same|copy krna|copy karna|same voice|same scene/.test(combinedLow)) {
+      return 'clone';
+    }
     if (state.hasActiveVideo && state.activeRunId) {
       const hasNewStory = story.length >= 25 && !/^(fix|change|replace|swap|update|edit)\b/i.test(story);
       const asksNew = /\b(new story|new video|brand new|create a story|different story|start over)\b/i.test(lowP);
@@ -241,10 +248,10 @@
     if (badge) {
       badge.classList.remove('is-edit', 'is-clone');
       if (detected === 'edit') {
-        badge.textContent = state.modeOverride === 'edit' ? 'Mode: Edit Active Video' : 'Auto: Edit Active Video';
+        badge.textContent = state.modeOverride === 'edit' ? 'Mode: Edit Current' : 'Auto: Edit Current';
         badge.classList.add('is-edit');
       } else if (detected === 'clone') {
-        badge.textContent = state.modeOverride === 'clone' ? 'Mode: Clone Reference Video' : 'Auto: Clone Reference Video';
+        badge.textContent = state.modeOverride === 'clone' ? 'Mode: Clone Video' : 'Auto: Clone Video';
         badge.classList.add('is-clone');
       } else {
         badge.textContent = state.modeOverride === 'new' ? 'Mode: New Story' : 'Auto: New Story';
@@ -256,6 +263,17 @@
     if (railNew) railNew.classList.toggle('active', detected === 'new');
     if (railEdit) railEdit.classList.toggle('active', detected === 'edit');
     if (railClone) railClone.classList.toggle('active', detected === 'clone');
+  }
+
+  if ($('detectedIntentBadge')) {
+    $('detectedIntentBadge').onclick = () => {
+      const cur = detectGenerationIntent();
+      const order = state.hasActiveVideo && state.activeRunId ? ['new', 'edit', 'clone'] : ['new', 'clone'];
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      state.modeOverride = next;
+      updateDetectedIntentUI();
+      checkConflictBadge();
+    };
   }
 
   function setComposerMode(mode, focusTarget = true) {
@@ -545,7 +563,7 @@
       (Array.isArray(state.styleAccess) && state.styleAccess.includes('premium'))
     );
     if (!hasPremium && state.styleTier === 'premium') {
-      state.styleTier = 'classic_2d';
+      state.styleTier = '2d_classic';
     }
     const cBtn = $('tierClassicBtn');
     const pBtn = $('tierPremiumBtn');
@@ -556,6 +574,12 @@
       pBtn.classList.toggle('locked', !hasPremium);
     }
     if (pBadge) pBadge.textContent = hasPremium ? 'PLUS' : 'PRO';
+    if ($('characterPickerModal') && !$('characterPickerModal').classList.contains('hidden')) {
+      renderCharacterModalGrids();
+      if ($('charBuilderCard') && !$('charBuilderCard').classList.contains('hidden')) {
+        updateBuilderPreview();
+      }
+    }
   }
 
   function renderQuotaPill(quota) {
@@ -565,7 +589,7 @@
     state.plan = String(quota.plan || (state.isAdmin ? 'premium' : 'free')).toLowerCase();
     state.styleAccess = Array.isArray(quota.style_access)
       ? quota.style_access
-      : (state.plan === 'premium' ? ['classic_2d', 'premium'] : ['classic_2d']);
+      : (state.plan === 'premium' ? ['2d_classic', 'classic_2d', 'premium'] : ['2d_classic', 'classic_2d']);
     syncStyleTierUI();
     if (!pill) return;
     const rem = Number(quota.remaining_today ?? 5);
@@ -656,7 +680,7 @@
 
   if ($('tierClassicBtn')) {
     $('tierClassicBtn').onclick = () => {
-      state.styleTier = 'classic_2d';
+      state.styleTier = '2d_classic';
       syncStyleTierUI();
     };
   }
@@ -1356,15 +1380,126 @@
     ctx.save();
     ctx.scale(W / 100, H / 136);
     const cx = 50, feetY = 128;
+    const isClassic = (state.styleTier || '2d_classic') !== 'premium';
 
     // Ground shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
     ctx.beginPath(); ctx.ellipse(cx, feetY, 18, 4, 0, 0, Math.PI * 2); ctx.fill();
 
-    ctx.strokeStyle = '#090d16';
-    ctx.lineWidth = 2.0;
+    ctx.strokeStyle = isClassic ? '#14100c' : '#090d16';
+    ctx.lineWidth = isClassic ? 2.4 : 2.0;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+
+    if (isClassic && sp !== 'bird' && sp !== 'ghost' && sp !== 'robot') {
+      // STRICT 2D CLASSIC STYLE: Pill-capsule torso, split two-tone shade, thin stick limbs & oval shoes
+      if (sp === 'monkey' || sp === 'dog' || sp === 'cat' || sp === 'lion' || sp === 'cow') {
+        ctx.strokeStyle = sp === 'cow' ? '#1e293b' : top;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(cx - 12, feetY - 34);
+        ctx.quadraticCurveTo(cx - 34, feetY - 46, cx - 24, feetY - 76);
+        ctx.stroke();
+      }
+      // Thin stick legs + oval shoes
+      ctx.strokeStyle = '#14100c';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - 6, feetY - 30); ctx.lineTo(cx - 6, feetY - 3);
+      ctx.moveTo(cx + 6, feetY - 30); ctx.lineTo(cx + 6, feetY - 3);
+      ctx.stroke();
+      ctx.fillStyle = '#111827';
+      ctx.beginPath();
+      ctx.ellipse(cx - 8, feetY - 2, 5.5, 2.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + 8, feetY - 2, 5.5, 2.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Thin stick arms
+      ctx.beginPath();
+      ctx.moveTo(cx - 14, feetY - 64); ctx.lineTo(cx - 24, feetY - 43);
+      ctx.moveTo(cx + 14, feetY - 64); ctx.lineTo(cx + 24, feetY - 43);
+      ctx.stroke();
+
+      // Capsule pill torso + dark hem + crisp collar/tie or tan belly
+      ctx.fillStyle = top;
+      ctx.lineWidth = 2.3;
+      ctx.beginPath();
+      ctx.roundRect(cx - 14.5, feetY - 72, 29, 43, 13);
+      ctx.fill();
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = 'rgba(0,0,0,0.14)';
+      ctx.fillRect(cx + 2, feetY - 72, 16, 44);
+      ctx.fillStyle = bot;
+      ctx.fillRect(cx - 15, feetY - 37, 30, 10);
+      if (sp !== 'human') {
+        ctx.fillStyle = skin;
+        ctx.beginPath(); ctx.ellipse(cx, feetY - 52, 8.5, 13, 0, 0, Math.PI * 2); ctx.fill();
+      } else if (traits.includes('saree') || traits.includes('dupatta')) {
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath(); ctx.moveTo(cx - 14, feetY - 70); ctx.lineTo(cx + 14, feetY - 38); ctx.lineTo(cx + 8, feetY - 34); ctx.lineTo(cx - 14, feetY - 62); ctx.closePath(); ctx.fill();
+      } else {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.moveTo(cx - 6, feetY - 72); ctx.lineTo(cx, feetY - 64); ctx.lineTo(cx + 6, feetY - 72); ctx.closePath(); ctx.fill();
+        if (traits.includes('tie') || traits.includes('suit_tie') || traits.includes('doctor_coat')) {
+          ctx.fillStyle = '#dc2626';
+          ctx.beginPath(); ctx.moveTo(cx - 2.6, feetY - 65); ctx.lineTo(cx + 2.6, feetY - 65); ctx.lineTo(cx, feetY - 45); ctx.closePath(); ctx.fill();
+        }
+      }
+      ctx.restore();
+      ctx.strokeStyle = '#14100c';
+      ctx.beginPath(); ctx.roundRect(cx - 14.5, feetY - 72, 29, 43, 13); ctx.stroke();
+
+      // Big round classic cartoon head + right split shade
+      const hy = feetY - 94;
+      if (sp !== 'human') {
+        ctx.fillStyle = top;
+        ctx.beginPath(); ctx.arc(cx - 17, hy - 2, 5.5, 0, Math.PI * 2); ctx.arc(cx + 17, hy - 2, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+      ctx.fillStyle = sp === 'human' ? skin : top;
+      ctx.beginPath(); ctx.arc(cx, hy, 18, 0, Math.PI * 2); ctx.fill();
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = 'rgba(0,0,0,0.10)';
+      ctx.fillRect(cx + 5, hy - 20, 16, 40);
+      if (sp === 'human') {
+        ctx.fillStyle = hair;
+        ctx.beginPath(); ctx.ellipse(cx, hy - 14, 18, 7, 0, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = skin;
+        ctx.beginPath(); ctx.ellipse(cx, hy + 5, 11.5, 8, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+      ctx.beginPath(); ctx.arc(cx, hy, 18, 0, Math.PI * 2); ctx.stroke();
+
+      if (traits.includes('turban')) {
+        ctx.fillStyle = hair === '#1a1412' ? '#f59e0b' : hair;
+        ctx.beginPath(); ctx.ellipse(cx, hy - 16, 18, 8, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      } else if (traits.includes('hat') || traits.includes('cap') || traits.includes('police_cap') || traits.includes('hard_hat')) {
+        ctx.fillStyle = traits.includes('hard_hat') ? '#facc15' : '#475569';
+        ctx.beginPath(); ctx.arc(cx, hy - 12, 17, Math.PI, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
+
+      // Expressive classic eyes + thin wire glasses + clean moustache above lip
+      ctx.fillStyle = '#ffffff'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(cx - 5.8, hy - 1.5, 3.8, 0, Math.PI * 2); ctx.arc(cx + 5.8, hy - 1.5, 3.8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#14100c';
+      ctx.beginPath(); ctx.arc(cx - 5.8, hy - 1.5, 1.8, 0, Math.PI * 2); ctx.arc(cx + 5.8, hy - 1.5, 1.8, 0, Math.PI * 2); ctx.fill();
+      if (traits.includes('glasses')) {
+        ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.3;
+        ctx.beginPath(); ctx.arc(cx - 5.8, hy - 1.5, 5.2, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx + 5.8, hy - 1.5, 5.2, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(cx - 0.6, hy - 1.5); ctx.lineTo(cx + 0.6, hy - 1.5); ctx.stroke();
+      }
+      if (traits.includes('moustache')) {
+        ctx.fillStyle = '#14100c';
+        ctx.beginPath(); ctx.ellipse(cx - 3.8, hy + 5, 4.4, 1.8, -0.15, 0, Math.PI * 2); ctx.ellipse(cx + 3.8, hy + 5, 4.4, 1.8, 0.15, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.strokeStyle = '#14100c'; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(cx, hy + 9, 4.2, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+      ctx.restore();
+      return;
+    }
 
     if (sp === 'bird') {
       ctx.fillStyle = top;
@@ -1505,15 +1640,21 @@
       }
     }
 
-    // Both Arms & Hands cleanly joined to shoulders
-    ctx.strokeStyle = '#090d16'; ctx.lineWidth = 3.2;
+    // Both Articulated Sleeves & Hands cleanly joined to shoulders (Premium Full-Body Illustrated)
+    ctx.strokeStyle = sp === 'human' ? (traits.includes('doctor_coat') ? '#f8fafc' : top) : top;
+    ctx.lineWidth = 6.2;
     ctx.beginPath();
-    ctx.moveTo(cx - 15, feetY - 66); ctx.lineTo(cx - 24, feetY - 44);
-    ctx.moveTo(cx + 15, feetY - 66); ctx.lineTo(cx + 24, feetY - 44);
+    ctx.moveTo(cx - 15, feetY - 66); ctx.lineTo(cx - 21, feetY - 54); ctx.lineTo(cx - 24, feetY - 44);
+    ctx.moveTo(cx + 15, feetY - 66); ctx.lineTo(cx + 21, feetY - 54); ctx.lineTo(cx + 24, feetY - 44);
+    ctx.stroke();
+    ctx.strokeStyle = '#090d16'; ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.moveTo(cx - 15, feetY - 69); ctx.lineTo(cx - 25, feetY - 45);
+    ctx.moveTo(cx + 15, feetY - 69); ctx.lineTo(cx + 25, feetY - 45);
     ctx.stroke();
     ctx.fillStyle = sp === 'human' ? skin : top; ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.arc(cx - 24, feetY - 43, 3.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.arc(cx + 24, feetY - 43, 3.4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx - 24, feetY - 43, 3.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx + 24, feetY - 43, 3.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
 
     // Hand props
     if (traits.includes('mic')) {
@@ -1919,6 +2060,20 @@
     if (subText && $('genProgressSub')) $('genProgressSub').textContent = subText;
   }
 
+  function setGeneratingButtonState(active) {
+    state.isGenerating = Boolean(active);
+    const btn = $('generateVideoBtn');
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.toggle('is-stop', active);
+      btn.textContent = active ? '■' : '→';
+      btn.title = active ? 'Stop generation' : 'Generate & Run Video (Ctrl+Enter)';
+      btn.setAttribute('aria-label', active ? 'Stop generation' : 'Generate Video');
+    }
+    const stopPill = $('centerStopGenBtn');
+    if (stopPill) stopPill.classList.toggle('hidden', !active);
+  }
+
   function startCircularProgressLoader(subText = 'Planning scenes...', startPct = 2) {
     if (progTimerId) { clearInterval(progTimerId); progTimerId = null; }
     $('promptStatusLog')?.classList.add('hidden');
@@ -1930,6 +2085,7 @@
     progCurrent = Math.max(2, Number(startPct) || 2);
     progTarget = Math.max(progCurrent + 6, 12);
     _paintCircularRing(progCurrent, subText);
+    setGeneratingButtonState(true);
     progTimerId = setInterval(() => {
       if (progCurrent < progTarget) {
         progCurrent = Math.min(progTarget, progCurrent + Math.max(0.35, (progTarget - progCurrent) * 0.16));
@@ -1948,6 +2104,7 @@
 
   async function finishCircularProgressLoader(ok) {
     if (progTimerId) { clearInterval(progTimerId); progTimerId = null; }
+    setGeneratingButtonState(false);
     const ov = $('genProgressOverlay');
     if (!ov) return;
     if (ok) {
@@ -1958,6 +2115,28 @@
     }
     ov.classList.add('hidden');
     ov.classList.remove('fading-out');
+  }
+
+  async function cancelActiveGeneration() {
+    if (!state.isGenerating) return;
+    const stopJobId = state.currentJobId;
+    if (stopJobId) state.cancelledJobIds.add(stopJobId);
+    state.currentJobId = '';
+    if (state.abortController) {
+      try { state.abortController.abort(); } catch {}
+      state.abortController = null;
+    }
+    await finishCircularProgressLoader(false);
+    if (!state.hasActiveVideo && $('emptyPreviewState')) {
+      $('emptyPreviewState').classList.remove('hidden');
+    }
+    if (state.hasActiveVideo) {
+      setPreviewToolbarEnabled(true);
+    }
+    setStatusLog($('promptStatusLog'), 'Generation stopped.', 'warn', 3500);
+    if (stopJobId) {
+      fetch(`/api/jobs/${encodeURIComponent(stopJobId)}/cancel`, { method: 'POST' }).catch(() => {});
+    }
   }
 
   $('attachAudioBtn').onclick = () => $('attachAudioInput').click();
@@ -1985,6 +2164,7 @@
   }
 
   async function runGeneration(resumeRunId = null, resumePct = 80) {
+    if (state.isGenerating) return;
     const story = ($('storyTextInput')?.value || '').trim();
     const prompt = ($('storyPromptInput')?.value || '').trim();
     const effMode = detectGenerationIntent();
@@ -2027,6 +2207,11 @@
         $('storyDurationInput').value = '1 min';
       }
     }
+    const myJobId = 'job_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+    const ctrl = new AbortController();
+    state.currentJobId = myJobId;
+    state.abortController = ctrl;
+
     const payload = {
       story,
       prompt,
@@ -2037,27 +2222,19 @@
       target_duration: parsedDur,
       handle: $('storyHandleInput').value.trim() || '@zuppo.ai4',
       use_base_template: false,
-      style_tier: state.styleTier || 'classic_2d',
+      style_tier: state.styleTier || '2d_classic',
       reference_ids: state.attachedMediaRefs.map(x => x.ref_id),
       selected_characters: state.charAutoMatch ? [] : state.selectedCharacters,
       mode: resumeRunId ? effMode : (state.modeOverride || 'auto'),
+      job_id: myJobId,
       active_run_id: effMode === 'edit' ? state.activeRunId : null,
       resume_run_id: resumeRunId || null,
       selected_clip_id: state.selectedClipUid || '',
       playhead_sec: state.playheadSec || 0
     };
 
-    $('generateVideoBtn').disabled = true;
-    if (!resumeRunId && (effMode === 'new' || effMode === 'clone')) {
-      state.selectedClipUid = '';
-      state.playheadSec = 0;
-      const frame = $('previewFrame');
-      if (frame) {
-        frame.src = 'about:blank';
-        frame.classList.add('hidden');
-      }
-      if ($('emptyPreviewState')) $('emptyPreviewState').classList.add('hidden');
-      setPreviewToolbarEnabled(false);
+    if (!state.hasActiveVideo && $('emptyPreviewState')) {
+      $('emptyPreviewState').classList.add('hidden');
     }
     const initMsg = resumeRunId
       ? 'Resuming from saved checkpoint...'
@@ -2070,7 +2247,8 @@
       const streamResp = await fetch('/api/studio/generate/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        signal: ctrl.signal
       });
       if (!streamResp.ok) {
         const errTxt = await streamResp.text();
@@ -2085,8 +2263,14 @@
       let res = null;
       let switchPopupShown = false;
       while (true) {
+        if (state.cancelledJobIds.has(myJobId) || state.currentJobId !== myJobId) {
+          return;
+        }
         const { done, value } = await reader.read();
         if (done) break;
+        if (state.cancelledJobIds.has(myJobId) || state.currentJobId !== myJobId) {
+          return;
+        }
         buf += decoder.decode(value, { stream: true });
         const lines = buf.split('\n');
         buf = lines.pop() || '';
@@ -2095,6 +2279,9 @@
           if (!clean) continue;
           let evt = null;
           try { evt = JSON.parse(clean); } catch { continue; }
+          if (evt.cancelled || evt.status === 'cancelled') {
+            return;
+          }
           if (evt.switchedToAdminApi && !switchPopupShown) {
             switchPopupShown = true;
             showAdminApiSwitchNotice(evt.switchMessage || '');
@@ -2114,6 +2301,9 @@
           }
         }
       }
+      if (state.cancelledJobIds.has(myJobId) || state.currentJobId !== myJobId) {
+        return;
+      }
       if (!res) throw new Error('Generation stream ended before completion.');
 
       if (state.attachedAudioFile) {
@@ -2122,7 +2312,14 @@
         fd.append('file', state.attachedAudioFile);
         await apiJson(`/api/studio/runs/${res.run_id}/audio`, { method: 'POST', body: fd });
       }
+      if (state.cancelledJobIds.has(myJobId) || state.currentJobId !== myJobId) {
+        return;
+      }
 
+      if (effMode === 'new' || effMode === 'clone') {
+        state.selectedClipUid = '';
+        state.playheadSec = 0;
+      }
       state.lastCheckpointRunId = '';
       state.modeOverride = null;
       if (res.switchedToAdminApi && !switchPopupShown) {
@@ -2156,6 +2353,8 @@
         );
       }
     } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (state.cancelledJobIds.has(myJobId) || state.currentJobId !== myJobId) return;
       await finishCircularProgressLoader(false);
       if (!state.hasActiveVideo && $('emptyPreviewState')) {
         $('emptyPreviewState').classList.remove('hidden');
@@ -2175,11 +2374,21 @@
         logEl.appendChild(retryBtn);
       }
     } finally {
-      $('generateVideoBtn').disabled = false;
+      if (state.currentJobId === myJobId) {
+        state.currentJobId = '';
+        state.abortController = null;
+        if (state.isGenerating) setGeneratingButtonState(false);
+      }
     }
   }
 
-  $('generateVideoBtn').onclick = () => runGeneration();
+  $('generateVideoBtn').onclick = () => {
+    if (state.isGenerating) cancelActiveGeneration();
+    else runGeneration();
+  };
+  if ($('centerStopGenBtn')) {
+    $('centerStopGenBtn').onclick = () => cancelActiveGeneration();
+  }
 
   ['storyTextInput', 'storyPromptInput'].forEach(tid => {
     const el = $(tid);
@@ -2187,7 +2396,7 @@
       el.addEventListener('keydown', e => {
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
           e.preventDefault();
-          runGeneration();
+          if (!state.isGenerating) runGeneration();
         }
       });
     }

@@ -520,6 +520,14 @@ html, body {
   padding: 2px 8px;
   border-radius: 99px;
   letter-spacing: 0.02em;
+  cursor: pointer;
+  user-select: none;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.detected-intent-pill:hover {
+  opacity: 0.92;
+  transform: translateY(-0.5px);
 }
 
 .detected-intent-pill.is-edit {
@@ -1180,6 +1188,18 @@ textarea#storyPromptInput:focus {
   cursor: wait;
 }
 
+.run-arrow-btn.is-stop {
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.run-arrow-btn.is-stop:hover:not(:disabled) {
+  background: #dc2626;
+  transform: scale(1.06);
+}
+
 .custom-model-row input {
   width: 100%;
   background: #0a0e18;
@@ -1707,6 +1727,26 @@ iframe#previewFrame {
   align-items: center;
   text-align: center;
   gap: 10px;
+}
+
+.gen-stop-pill {
+  margin-top: 4px;
+  appearance: none;
+  border: 1px solid rgba(239, 68, 68, 0.65);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+
+.gen-stop-pill:hover {
+  background: #ef4444;
+  color: #ffffff;
+  transform: scale(1.04);
 }
 
 .gen-ring-wrap {

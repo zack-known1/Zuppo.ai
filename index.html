@@ -404,7 +404,7 @@
         <div class="composer-shell" id="composerDropZone">
           <!-- SUBTLE AUTO-DETECTED INTENT INDICATOR -->
           <div class="detected-intent-row" id="detectedIntentRow">
-            <span class="detected-intent-pill" id="detectedIntentBadge">Auto: New Story</span>
+            <span class="detected-intent-pill" id="detectedIntentBadge" title="Click to switch mode manually">Auto: New Story</span>
             <button type="button" class="detected-override-btn hidden" id="overrideNewModeBtn" title="Switch back to creating a brand-new video">Switch to New Video</button>
           </div>
 
@@ -438,7 +438,7 @@
           <div class="style-tier-row" id="styleTierRow" role="group" aria-label="Character Style">
             <span class="style-tier-lbl">Style</span>
             <div class="style-tier-pills">
-              <button type="button" class="tier-pill active" id="tierClassicBtn" data-tier="classic_2d" title="2D Classic Cartoon (Free • 5 downloads/day)">
+              <button type="button" class="tier-pill active" id="tierClassicBtn" data-tier="2d_classic" title="2D Classic Cartoon (Free • 5 downloads/day)">
                 <span>2D Classic</span>
                 <span class="tier-tag free-tag">FREE</span>
               </button>
@@ -542,6 +542,7 @@
               </div>
               <div class="gen-progress-title" id="genProgressTitle">Generating...</div>
               <div class="gen-progress-sub" id="genProgressSub">Planning scenes...</div>
+              <button type="button" class="gen-stop-pill hidden" id="centerStopGenBtn" title="Stop generation">Stop</button>
             </div>
           </div>
         </div>
@@ -552,6 +553,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261218_1"></script>
+  <script src="static/app.js?v=20261218_2"></script>
 </body>
 </html>
