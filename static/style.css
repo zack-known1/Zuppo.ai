@@ -2113,3 +2113,39 @@ iframe#previewFrame {
   padding: 4px 9px;
   cursor: pointer;
 }
+
+/* Non-blocking Switched to Admin API popup */
+.switch-api-popup {
+  position: fixed;
+  top: 72px;
+  right: 20px;
+  z-index: 950;
+  width: min(360px, calc(100vw - 32px));
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(10px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.switch-api-hdr {
+  font-size: 14px;
+  font-weight: 800;
+  color: #7dd3fc;
+}
+
+.switch-api-msg {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #e2e8f0;
+}
+
+.switch-api-actions {
+  display: flex;
+  justify-content: flex-end;
+}

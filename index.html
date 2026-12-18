@@ -98,6 +98,41 @@
        VIEW 2: AUTHENTICATED STUDIO WORKSPACE
        ===================================================================== -->
   <section class="studio-view hidden" id="studioView">
+    <!-- UNLOCK PREMIUM ACCESS MODAL (FREE -> PREMIUM VIA ADMIN CODE/PIN) -->
+    <div class="modal-backdrop hidden" id="unlockPremiumModal">
+      <div class="modal-card" style="max-width:420px;">
+        <div class="modal-hdr">
+          <h2>💎 Unlock Premium Access</h2>
+          <button class="icon-btn" id="closeUnlockPremiumBtn" type="button" title="Close">✕</button>
+        </div>
+        <p class="modal-sub" style="margin:0;color:#cbd5e1;font-size:13px;line-height:1.5;">
+          Free plan includes 2D Classic (5 downloads/day). Enter the Premium Code/PIN provided by Admin to unlock Premium Characters and 10 downloads/day.
+        </p>
+        <div class="field" style="margin-top:4px;">
+          <label for="premiumCodeInput">Premium Code / PIN</label>
+          <input type="text" id="premiumCodeInput" autocomplete="off" placeholder="Enter Premium Code / PIN (e.g. PRM-4829-X7K2)" style="text-transform:uppercase;letter-spacing:0.04em;" />
+        </div>
+        <div class="status-log hidden" id="premiumCodeStatus"></div>
+        <div class="row-actions" style="justify-content:flex-end;">
+          <button class="btn secondary" id="cancelPremiumCodeBtn" type="button">Cancel</button>
+          <button class="btn accent" id="submitPremiumCodeBtn" type="button">Unlock Premium</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- NON-BLOCKING POPUP: USER API QUOTA EXHAUSTED -> CONTINUING WITH ADMIN API -->
+    <div class="switch-api-popup hidden" id="adminApiSwitchModal" role="status" aria-live="polite">
+      <div class="switch-api-hdr">
+        <span>⚡ Switched to Admin API</span>
+      </div>
+      <p class="switch-api-msg" id="adminApiSwitchMsg">
+        Your API limit has ended. Starting automatically with Admin API — your video continues seamlessly without errors.
+      </p>
+      <div class="switch-api-actions">
+        <button class="btn accent sm" id="dismissAdminSwitchBtn" type="button">OK</button>
+      </div>
+    </div>
+
     <!-- URL EXTRACTOR POPUP MODAL -->
     <div class="modal-backdrop hidden" id="urlExtractorModal">
       <div class="modal-card modal-wide">

@@ -578,6 +578,82 @@
     pill.classList.remove('hidden');
   }
 
+  function openUnlockPremiumModal() {
+    if ($('premiumCodeInput')) $('premiumCodeInput').value = '';
+    if ($('premiumCodeStatus')) {
+      $('premiumCodeStatus').textContent = '';
+      $('premiumCodeStatus').classList.add('hidden');
+    }
+    $('unlockPremiumModal')?.classList.remove('hidden');
+    setTimeout(() => $('premiumCodeInput')?.focus(), 50);
+  }
+
+  function closeUnlockPremiumModal() {
+    $('unlockPremiumModal')?.classList.add('hidden');
+  }
+
+  let switchModalTimer = null;
+  function showAdminApiSwitchNotice(customMsg = '') {
+    const m = $('adminApiSwitchModal');
+    if (!m) return;
+    if ($('adminApiSwitchMsg')) {
+      $('adminApiSwitchMsg').textContent = customMsg ||
+        'Your API limit has ended. Starting automatically with Admin API — your video continues seamlessly without errors.';
+    }
+    m.classList.remove('hidden');
+    if (switchModalTimer) clearTimeout(switchModalTimer);
+    switchModalTimer = setTimeout(() => m.classList.add('hidden'), 10000);
+  }
+
+  if ($('dismissAdminSwitchBtn')) {
+    $('dismissAdminSwitchBtn').onclick = () => {
+      if (switchModalTimer) { clearTimeout(switchModalTimer); switchModalTimer = null; }
+      $('adminApiSwitchModal')?.classList.add('hidden');
+    };
+  }
+  if ($('closeUnlockPremiumBtn')) $('closeUnlockPremiumBtn').onclick = closeUnlockPremiumModal;
+  if ($('cancelPremiumCodeBtn')) $('cancelPremiumCodeBtn').onclick = closeUnlockPremiumModal;
+  if ($('userQuotaPill')) {
+    $('userQuotaPill').onclick = () => {
+      const hasPrem = state.isAdmin || state.plan === 'premium' || (state.styleAccess || []).includes('premium');
+      if (!hasPrem) openUnlockPremiumModal();
+    };
+  }
+  async function submitPremiumCodeRedeem() {
+    const rawCode = ($('premiumCodeInput')?.value || '').trim();
+    const stEl = $('premiumCodeStatus');
+    if (rawCode.length < 4) {
+      if (stEl) setStatusLog(stEl, 'Please enter a valid Premium Code / PIN provided by Admin.', 'error');
+      return;
+    }
+    const btn = $('submitPremiumCodeBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await apiJson('/api/plan/redeem-premium-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: rawCode })
+      });
+      state.plan = 'premium';
+      state.styleAccess = res.style_access || ['classic_2d', 'premium'];
+      state.styleTier = 'premium';
+      if (res.quota) renderQuotaPill(res.quota);
+      syncStyleTierUI();
+      closeUnlockPremiumModal();
+      setStatusLog($('promptStatusLog'), res.message || 'Premium unlocked! All styles & 10 downloads/day are now active.', 'ok', 6000);
+    } catch (err) {
+      if (stEl) setStatusLog(stEl, err.message || 'Invalid or expired Premium code. Please contact Admin.', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+  if ($('submitPremiumCodeBtn')) $('submitPremiumCodeBtn').onclick = submitPremiumCodeRedeem;
+  if ($('premiumCodeInput')) {
+    $('premiumCodeInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); submitPremiumCodeRedeem(); }
+    });
+  }
+
   if ($('tierClassicBtn')) {
     $('tierClassicBtn').onclick = () => {
       state.styleTier = 'classic_2d';
@@ -592,13 +668,8 @@
         (Array.isArray(state.styleAccess) && state.styleAccess.includes('premium'))
       );
       if (!hasPremium) {
-        setStatusLog(
-          $('promptStatusLog'),
-          'Premium Full-Body Characters (10 downloads/day) require a Premium pass. Free plan includes unlimited 2D Classic edits with 5 downloads/day.',
-          'warn',
-          6000
-        );
         syncStyleTierUI();
+        openUnlockPremiumModal();
         return;
       }
       state.styleTier = 'premium';
@@ -1003,21 +1074,89 @@
     });
   }
 
+  async function extractBrowserVideoKeyframes(file, maxFrames = 10) {
+    const out = { durationSec: 0, keyframes: [], thumbUrl: '' };
+    if (!file || !file.type.startsWith('video/')) return out;
+    const objUrl = URL.createObjectURL(file);
+    try {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.src = objUrl;
+
+      await new Promise((resolve, reject) => {
+        const tm = setTimeout(() => reject(new Error('metadata timeout')), 6000);
+        video.onloadedmetadata = () => { clearTimeout(tm); resolve(); };
+        video.onerror = () => { clearTimeout(tm); reject(new Error('video decode unsupported')); };
+      });
+
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? Math.min(120, video.duration) : 0;
+      out.durationSec = dur;
+      if (!dur || !video.videoWidth || !video.videoHeight) return out;
+
+      const targetW = Math.min(360, video.videoWidth);
+      const targetH = Math.max(2, Math.round((targetW / video.videoWidth) * video.videoHeight / 2) * 2);
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return out;
+
+      const count = Math.max(4, Math.min(maxFrames, 10));
+      const startTs = Math.min(0.25, dur * 0.05);
+      const endTs = Math.max(startTs + 0.1, dur - Math.min(0.25, dur * 0.05));
+      const step = (endTs - startTs) / Math.max(1, count - 1);
+
+      for (let i = 0; i < count; i++) {
+        const ts = Number((startTs + i * step).toFixed(2));
+        const seekOk = await new Promise(resolve => {
+          let done = false;
+          const finish = ok => { if (!done) { done = true; clearTimeout(stm); resolve(ok); } };
+          const stm = setTimeout(() => finish(false), 1800);
+          video.onseeked = () => finish(true);
+          try { video.currentTime = ts; } catch { finish(false); }
+        });
+        if (!seekOk) continue;
+        ctx.drawImage(video, 0, 0, targetW, targetH);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+        const commaIdx = dataUrl.indexOf(',');
+        if (commaIdx > 0) {
+          out.keyframes.push({ ts, mime: 'image/jpeg', b64: dataUrl.slice(commaIdx + 1) });
+          if (!out.thumbUrl) out.thumbUrl = dataUrl;
+        }
+      }
+      return out;
+    } catch {
+      return out;
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
+  }
+
   async function addReferenceFiles(fileList) {
     const files = Array.from(fileList || []).filter(f => f && (f.type.startsWith('image/') || f.type.startsWith('video/')));
     if (!files.length) return;
     for (const file of files) {
       if (state.attachedMediaRefs.length >= 6) break;
       try {
-        setStatusLog($('promptStatusLog'), `Uploading ${file.name || 'media'}...`);
+        setStatusLog($('promptStatusLog'), `Preparing ${file.name || 'media'}...`);
+        let thumbUrl = file.type.startsWith('image/') ? URL.createObjectURL(file) : '';
         const fd = new FormData();
         fd.append('file', file, file.name || `screenshot_${Date.now()}.png`);
+        if (file.type.startsWith('video/')) {
+          const bk = await extractBrowserVideoKeyframes(file, 10);
+          if (bk.durationSec > 0) fd.append('duration_sec', String(bk.durationSec));
+          if (bk.keyframes.length) fd.append('keyframes_json', JSON.stringify(bk.keyframes));
+          if (bk.thumbUrl) thumbUrl = bk.thumbUrl;
+        }
+        setStatusLog($('promptStatusLog'), `Uploading ${file.name || 'media'}...`);
         const uploaded = await apiJson('/api/studio/references', { method: 'POST', body: fd });
         state.attachedMediaRefs.push({
           ref_id: uploaded.ref_id,
           kind: uploaded.kind,
           name: uploaded.display_name || file.name || 'media',
-          thumbUrl: uploaded.kind === 'image' ? URL.createObjectURL(file) : ''
+          thumbUrl
         });
         renderRefMediaStrip();
         state.modeOverride = null;
@@ -1944,6 +2083,7 @@
       const decoder = new TextDecoder();
       let buf = '';
       let res = null;
+      let switchPopupShown = false;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -1955,6 +2095,10 @@
           if (!clean) continue;
           let evt = null;
           try { evt = JSON.parse(clean); } catch { continue; }
+          if (evt.switchedToAdminApi && !switchPopupShown) {
+            switchPopupShown = true;
+            showAdminApiSwitchNotice(evt.switchMessage || '');
+          }
           if (evt.error) {
             if (evt.checkpoint_run_id) state.lastCheckpointRunId = evt.checkpoint_run_id;
             const errObj = new Error(evt.detail || 'Generation failed.');
@@ -1981,6 +2125,10 @@
 
       state.lastCheckpointRunId = '';
       state.modeOverride = null;
+      if (res.switchedToAdminApi && !switchPopupShown) {
+        switchPopupShown = true;
+        showAdminApiSwitchNotice(res.switchMessage || '');
+      }
       if (res.quota) renderQuotaPill(res.quota);
       state.activeRunId = res.run_id;
       state.hasActiveVideo = true;

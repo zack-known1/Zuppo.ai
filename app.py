@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import httpx
-from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -321,10 +321,11 @@ def load_config() -> dict[str, Any]:
                     data.setdefault("models", {})
                     data.setdefault("user_models", {})
                     data.setdefault("server_key_pools", {})
+                    data.setdefault("key_pool_meta", {})
                     return data
             except Exception:
                 continue
-        return {"oauth": {}, "models": {}, "user_models": {}, "server_key_pools": {}}
+        return {"oauth": {}, "models": {}, "user_models": {}, "server_key_pools": {}, "key_pool_meta": {}}
 
 
 def save_config(cfg: dict[str, Any]) -> None:
@@ -353,7 +354,7 @@ def save_tokens_store(store: dict[str, Any]) -> None:
 
 
 def load_access_store() -> dict[str, Any]:
-    default = {"passes": {}, "email_to_code": {}, "verified_sessions": {}, "deleted_codes": []}
+    default = {"passes": {}, "email_to_code": {}, "verified_sessions": {}, "deleted_codes": [], "premium_codes": {}}
     with _STORE_LOCK:
         _ensure_remote_hydrated()
         for cand in (ACCESS_FILE, ACCESS_FILE.with_name(f"{ACCESS_FILE.name}.bak")):
@@ -366,6 +367,7 @@ def load_access_store() -> dict[str, Any]:
                     data.setdefault("email_to_code", {})
                     data.setdefault("verified_sessions", {})
                     data.setdefault("deleted_codes", [])
+                    data.setdefault("premium_codes", {})
                     return data
             except Exception:
                 continue
@@ -921,6 +923,53 @@ _POOL_RR_INDEX: dict[str, int] = {}
 _KEY_COOLDOWNS: dict[str, float] = {}
 
 
+def _key_id_for_key(api_key: str) -> str:
+    return "k_" + hashlib.sha256((api_key or "").encode("utf-8")).hexdigest()[:12]
+
+
+def _default_key_meta_entry(kid: str, priority: int, label: str = "") -> dict[str, Any]:
+    return {
+        "id": kid,
+        "label": label or f"Key #{priority}",
+        "enabled": True,
+        "priority": priority,
+        "dailyLimit": 1500,
+        "minuteLimit": 15,
+        "usedToday": 0,
+        "usageDate": datetime.now().strftime("%Y-%m-%d"),
+        "usedThisMinute": 0,
+        "minuteBucket": int(time.time() // 60),
+        "totalUsed": 0,
+        "totalErrors429": 0,
+        "totalTokensEst": 0,
+        "cooldownUntil": 0.0,
+        "lastUsedAt": None,
+        "lastErrorSummary": "",
+        "lastStatus": "active",
+    }
+
+
+def _compute_key_live_status(meta: dict[str, Any], now: Optional[float] = None) -> tuple[str, int]:
+    cur_t = time.time() if now is None else now
+    if not meta.get("enabled", True):
+        return "Disabled", 0
+    if meta.get("lastStatus") == "perm_error":
+        return "Permission Error (403)", 0
+    daily_lim = max(1, int(meta.get("dailyLimit") or 1500))
+    used_today = int(meta.get("usedToday") or 0)
+    min_lim = max(1, int(meta.get("minuteLimit") or 15))
+    used_min = int(meta.get("usedThisMinute") or 0)
+    cd = float(meta.get("cooldownUntil") or 0.0)
+    if used_today >= daily_lim or (meta.get("lastStatus") == "daily_limit" and cd > cur_t):
+        return "Daily Limit Reached", max(0, int(cd - cur_t))
+    if cd > cur_t:
+        return f"Minute Cooldown ({max(1, int(cd - cur_t))}s)", max(1, int(cd - cur_t))
+    if used_min >= min_lim:
+        sec_left = max(1, 60 - int(cur_t % 60))
+        return f"Minute Cooldown ({sec_left}s)", sec_left
+    return "Active", 0
+
+
 def _split_api_keys_blob(raw: Any) -> list[str]:
     if isinstance(raw, list):
         items = [str(x).strip() for x in raw]
@@ -935,17 +984,22 @@ def _split_api_keys_blob(raw: Any) -> list[str]:
     return out
 
 
+def _get_saved_provider_keys(cfg: dict[str, Any], provider: str) -> list[str]:
+    pools = cfg.get("server_key_pools") or {}
+    saved_keys = _split_api_keys_blob(pools.get(provider))
+    if provider == "gemini" and cfg.get("server_gemini_key"):
+        for k in _split_api_keys_blob(cfg.get("server_gemini_key")):
+            if k not in saved_keys:
+                saved_keys.append(k)
+    return saved_keys
+
+
 def get_server_key_pool(provider: str) -> list[str]:
     meta = MODEL_CATALOG.get(provider)
     if not meta or not meta["env_var"]:
         return []
     cfg = load_config()
-    raw_items: list[str] = []
-    pools = cfg.get("server_key_pools") or {}
-    if isinstance(pools, dict) and pools.get(provider):
-        raw_items.extend(_split_api_keys_blob(pools.get(provider)))
-    if provider == "gemini" and cfg.get("server_gemini_key"):
-        raw_items.extend(_split_api_keys_blob(cfg.get("server_gemini_key")))
+    raw_items = _get_saved_provider_keys(cfg, provider)
 
     env_single = meta["env_var"]
     for env_name in (f"{env_single}S", env_single):
@@ -965,24 +1019,232 @@ def get_server_key_pool(provider: str) -> list[str]:
     return unique
 
 
-def _ordered_pool_keys(provider: str) -> list[str]:
-    keys = get_server_key_pool(provider)
-    if len(keys) <= 1:
-        return keys
-    idx = _POOL_RR_INDEX.get(provider, 0) % len(keys)
-    _POOL_RR_INDEX[provider] = (idx + 1) % len(keys)
-    rotated = keys[idx:] + keys[:idx]
+def _sync_and_get_pool_records(provider: str, save_if_changed: bool = False) -> list[dict[str, Any]]:
+    with _STORE_LOCK:
+        cfg = load_config()
+        saved_keys = _get_saved_provider_keys(cfg, provider)
+        all_keys = get_server_key_pool(provider)
+        meta_root = cfg.setdefault("key_pool_meta", {})
+        prov_meta = meta_root.setdefault(provider, {})
+        today = datetime.now().strftime("%Y-%m-%d")
+        cur_min = int(time.time() // 60)
+        now = time.time()
+        changed = False
+        records: list[dict[str, Any]] = []
+
+        for idx, raw_key in enumerate(all_keys, start=1):
+            kid = _key_id_for_key(raw_key)
+            rec = prov_meta.get(kid)
+            if not isinstance(rec, dict):
+                rec = _default_key_meta_entry(kid, idx)
+                prov_meta[kid] = rec
+                changed = True
+            else:
+                if not rec.get("id"):
+                    rec["id"] = kid
+                    changed = True
+                if not rec.get("label"):
+                    rec["label"] = f"Key #{idx}"
+                    changed = True
+                if rec.get("priority") != idx and raw_key in saved_keys:
+                    rec["priority"] = idx
+                    changed = True
+                if rec.get("usageDate") != today:
+                    rec["usageDate"] = today
+                    rec["usedToday"] = 0
+                    if rec.get("lastStatus") == "daily_limit":
+                        rec["lastStatus"] = "active"
+                        rec["cooldownUntil"] = 0.0
+                    changed = True
+                if int(rec.get("minuteBucket") or 0) != cur_min:
+                    rec["minuteBucket"] = cur_min
+                    rec["usedThisMinute"] = 0
+                    if rec.get("lastStatus") == "minute_cooldown" and float(rec.get("cooldownUntil") or 0.0) <= now:
+                        rec["lastStatus"] = "active"
+                    changed = True
+
+            daily_lim = max(1, int(rec.get("dailyLimit") or 1500))
+            min_lim = max(1, int(rec.get("minuteLimit") or 15))
+            used_today = int(rec.get("usedToday") or 0)
+            used_min = int(rec.get("usedThisMinute") or 0)
+            cd_mem = float(_KEY_COOLDOWNS.get(kid, 0.0) or 0.0)
+            cd_eff = max(float(rec.get("cooldownUntil") or 0.0), cd_mem)
+            eff_rec = {**rec, "cooldownUntil": cd_eff}
+            status_lbl, cd_sec = _compute_key_live_status(eff_rec, now=now)
+            records.append({
+                "id": kid,
+                "label": str(rec.get("label") or f"Key #{idx}"),
+                "maskedKey": mask_key(raw_key),
+                "source": "saved" if raw_key in saved_keys else "env",
+                "enabled": bool(rec.get("enabled", True)),
+                "priority": int(rec.get("priority") or idx),
+                "dailyLimit": daily_lim,
+                "minuteLimit": min_lim,
+                "usedToday": used_today,
+                "remainingToday": max(0, daily_lim - used_today),
+                "usedThisMinute": used_min,
+                "totalUsed": int(rec.get("totalUsed") or 0),
+                "totalErrors429": int(rec.get("totalErrors429") or 0),
+                "totalTokensEst": int(rec.get("totalTokensEst") or 0),
+                "status": status_lbl,
+                "cooldownSecLeft": cd_sec,
+                "lastUsedAt": rec.get("lastUsedAt"),
+                "lastErrorSummary": str(rec.get("lastErrorSummary") or ""),
+                "_raw_key": raw_key,
+            })
+
+        records.sort(key=lambda r: (0 if r["source"] == "saved" else 1, r["priority"]))
+        if changed and save_if_changed:
+            save_config(cfg)
+        return records
+
+
+def _record_pool_key_usage(provider: str, api_key: str, tokens_est: int = 0) -> int:
+    if not api_key:
+        return 0
+    kid = _key_id_for_key(api_key)
+    today = datetime.now().strftime("%Y-%m-%d")
+    cur_min = int(time.time() // 60)
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    priority_num = 1
+    with _STORE_LOCK:
+        cfg = load_config()
+        saved_keys = get_server_key_pool(provider)
+        if api_key in saved_keys:
+            priority_num = saved_keys.index(api_key) + 1
+        prov_meta = cfg.setdefault("key_pool_meta", {}).setdefault(provider, {})
+        rec = prov_meta.get(kid)
+        if not isinstance(rec, dict):
+            rec = _default_key_meta_entry(kid, priority_num)
+            prov_meta[kid] = rec
+        if rec.get("usageDate") != today:
+            rec["usageDate"] = today
+            rec["usedToday"] = 0
+        if int(rec.get("minuteBucket") or 0) != cur_min:
+            rec["minuteBucket"] = cur_min
+            rec["usedThisMinute"] = 0
+        rec["usedToday"] = int(rec.get("usedToday") or 0) + 1
+        rec["usedThisMinute"] = int(rec.get("usedThisMinute") or 0) + 1
+        rec["totalUsed"] = int(rec.get("totalUsed") or 0) + 1
+        rec["totalTokensEst"] = int(rec.get("totalTokensEst") or 0) + max(0, int(tokens_est or 0))
+        rec["lastUsedAt"] = now_iso
+        rec["lastStatus"] = "active"
+        rec["lastErrorSummary"] = ""
+        rec["cooldownUntil"] = 0.0
+        _KEY_COOLDOWNS.pop(kid, None)
+        save_config(cfg)
+    return priority_num
+
+
+def _record_pool_key_error(provider: str, api_key: str, status_code: int, err_text: str) -> float:
+    if not api_key:
+        return 0.0
+    kid = _key_id_for_key(api_key)
+    today = datetime.now().strftime("%Y-%m-%d")
     now = time.time()
-    healthy = [k for k in rotated if _KEY_COOLDOWNS.get(hashlib.sha256(k.encode()).hexdigest()[:16], 0) <= now]
-    cooling = [k for k in rotated if k not in healthy]
+    low = (err_text or "").lower()
+    is_daily = any(k in low for k in ("perday", "per day", "daily", "requests_per_day", "rpd"))
+    is_quota = status_code == 429 or any(k in low for k in ("resource_exhausted", "quota", "rate limit", "limit exceeded", "perminute"))
+    is_perm = status_code in {401, 403}
+
+    if is_daily:
+        # Cool down until midnight (min 1h, max 24h)
+        tomorrow = (datetime.now() + timedelta(days=1)).replace(hour=0, minute=1, second=0, microsecond=0)
+        cooldown_sec = max(3600.0, min(86400.0, (tomorrow - datetime.now()).total_seconds()))
+        next_status = "daily_limit"
+    elif is_quota:
+        cooldown_sec = 65.0
+        next_status = "minute_cooldown"
+    elif is_perm:
+        cooldown_sec = 300.0
+        next_status = "perm_error"
+    else:
+        cooldown_sec = 15.0
+        next_status = "transient_cooldown"
+
+    summary = f"HTTP {status_code}: {(err_text or '')[:140]}"
+    _KEY_COOLDOWNS[kid] = now + cooldown_sec
+    with _STORE_LOCK:
+        cfg = load_config()
+        saved_keys = get_server_key_pool(provider)
+        prio = (saved_keys.index(api_key) + 1) if api_key in saved_keys else 1
+        prov_meta = cfg.setdefault("key_pool_meta", {}).setdefault(provider, {})
+        rec = prov_meta.get(kid)
+        if not isinstance(rec, dict):
+            rec = _default_key_meta_entry(kid, prio)
+            prov_meta[kid] = rec
+        if rec.get("usageDate") != today:
+            rec["usageDate"] = today
+            rec["usedToday"] = 0
+        if is_quota or is_daily:
+            rec["totalErrors429"] = int(rec.get("totalErrors429") or 0) + 1
+        rec["cooldownUntil"] = now + cooldown_sec
+        rec["lastStatus"] = next_status
+        rec["lastErrorSummary"] = summary
+        save_config(cfg)
+    return cooldown_sec
+
+
+def _record_user_key_stats(user: Optional[dict[str, Any]], provider: str, ok: bool, err_summary: str = "") -> None:
+    email = str((user or {}).get("email") or "").strip().lower()
+    if not email:
+        return
+    today = datetime.now().strftime("%Y-%m-%d")
+    with _STORE_LOCK:
+        cfg = load_config()
+        um = cfg.get("user_models", {}).get(email, {}).get(provider)
+        if not isinstance(um, dict):
+            return
+        if um.get("usageDate") != today:
+            um["usageDate"] = today
+            um["usedToday"] = 0
+        if ok:
+            um["usedToday"] = int(um.get("usedToday") or 0) + 1
+            um["totalUsed"] = int(um.get("totalUsed") or 0) + 1
+            um["lastUsedAt"] = datetime.now().isoformat(timespec="seconds")
+            um["lastErrorSummary"] = ""
+        else:
+            um["lastErrorSummary"] = (err_summary or "")[:140]
+        save_config(cfg)
+
+
+def _record_user_last_key_source(user: Optional[dict[str, Any]], source_label: str) -> None:
+    email = str((user or {}).get("email") or "").strip().lower()
+    if not email or not source_label:
+        return
+    with _STORE_LOCK:
+        store = load_access_store()
+        code_norm = str(store.get("email_to_code", {}).get(email) or "").strip().upper()
+        rec = store.get("passes", {}).get(code_norm) if code_norm else None
+        if isinstance(rec, dict):
+            rec["last_key_source"] = source_label
+            rec["last_login_at"] = datetime.now().isoformat(timespec="seconds")
+            save_access_store(store)
+
+
+def _ordered_pool_keys(provider: str) -> list[str]:
+    records = _sync_and_get_pool_records(provider, save_if_changed=False)
+    if not records:
+        return []
+    now = time.time()
+    enabled = [r for r in records if r["enabled"]]
+    healthy: list[str] = []
+    cooling: list[str] = []
+    for r in enabled:
+        over_daily = r["usedToday"] >= r["dailyLimit"]
+        over_min = r["usedThisMinute"] >= r["minuteLimit"]
+        in_cd = r["cooldownSecLeft"] > 0 or r["status"] in {"Permission Error (403)", "Daily Limit Reached"}
+        if not over_daily and not over_min and not in_cd:
+            healthy.append(r["_raw_key"])
+        else:
+            cooling.append(r["_raw_key"])
     return healthy + cooling
 
 
 def _mark_key_cooldown(api_key: str, seconds: float = 60.0) -> None:
     if not api_key:
         return
-    kh = hashlib.sha256(api_key.encode()).hexdigest()[:16]
-    _KEY_COOLDOWNS[kh] = time.time() + seconds
+    _KEY_COOLDOWNS[_key_id_for_key(api_key)] = time.time() + seconds
 
 
 def mask_key(key: str) -> str:
@@ -1099,6 +1361,43 @@ class AdminCreatePassReq(BaseModel):
 class AdminSetPlanReq(BaseModel):
     plan: str = Field("free", pattern="^(free|premium)$")
     daily_limit: Optional[int] = Field(None, ge=1, le=500)
+
+
+class AdminCreatePremiumCodeReq(BaseModel):
+    label: str = Field("", max_length=80)
+    validity_days: int = Field(30, ge=1, le=3650)
+    max_uses: int = Field(1, ge=1, le=500)
+    locked_email: str = Field("", max_length=120)
+    code: Optional[str] = Field(None, max_length=64)
+
+
+class RedeemPremiumCodeReq(BaseModel):
+    code: str = Field(..., min_length=4, max_length=64)
+
+
+class AdminUpdatePoolMetaReq(BaseModel):
+    provider: str = Field("gemini")
+    key_id: str
+    label: Optional[str] = Field(None, max_length=60)
+    daily_limit: Optional[int] = Field(None, ge=1, le=500000)
+    minute_limit: Optional[int] = Field(None, ge=1, le=5000)
+    enabled: Optional[bool] = None
+
+
+class AdminReorderPoolReq(BaseModel):
+    provider: str = Field("gemini")
+    key_id: str
+    direction: str = Field("up", pattern="^(up|down)$")
+
+
+class AdminResetPoolStatsReq(BaseModel):
+    provider: str = Field("gemini")
+    key_id: str = "all"
+
+
+class AdminTestPoolKeyReq(BaseModel):
+    provider: str = Field("gemini")
+    key_id: str
 
 
 class AdminRenewPassReq(BaseModel):
@@ -1763,11 +2062,34 @@ async def admin_page(request: Request):
     table { width:100%; border-collapse:collapse; font-size:12.5px; }
     th, td { text-align:left; padding:10px 10px; border-bottom:1px solid rgba(255,255,255,0.08); vertical-align:middle; }
     th { color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.04em; }
-    .pill { display:inline-block; padding:3px 9px; border-radius:99px; font-size:11px; font-weight:700; }
+    .pill { display:inline-block; padding:3px 9px; border-radius:99px; font-size:11px; font-weight:700; white-space:nowrap; }
     .pill.unused { background:rgba(56,189,248,0.15); color:#7dd3fc; border:1px solid rgba(56,189,248,0.35); }
     .pill.locked { background:rgba(245,158,11,0.16); color:#fde68a; border:1px solid rgba(245,158,11,0.35); }
     .pill.revoked { background:rgba(239,68,68,0.16); color:#fca5a5; border:1px solid rgba(239,68,68,0.35); }
+    .pill.ok { background:rgba(34,197,94,0.16); color:#86efac; border:1px solid rgba(34,197,94,0.38); }
+    .pill.prem { background:linear-gradient(135deg,rgba(245,158,11,0.22),rgba(236,72,153,0.2)); color:#fde68a; border:1px solid rgba(245,158,11,0.45); }
     code.id-code { background:#151c2e; border:1px solid rgba(148,163,184,0.25); padding:3px 8px; border-radius:6px; font-family:ui-monospace,monospace; font-size:12px; color:#fbbf24; }
+    /* Accordion User Dropdown Cards */
+    .acc-list { display:flex; flex-direction:column; gap:10px; }
+    .user-acc-card { background:#090d18; border:1px solid rgba(148,163,184,0.18); border-radius:12px; overflow:hidden; }
+    .user-acc-hdr { width:100%; background:transparent; border:none; color:#f8fafc; padding:12px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; cursor:pointer; text-align:left; }
+    .user-acc-hdr:hover { background:rgba(255,255,255,0.03); }
+    .user-acc-left { display:flex; align-items:center; gap:9px; flex-wrap:wrap; min-width:0; }
+    .user-acc-right { display:flex; align-items:center; gap:9px; flex-shrink:0; font-size:12px; color:#cbd5e1; }
+    .user-acc-chev { font-size:12px; color:#94a3b8; transition:transform 0.15s ease; }
+    .user-acc-card.open .user-acc-chev { transform:rotate(180deg); color:#38bdf8; }
+    .user-acc-body { display:none; padding:14px; border-top:1px solid rgba(148,163,184,0.14); background:#0b101d; flex-direction:column; gap:12px; }
+    .user-acc-card.open .user-acc-body { display:flex; }
+    .acc-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px; }
+    .acc-field { background:#090d18; border:1px solid rgba(148,163,184,0.15); border-radius:9px; padding:8px 10px; display:flex; flex-direction:column; gap:4px; }
+    .acc-lbl { font-size:10.5px; font-weight:700; color:#94a3b8; text-transform:uppercase; letter-spacing:0.03em; }
+    .acc-val { font-size:12.5px; font-weight:600; color:#f1f5f9; word-break:break-all; }
+    /* Key Pool Cards */
+    .key-card-list { display:flex; flex-direction:column; gap:8px; max-height:360px; overflow-y:auto; }
+    .key-pool-card { background:#090d18; border:1px solid rgba(148,163,184,0.2); border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:7px; }
+    .key-prog-track { width:100%; height:6px; background:#1e293b; border-radius:99px; overflow:hidden; }
+    .key-prog-fill { height:100%; background:linear-gradient(90deg,#38bdf8,#4ade80); transition:width 0.2s ease; }
+    .key-prog-fill.warn { background:linear-gradient(90deg,#f59e0b,#ef4444); }
   </style>
 </head>
 <body>
@@ -1809,10 +2131,12 @@ async def admin_page(request: Request):
       </section>
 
       <section class="card">
-        <h2>✦ Multi-Provider Key Pool (Saved Until Manually Removed)</h2>
-        <p class="sub">Add comma or newline-separated keys per provider. New keys are appended to your existing pool and NEVER auto-removed — they stay saved until you manually delete them. User's own private key always runs first.</p>
+        <div class="row" style="justify-content:space-between;">
+          <h2>✦ Multi-Provider Key Pool (Auto-Shift on 429/Limit)</h2>
+          <button class="btn sec sm" id="resetAllPoolStatsBtn" type="button">↻ Reset Stats</button>
+        </div>
+        <p class="sub">User's own key runs first; on quota exhaustion or 429, jobs continue seamlessly on this Admin pool. <em>Tracked server-side against configured per-key limits; Google 429 quota responses automatically mark a key exhausted/cooling down.</em></p>
         <div class="msg" id="gemStatusMsg">Checking pool status...</div>
-        <div id="savedPoolKeysWrap" class="row" style="gap:6px;"></div>
         <div class="row">
           <select id="poolProviderSelect" style="background:#090d18;color:#f8fafc;border:1px solid rgba(148,163,184,0.28);border-radius:9px;padding:8px 10px;font-size:12.5px;">
             <option value="gemini">Google Gemini Keys</option>
@@ -1827,8 +2151,44 @@ async def admin_page(request: Request):
           <button class="btn danger sm" id="clearPoolKeyBtn" type="button">Clear Provider</button>
         </div>
         <textarea id="serverPoolInput" rows="2" placeholder="Paste 1 or multiple API keys to add (existing keys stay preserved)..." style="width:100%;background:#090d18;border:1px solid rgba(148,163,184,0.28);color:#f8fafc;border-radius:9px;padding:8px 10px;font-size:12px;font-family:ui-monospace,monospace;"></textarea>
+        <div id="savedPoolKeysWrap" class="key-card-list"></div>
       </section>
     </div>
+
+    <section class="card">
+      <div class="row" style="justify-content:space-between;">
+        <h2>💎 Premium Unlock Codes / PINs (<span id="premCodeCount">0</span>)</h2>
+      </div>
+      <p class="sub">Generate redeemable PIN/codes for Free users so they can unlock <strong>Premium Characters (10 downloads/day)</strong> inside the Studio popup.</p>
+      <div class="row">
+        <input type="text" id="premCodeLabel" placeholder="Optional note (e.g. For John)" style="min-width:140px;" />
+        <input type="text" id="premCodeLockedEmail" placeholder="Optional lock email (blank = any Free user)" style="min-width:180px;" />
+        <input type="text" id="premCodeCustom" placeholder="Code/PIN (blank = auto PRM-...)" style="max-width:170px;" />
+        <label style="font-size:12px;color:#94a3b8;">Days:
+          <input type="number" id="premCodeDays" value="30" min="1" max="3650" style="width:66px;min-width:66px;margin-left:3px;" />
+        </label>
+        <label style="font-size:12px;color:#94a3b8;">Max Uses:
+          <input type="number" id="premCodeMaxUses" value="1" min="1" max="500" style="width:66px;min-width:66px;margin-left:3px;" />
+        </label>
+        <button class="btn amber" id="createPremCodeBtn" type="button">Generate Premium Code</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Code / PIN</th>
+              <th>Note</th>
+              <th>Status</th>
+              <th>Uses</th>
+              <th>Redeemed By</th>
+              <th>Validity</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="premCodesTbody"></tbody>
+        </table>
+      </div>
+    </section>
 
     <section class="card">
       <div class="row" style="justify-content:space-between;">
@@ -1841,22 +2201,7 @@ async def admin_page(request: Request):
           <button class="btn sec sm" id="refreshBtn" type="button">↻ Refresh</button>
         </div>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>User Name</th>
-              <th>Unique ID</th>
-              <th>Status</th>
-              <th>Locked Google Email</th>
-              <th>Today Quota</th>
-              <th>Expires</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody id="passesTbody"></tbody>
-        </table>
-      </div>
+      <div class="acc-list" id="passesAccordionList"></div>
     </section>
   </main>
   <script>
@@ -1881,50 +2226,177 @@ async def admin_page(request: Request):
       el.className = 'msg ' + (cls || '');
     }
 
-    let latestPoolsMasked = {};
+    let latestPoolsRecords = {};
     function renderSavedPoolChips() {
       const wrap = $('savedPoolKeysWrap');
       if (!wrap) return;
       const pid = $('poolProviderSelect').value;
-      const items = latestPoolsMasked[pid] || [];
+      const items = latestPoolsRecords[pid] || [];
       wrap.innerHTML = '';
       if (!items.length) {
         wrap.innerHTML = '<span style="font-size:11.5px;color:#64748b;">No saved admin keys for ' + pid.toUpperCase() + '.</span>';
         return;
       }
-      items.forEach(item => {
-        const chip = document.createElement('span');
-        chip.className = 'pill locked';
-        chip.style.display = 'inline-flex';
-        chip.style.alignItems = 'center';
-        chip.style.gap = '6px';
-        const lbl = document.createElement('span');
-        lbl.textContent = item.mask + (item.source === 'env' ? ' (ENV)' : '');
-        chip.appendChild(lbl);
+      items.forEach((item, idx) => {
+        const card = document.createElement('div');
+        card.className = 'key-pool-card';
+
+        const top = document.createElement('div');
+        top.className = 'row';
+        top.style.justifyContent = 'space-between';
+
+        const left = document.createElement('div');
+        left.className = 'row';
+        left.style.gap = '6px';
+        const prioBadge = document.createElement('span');
+        prioBadge.className = 'pill unused';
+        prioBadge.textContent = `#${item.priority || (idx + 1)}`;
+        const maskCode = document.createElement('code');
+        maskCode.className = 'id-code';
+        maskCode.textContent = item.maskedKey + (item.source === 'env' ? ' (ENV)' : '');
+        const stPill = document.createElement('span');
+        const stLow = (item.status || 'Active').toLowerCase();
+        stPill.className = 'pill ' + (stLow === 'active' ? 'ok' : (stLow.includes('cooldown') ? 'locked' : 'revoked'));
+        stPill.textContent = item.status || 'Active';
+        left.append(prioBadge, maskCode, stPill);
+
+        const acts = document.createElement('div');
+        acts.className = 'row';
+        acts.style.gap = '4px';
+
+        const testBtn = document.createElement('button');
+        testBtn.type = 'button'; testBtn.className = 'btn sec sm'; testBtn.textContent = 'Test Key';
+        testBtn.onclick = async () => {
+          testBtn.disabled = true; testBtn.textContent = 'Testing...';
+          try {
+            const tr = await api('/api/admin/key-pools/test', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ provider: pid, key_id: item.id })
+            });
+            showMsg('✓ ' + tr.message, 'ok');
+          } catch (e) {
+            showMsg('✕ ' + e.message, 'err');
+          } finally {
+            await loadAll();
+          }
+        };
+        acts.appendChild(testBtn);
+
+        const rstBtn = document.createElement('button');
+        rstBtn.type = 'button'; rstBtn.className = 'btn sec sm'; rstBtn.textContent = 'Reset Stats';
+        rstBtn.onclick = async () => {
+          await api('/api/admin/key-pools/reset-stats', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ provider: pid, key_id: item.id })
+          });
+          await loadAll();
+        };
+        acts.appendChild(rstBtn);
+
         if (item.source !== 'env') {
-          const rm = document.createElement('button');
-          rm.type = 'button';
-          rm.textContent = '✕';
-          rm.title = 'Manually remove this key';
-          rm.style.cssText = 'background:transparent;border:none;color:#fca5a5;cursor:pointer;font-weight:800;padding:0 2px;';
-          rm.onclick = async () => {
-            if (!confirm('Manually remove key ' + item.mask + ' from ' + pid.toUpperCase() + '?')) return;
+          const upBtn = document.createElement('button');
+          upBtn.type = 'button'; upBtn.className = 'btn sec sm'; upBtn.textContent = '↑';
+          upBtn.title = 'Move Up Priority';
+          upBtn.onclick = async () => {
+            await api('/api/admin/key-pools/reorder', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ provider: pid, key_id: item.id, direction: 'up' })
+            });
+            await loadAll();
+          };
+          const dnBtn = document.createElement('button');
+          dnBtn.type = 'button'; dnBtn.className = 'btn sec sm'; dnBtn.textContent = '↓';
+          dnBtn.title = 'Move Down Priority';
+          dnBtn.onclick = async () => {
+            await api('/api/admin/key-pools/reorder', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ provider: pid, key_id: item.id, direction: 'down' })
+            });
+            await loadAll();
+          };
+          const rmBtn = document.createElement('button');
+          rmBtn.type = 'button'; rmBtn.className = 'btn danger sm'; rmBtn.textContent = '🗑';
+          rmBtn.title = 'Delete key';
+          rmBtn.onclick = async () => {
+            if (!confirm('Manually remove key ' + item.maskedKey + ' from ' + pid.toUpperCase() + '?')) return;
             await api('/api/admin/key-pools/remove', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ provider: pid, index: item.index })
             });
             await loadAll();
           };
-          chip.appendChild(rm);
+          acts.append(upBtn, dnBtn, rmBtn);
         }
-        wrap.appendChild(chip);
+        top.append(left, acts);
+
+        const used = Number(item.usedToday || 0);
+        const lim = Math.max(1, Number(item.dailyLimit || 1500));
+        const rem = Math.max(0, Number(item.remainingToday ?? (lim - used)));
+        const pct = Math.min(100, Math.round((used / lim) * 100));
+
+        const progWrap = document.createElement('div');
+        progWrap.className = 'key-prog-track';
+        const progFill = document.createElement('div');
+        progFill.className = 'key-prog-fill' + (pct >= 85 ? ' warn' : '');
+        progFill.style.width = `${pct}%`;
+        progWrap.appendChild(progFill);
+
+        const statsRow = document.createElement('div');
+        statsRow.style.cssText = 'display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:11px;color:#94a3b8;';
+        statsRow.textContent = `Today: ${used} / ${lim} (Remaining: ${rem}) • RPM: ${item.usedThisMinute || 0}/${item.minuteLimit || 15} • Total: ${item.totalUsed || 0} • 429s: ${item.totalErrors429 || 0} • ~Tok: ${item.totalTokensEst || 0}`;
+
+        const editRow = document.createElement('div');
+        editRow.className = 'row';
+        editRow.style.gap = '6px';
+        const lblInp = document.createElement('input');
+        lblInp.type = 'text'; lblInp.value = item.label || `Key #${idx + 1}`; lblInp.placeholder = 'Label';
+        lblInp.style.cssText = 'min-width:95px;padding:4px 7px;font-size:11.5px;';
+        const rpdInp = document.createElement('input');
+        rpdInp.type = 'number'; rpdInp.value = lim; rpdInp.min = 1; rpdInp.title = 'Daily Limit (RPD)';
+        rpdInp.style.cssText = 'width:76px;min-width:76px;padding:4px 7px;font-size:11.5px;';
+        const rpmInp = document.createElement('input');
+        rpmInp.type = 'number'; rpmInp.value = item.minuteLimit || 15; rpmInp.min = 1; rpmInp.title = 'Minute Limit (RPM)';
+        rpmInp.style.cssText = 'width:64px;min-width:64px;padding:4px 7px;font-size:11.5px;';
+        const enChk = document.createElement('input');
+        enChk.type = 'checkbox'; enChk.checked = item.enabled !== false;
+        enChk.style.cssText = 'width:auto;min-width:auto;flex:0;';
+        const enLbl = document.createElement('label');
+        enLbl.style.cssText = 'font-size:11px;color:#cbd5e1;display:inline-flex;align-items:center;gap:4px;';
+        enLbl.append(enChk, document.createTextNode('Enabled'));
+        const saveMetaBtn = document.createElement('button');
+        saveMetaBtn.type = 'button'; saveMetaBtn.className = 'btn green sm'; saveMetaBtn.textContent = 'Save Caps';
+        saveMetaBtn.onclick = async () => {
+          await api('/api/admin/key-pools/meta', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              provider: pid,
+              key_id: item.id,
+              label: lblInp.value,
+              daily_limit: parseInt(rpdInp.value || '1500', 10),
+              minute_limit: parseInt(rpmInp.value || '15', 10),
+              enabled: enChk.checked
+            })
+          });
+          showMsg(`✓ Updated caps for ${item.maskedKey}`, 'ok');
+          await loadAll();
+        };
+        editRow.append(lblInp, rpdInp, rpmInp, enLbl, saveMetaBtn);
+
+        card.append(top, progWrap, statsRow, editRow);
+        if (item.lastErrorSummary) {
+          const errEl = document.createElement('div');
+          errEl.style.cssText = 'font-size:10.5px;color:#fca5a5;background:rgba(239,68,68,0.08);padding:4px 7px;border-radius:6px;';
+          errEl.textContent = 'Last Error: ' + item.lastErrorSummary;
+          card.appendChild(errEl);
+        }
+        wrap.appendChild(card);
       });
     }
     $('poolProviderSelect').onchange = renderSavedPoolChips;
 
     const ADMIN_VAULT_KEY = 'zuppo_admin_vault_v1';
     let vaultAutoRestoredOnce = false;
+    const expandedUsers = new Set();
 
     function readAdminVault() {
       try {
@@ -1943,32 +2415,250 @@ async def admin_page(request: Request):
       } catch {}
     }
 
-    function syncVaultFromServer(data, removeDeletedCode = null) {
-      const prev = readAdminVault() || { passes: {}, email_to_code: {}, server_key_pools: {} };
+    function syncVaultFromServer(data) {
+      const prev = readAdminVault() || { passes: {}, email_to_code: {}, premium_codes: {}, server_key_pools: {}, key_pool_meta: {} };
       const srvPasses = data.passes || [];
       const nextPasses = {};
-      srvPasses.forEach(p => {
-        if (p && p.code) nextPasses[p.code] = p;
-      });
-      if (removeDeletedCode && prev.passes) {
-        delete prev.passes[removeDeletedCode];
-      }
-      // Keep any server passes; if server had passes, trust current server snapshot
+      srvPasses.forEach(p => { if (p && p.code) nextPasses[p.code] = p; });
+      const nextPcodes = {};
+      (data.premium_codes || []).forEach(c => { if (c && c.code) nextPcodes[c.code] = c; });
       const vault = {
         passes: nextPasses,
         email_to_code: data.email_to_code || {},
+        premium_codes: nextPcodes,
         server_key_pools: data.raw_pools || prev.server_key_pools || {},
+        key_pool_meta: data.key_pool_meta || prev.key_pool_meta || {},
         updated_at: new Date().toISOString()
       };
       writeAdminVault(vault);
       return vault;
     }
 
+    function renderPremiumCodes(codes) {
+      const tb = $('premCodesTbody');
+      $('premCodeCount').textContent = String((codes || []).length);
+      if (!tb) return;
+      tb.innerHTML = '';
+      if (!codes || !codes.length) {
+        tb.innerHTML = '<tr><td colspan="7" style="color:#64748b;text-align:center;padding:16px;">No Premium unlock codes generated yet.</td></tr>';
+        return;
+      }
+      codes.forEach(c => {
+        const tr = document.createElement('tr');
+        const tdC = document.createElement('td');
+        const codeEl = document.createElement('code'); codeEl.className = 'id-code'; codeEl.textContent = c.code;
+        tdC.appendChild(codeEl);
+
+        const tdN = document.createElement('td');
+        tdN.textContent = c.label || (c.locked_email ? `Locked: ${c.locked_email}` : '—');
+
+        const tdS = document.createElement('td');
+        const stPill = document.createElement('span');
+        const st = c.status || 'Active';
+        stPill.className = 'pill ' + (st === 'Active' ? 'ok' : (st === 'Used' ? 'locked' : 'revoked'));
+        stPill.textContent = st;
+        tdS.appendChild(stPill);
+
+        const tdU = document.createElement('td');
+        tdU.textContent = `${c.used_count || 0} / ${c.max_uses || 1}`;
+
+        const tdR = document.createElement('td');
+        const reds = c.redemptions || [];
+        tdR.textContent = reds.length ? reds.map(r => `${r.email} (${(r.redeemed_at || '').slice(0, 16)})`).join(', ') : '—';
+
+        const tdV = document.createElement('td');
+        tdV.textContent = c.expires_at ? `${c.expires_at.slice(0, 10)} (${c.validity_days || 30}d)` : `${c.validity_days || 30}d`;
+
+        const tdA = document.createElement('td');
+        tdA.className = 'row';
+        const cp = document.createElement('button');
+        cp.type = 'button'; cp.className = 'btn sec sm'; cp.textContent = '📋 Copy';
+        cp.onclick = async () => {
+          await navigator.clipboard.writeText(c.code);
+          showMsg(`Copied Premium Code: ${c.code}`, 'ok');
+        };
+        const rv = document.createElement('button');
+        rv.type = 'button'; rv.className = 'btn sm ' + (c.revoked ? 'green' : 'danger');
+        rv.textContent = c.revoked ? 'Activate' : 'Revoke';
+        rv.onclick = async () => {
+          await api(`/api/admin/premium-codes/${encodeURIComponent(c.code)}/revoke`, { method: 'POST' });
+          await loadAll();
+        };
+        const dl = document.createElement('button');
+        dl.type = 'button'; dl.className = 'btn sec sm'; dl.textContent = '🗑';
+        dl.onclick = async () => {
+          if (!confirm(`Delete Premium Code ${c.code}?`)) return;
+          await api(`/api/admin/premium-codes/${encodeURIComponent(c.code)}`, { method: 'DELETE' });
+          await loadAll();
+        };
+        tdA.append(cp, rv, dl);
+        tr.append(tdC, tdN, tdS, tdU, tdR, tdV, tdA);
+        tb.appendChild(tr);
+      });
+    }
+
+    function renderUsersAccordion(passes) {
+      const list = $('passesAccordionList');
+      if (!list) return;
+      list.innerHTML = '';
+      if (!passes.length) {
+        list.innerHTML = '<div style="color:#64748b;text-align:center;padding:24px;">No user passes have been generated yet.</div>';
+        return;
+      }
+      passes.forEach(p => {
+        const card = document.createElement('div');
+        card.className = 'user-acc-card' + (expandedUsers.has(p.code) ? ' open' : '');
+
+        const hdr = document.createElement('button');
+        hdr.type = 'button';
+        hdr.className = 'user-acc-hdr';
+        const stCls = p.revoked ? 'revoked' : (p.expired ? 'revoked' : (p.bound_email ? 'ok' : 'unused'));
+        const stTxt = p.revoked ? 'BLOCKED' : (p.expired ? 'EXPIRED' : (p.bound_email ? 'ACTIVE' : 'UNUSED'));
+        const isPrem = (p.plan || 'free') === 'premium';
+
+        const left = document.createElement('div');
+        left.className = 'user-acc-left';
+        const nameEl = document.createElement('strong'); nameEl.textContent = p.name; nameEl.style.fontSize = '13.5px';
+        const stEl = document.createElement('span'); stEl.className = 'pill ' + stCls; stEl.textContent = stTxt;
+        const planEl = document.createElement('span');
+        planEl.className = 'pill ' + (isPrem ? 'prem' : 'unused');
+        planEl.textContent = isPrem ? `PREMIUM • ${p.daily_limit || 10}/day` : `FREE • ${p.daily_limit || 5}/day`;
+        left.append(nameEl, stEl, planEl);
+
+        const right = document.createElement('div');
+        right.className = 'user-acc-right';
+        const qSpan = document.createElement('span');
+        qSpan.textContent = `Today: ${p.daily_used || 0}/${p.daily_limit || 5}`;
+        const chev = document.createElement('span'); chev.className = 'user-acc-chev'; chev.textContent = '▾';
+        right.append(qSpan, chev);
+        hdr.append(left, right);
+        hdr.onclick = () => {
+          const isOpen = card.classList.toggle('open');
+          if (isOpen) expandedUsers.add(p.code);
+          else expandedUsers.delete(p.code);
+        };
+
+        const body = document.createElement('div');
+        body.className = 'user-acc-body';
+
+        const grid = document.createElement('div');
+        grid.className = 'acc-grid';
+
+        const mkField = (lbl, valNode) => {
+          const f = document.createElement('div'); f.className = 'acc-field';
+          const l = document.createElement('div'); l.className = 'acc-lbl'; l.textContent = lbl;
+          const v = document.createElement('div'); v.className = 'acc-val';
+          if (typeof valNode === 'string') v.textContent = valNode;
+          else v.appendChild(valNode);
+          f.append(l, v);
+          return f;
+        };
+
+        // Pass ID + Copy
+        const idWrap = document.createElement('div'); idWrap.className = 'row'; idWrap.style.gap = '6px';
+        const codeTag = document.createElement('code'); codeTag.className = 'id-code'; codeTag.textContent = p.code;
+        const cpBtn = document.createElement('button'); cpBtn.type = 'button'; cpBtn.className = 'btn sec sm'; cpBtn.textContent = '📋 Copy ID';
+        cpBtn.onclick = async () => {
+          await navigator.clipboard.writeText(`Name: ${p.name}\\nUnique ID: ${p.code}`);
+          showMsg(`Copied credentials for ${p.name} (${p.code})`, 'ok');
+        };
+        idWrap.append(codeTag, cpBtn);
+
+        // Plan & Limit controls inside expanded dropdown
+        const planWrap = document.createElement('div'); planWrap.className = 'row'; planWrap.style.gap = '6px';
+        const planSel = document.createElement('select');
+        planSel.style.cssText = 'background:#0f172a;color:#f8fafc;border:1px solid rgba(148,163,184,0.28);border-radius:7px;padding:5px 8px;font-size:12px;';
+        planSel.innerHTML = '<option value="free">Free (2D Classic • 5/day)</option><option value="premium">Premium (All Styles • 10/day)</option>';
+        planSel.value = isPrem ? 'premium' : 'free';
+        const limInp = document.createElement('input');
+        limInp.type = 'number'; limInp.min = 1; limInp.max = 500; limInp.value = p.daily_limit || (isPrem ? 10 : 5);
+        limInp.style.cssText = 'width:68px;min-width:68px;padding:5px 7px;font-size:12px;';
+        planSel.onchange = () => {
+          limInp.value = planSel.value === 'premium' ? '10' : '5';
+        };
+        planWrap.append(planSel, limInp);
+
+        const expText = p.expires_at ? `${p.expires_at.slice(0, 10)} (${p.days_left}d left)` : `${p.validity_days || 30}d on first login`;
+
+        grid.append(
+          mkField('Full Name & Unique Pass ID', idWrap),
+          mkField('Locked Google Email & Auth', `${p.bound_email || '— (Available for first user)'} (${p.revoked ? 'Blocked' : (p.bound_email ? 'Locked & Verified' : 'Unused')})`),
+          mkField('Account Plan & Downloads/Day', planWrap),
+          mkField('Download Quota (Today / Remaining / Total)', `${p.daily_used || 0} used / ${p.remaining_today ?? Math.max(0, (p.daily_limit || 5) - (p.daily_used || 0))} left / ${p.total_used || 0} total`),
+          mkField('Valid Until / Days Left', expText),
+          mkField("User's Own API Key & Last Source", `${p.has_user_key ? 'Configured' : 'Not Set'} • Last Source: ${p.last_key_source || 'none'}`),
+          mkField('Created & Last Active', `Created: ${(p.created_at || '—').slice(0, 16)} • Last Active: ${(p.last_login_at || 'Never').slice(0, 16)}`),
+          mkField('Premium Unlock Code Used', p.premium_code_used || 'None')
+        );
+
+        const actRow = document.createElement('div');
+        actRow.className = 'row';
+        actRow.style.justifyContent = 'flex-end';
+
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button'; saveBtn.className = 'btn green sm'; saveBtn.textContent = '💾 Save Changes';
+        saveBtn.onclick = async () => {
+          await api(`/api/admin/passes/${encodeURIComponent(p.code)}/plan`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ plan: planSel.value, daily_limit: parseInt(limInp.value || '5', 10) })
+          });
+          showMsg(`✓ Saved ${p.name}: ${planSel.value.toUpperCase()} (${limInp.value}/day).`, 'ok');
+          await loadAll();
+        };
+
+        const rnBtn = document.createElement('button');
+        rnBtn.type = 'button'; rnBtn.className = 'btn amber sm'; rnBtn.textContent = '↻ +30d';
+        rnBtn.onclick = async () => {
+          await api(`/api/admin/passes/${encodeURIComponent(p.code)}/renew`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ days: 30 })
+          });
+          showMsg(`Renewed ${p.name} for +30 days.`, 'ok');
+          await loadAll();
+        };
+
+        const rstQBtn = document.createElement('button');
+        rstQBtn.type = 'button'; rstQBtn.className = 'btn sec sm'; rstQBtn.textContent = 'Reset Today Quota';
+        rstQBtn.onclick = async () => {
+          await api(`/api/admin/passes/${encodeURIComponent(p.code)}/reset-quota`, { method: 'POST' });
+          showMsg(`Reset today's quota for ${p.name}.`, 'ok');
+          await loadAll();
+        };
+
+        const rvBtn = document.createElement('button');
+        rvBtn.type = 'button'; rvBtn.className = 'btn sm ' + (p.revoked ? 'green' : 'danger');
+        rvBtn.textContent = p.revoked ? 'Unblock' : 'Block';
+        rvBtn.onclick = async () => {
+          await api(`/api/admin/passes/${encodeURIComponent(p.code)}/revoke`, { method: 'POST' });
+          await loadAll();
+        };
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button'; delBtn.className = 'btn sec sm'; delBtn.textContent = '🗑 Delete User';
+        delBtn.onclick = async () => {
+          if (!confirm(`Delete pass for ${p.name} (${p.code})? They will immediately lose access.`)) return;
+          await api(`/api/admin/passes/${encodeURIComponent(p.code)}`, { method: 'DELETE' });
+          const v = readAdminVault();
+          if (v && v.passes) {
+            delete v.passes[p.code];
+            if (p.bound_email && v.email_to_code) delete v.email_to_code[p.bound_email];
+            writeAdminVault(v);
+          }
+          showMsg(`Deleted ${p.name} (${p.code}).`, 'ok');
+          await loadAll();
+        };
+
+        actRow.append(saveBtn, rnBtn, rstQBtn, rvBtn, delBtn);
+        body.append(grid, actRow);
+        card.append(hdr, body);
+        list.appendChild(card);
+      });
+    }
+
     async function loadAll() {
       let data = await api('/api/admin/passes');
       if (!data) return;
 
-      // Auto-restore passes & keys if ephemeral server restarted with empty store while Admin Vault has saved items
       const localVault = readAdminVault();
       const srvPassCount = (data.passes || []).length;
       const srvPoolCount = Object.values(data.pool_counts || {}).reduce((a, b) => a + Number(b || 0), 0);
@@ -1986,7 +2676,7 @@ async def admin_page(request: Request):
             body: JSON.stringify(localVault)
           });
           if (restored && (restored.restored_passes > 0 || restored.restored_keys > 0)) {
-            showMsg(`♻ Auto-restored ${restored.restored_passes} user account(s) and ${restored.restored_keys} API key(s) after server restart.`, 'ok');
+            showMsg(`♻ Auto-restored ${restored.restored_passes} account(s) and ${restored.restored_keys} API key(s) after server restart.`, 'ok');
             data = await api('/api/admin/passes');
           }
         } catch {}
@@ -2002,106 +2692,16 @@ async def admin_page(request: Request):
       syncVaultFromServer(data);
       $('passCount').textContent = data.passes.length;
       const pc = data.pool_counts || {};
-      latestPoolsMasked = data.pool_keys_masked || {};
+      latestPoolsRecords = data.pool_key_records || data.pool_keys_masked || {};
       renderSavedPoolChips();
       const poolSummary = Object.entries(pc).filter(([,v]) => v > 0).map(([k,v]) => `${k.toUpperCase()}: ${v} key(s)`).join(' • ');
       $('gemStatusMsg').textContent = poolSummary
-        ? `✓ Active Server Pool: ${poolSummary} (+ Zero-API Unlimited Fallback)`
-        : '⚠ No Server API Keys configured yet — Zero-API Smart Engine is active, or add Gemini/Groq/OpenRouter keys below.';
+        ? `✓ Active Server Pool: ${poolSummary}`
+        : '⚠ No Server API Keys configured yet — add Gemini/Groq/OpenRouter keys below.';
       $('gemStatusMsg').className = 'msg ' + (poolSummary ? 'ok' : 'err');
 
-      const tb = $('passesTbody');
-      tb.innerHTML = '';
-      if (!data.passes.length) {
-        tb.innerHTML = '<tr><td colspan="7" style="color:#64748b;text-align:center;padding:24px;">No user passes have been generated yet.</td></tr>';
-        return;
-      }
-      data.passes.forEach(p => {
-        const tr = document.createElement('tr');
-        const stCls = p.revoked ? 'revoked' : (p.expired ? 'revoked' : (p.bound_email ? 'locked' : 'unused'));
-        const stTxt = p.revoked ? 'BLOCKED' : (p.expired ? 'EXPIRED' : (p.bound_email ? 'LOCKED & ACTIVE' : 'UNUSED'));
-        const tdName = document.createElement('td'); tdName.textContent = p.name;
-        const tdCode = document.createElement('td');
-        const codeEl = document.createElement('code'); codeEl.className = 'id-code'; codeEl.textContent = p.code;
-        tdCode.appendChild(codeEl);
-        const tdSt = document.createElement('td');
-        const pill = document.createElement('span'); pill.className = 'pill ' + stCls; pill.textContent = stTxt;
-        tdSt.appendChild(pill);
-        const tdMail = document.createElement('td'); tdMail.textContent = p.bound_email || '— (Available for first user)';
-        const tdQuota = document.createElement('td');
-        const planTag = (p.plan || 'free').toUpperCase();
-        tdQuota.textContent = `${p.daily_used || 0} / ${p.daily_limit || 5} dl/day (${planTag})`;
-        const tdExp = document.createElement('td');
-        tdExp.textContent = p.expires_at ? `${p.expires_at.slice(0, 10)} (${p.days_left}d left)` : `${p.validity_days || 30}d on first login`;
-        const tdAct = document.createElement('td');
-        tdAct.className = 'row';
-
-        const planBtn = document.createElement('button');
-        const isPrem = (p.plan || 'free') === 'premium';
-        planBtn.className = 'btn sm ' + (isPrem ? 'sec' : 'amber');
-        planBtn.textContent = isPrem ? '→ Free (5/d)' : '★ Premium (10/d)';
-        planBtn.onclick = async () => {
-          const nextPlan = isPrem ? 'free' : 'premium';
-          await api(`/api/admin/passes/${encodeURIComponent(p.code)}/plan`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ plan: nextPlan })
-          });
-          showMsg(`Updated ${p.name} to ${nextPlan.toUpperCase()} plan.`, 'ok');
-          loadAll();
-        };
-        tdAct.appendChild(planBtn);
-
-        const cpBtn = document.createElement('button');
-        cpBtn.className = 'btn sec sm'; cpBtn.textContent = '📋 Copy';
-        cpBtn.onclick = async () => {
-          await navigator.clipboard.writeText(`Name: ${p.name}\\nUnique ID: ${p.code}`);
-          showMsg(`Copied credentials for ${p.name} (${p.code})`, 'ok');
-        };
-        tdAct.appendChild(cpBtn);
-
-        const rnBtn = document.createElement('button');
-        rnBtn.className = 'btn amber sm'; rnBtn.textContent = '↻ +30d';
-        rnBtn.title = 'Renew access for 30 days';
-        rnBtn.onclick = async () => {
-          await api(`/api/admin/passes/${encodeURIComponent(p.code)}/renew`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ days: 30 })
-          });
-          showMsg(`Renewed ${p.name} for +30 days.`, 'ok');
-          loadAll();
-        };
-        tdAct.appendChild(rnBtn);
-
-        const rvBtn = document.createElement('button');
-        rvBtn.className = 'btn sm ' + (p.revoked ? 'green' : 'danger');
-        rvBtn.textContent = p.revoked ? 'Unblock' : 'Block';
-        rvBtn.onclick = async () => {
-          await api(`/api/admin/passes/${encodeURIComponent(p.code)}/revoke`, { method: 'POST' });
-          loadAll();
-        };
-        tdAct.appendChild(rvBtn);
-
-        const delBtn = document.createElement('button');
-        delBtn.className = 'btn sec sm'; delBtn.textContent = '🗑 Delete';
-        delBtn.onclick = async () => {
-          if (!confirm(`Delete pass for ${p.name} (${p.code})? They will immediately lose access.`)) return;
-          await api(`/api/admin/passes/${encodeURIComponent(p.code)}`, { method: 'DELETE' });
-          const v = readAdminVault();
-          if (v && v.passes) {
-            delete v.passes[p.code];
-            if (p.bound_email && v.email_to_code) delete v.email_to_code[p.bound_email];
-            writeAdminVault(v);
-          }
-          showMsg(`Deleted ${p.name} (${p.code}).`, 'ok');
-          loadAll();
-        };
-        tdAct.appendChild(delBtn);
-
-        tr.append(tdName, tdCode, tdSt, tdMail, tdQuota, tdExp, tdAct);
-        tb.appendChild(tr);
-      });
+      renderPremiumCodes(data.premium_codes || []);
+      renderUsersAccordion(data.passes || []);
     }
 
     $('newPlanSelect').onchange = () => {
@@ -2130,6 +2730,29 @@ async def admin_page(request: Request):
       }
     };
 
+    $('createPremCodeBtn').onclick = async () => {
+      try {
+        const res = await api('/api/admin/premium-codes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            label: $('premCodeLabel').value.trim(),
+            locked_email: $('premCodeLockedEmail').value.trim(),
+            code: $('premCodeCustom').value.trim() || null,
+            validity_days: parseInt($('premCodeDays').value || '30', 10),
+            max_uses: parseInt($('premCodeMaxUses').value || '1', 10)
+          })
+        });
+        $('premCodeLabel').value = '';
+        $('premCodeLockedEmail').value = '';
+        $('premCodeCustom').value = '';
+        showMsg(`✓ Generated Premium Code: ${res.code.code} (${res.code.validity_days}d)`, 'ok');
+        await loadAll();
+      } catch (e) {
+        showMsg(e.message, 'err');
+      }
+    };
+
     $('savePoolKeyBtn').onclick = async () => {
       const pid = $('poolProviderSelect').value;
       const keys = $('serverPoolInput').value.trim();
@@ -2146,6 +2769,16 @@ async def admin_page(request: Request):
       } catch (e) {
         alert(e.message);
       }
+    };
+
+    $('resetAllPoolStatsBtn').onclick = async () => {
+      const pid = $('poolProviderSelect').value;
+      await api('/api/admin/key-pools/reset-stats', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: pid, key_id: 'all' })
+      });
+      showMsg(`↻ Reset stats & cooldowns for ${pid.toUpperCase()}.`, 'ok');
+      await loadAll();
     };
 
     $('clearPoolKeyBtn').onclick = async () => {
@@ -2169,7 +2802,9 @@ async def admin_page(request: Request):
       const blob = new Blob([JSON.stringify({
         passes: Object.fromEntries((data.passes || []).map(p => [p.code, p])),
         email_to_code: data.email_to_code || {},
-        server_key_pools: data.raw_pools || {}
+        premium_codes: Object.fromEntries((data.premium_codes || []).map(c => [c.code, c])),
+        server_key_pools: data.raw_pools || {},
+        key_pool_meta: data.key_pool_meta || {}
       }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -2187,7 +2822,7 @@ async def admin_page(request: Request):
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(parsed)
         });
-        showMsg(`✓ Restored ${res.restored_passes} pass(es) & ${res.restored_keys} API key(s).`, 'ok');
+        showMsg(`✓ Restored ${res.restored_passes} pass(es), ${res.restored_codes || 0} code(s) & ${res.restored_keys} API key(s).`, 'ok');
         await loadAll();
       } catch (err) {
         showMsg('Restore error: ' + err.message, 'err');
@@ -2203,11 +2838,118 @@ async def admin_page(request: Request):
     return HTMLResponse(html, headers={"Cache-Control": "no-store, private"})
 
 
+def _compute_premium_code_status(c_rec: Optional[dict[str, Any]]) -> str:
+    if not isinstance(c_rec, dict):
+        return "Invalid"
+    if c_rec.get("revoked"):
+        return "Revoked"
+    exp = str(c_rec.get("expires_at") or "").strip()
+    if exp:
+        try:
+            if datetime.now() > datetime.fromisoformat(exp):
+                return "Expired"
+        except Exception:
+            pass
+    max_uses = max(1, int(c_rec.get("max_uses") or 1))
+    used_cnt = int(c_rec.get("used_count") or 0)
+    if used_cnt >= max_uses:
+        return "Used"
+    return "Active"
+
+
+def _generate_premium_unlock_code(existing: dict[str, Any]) -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    for _ in range(30):
+        part1 = "".join(secrets.choice("23456789") for _ in range(4))
+        part2 = "".join(secrets.choice(alphabet) for _ in range(4))
+        code = f"PRM-{part1}-{part2}"
+        if code not in existing:
+            return code
+    return f"PRM-{secrets.token_hex(4).upper()}"
+
+
+@app.post("/api/plan/redeem-premium-code")
+async def api_redeem_premium_code(
+    req: RedeemPremiumCodeReq,
+    user: dict = Depends(require_verified_access),
+):
+    code_norm = _normalize_access_code(req.code)
+    email = str(user.get("email") or "").strip().lower()
+    if len(code_norm) < 4 or not email:
+        raise HTTPException(status_code=400, detail="Invalid or expired Premium code. Please contact Admin.")
+
+    with _STORE_LOCK:
+        store = load_access_store()
+        p_codes = store.setdefault("premium_codes", {})
+        c_rec = p_codes.get(code_norm)
+        if not isinstance(c_rec, dict):
+            raise HTTPException(status_code=400, detail="Invalid or expired Premium code. Please contact Admin.")
+
+        st = _compute_premium_code_status(c_rec)
+        if st != "Active":
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid or expired Premium code ({st}). Please contact Admin.",
+            )
+
+        locked_email = str(c_rec.get("locked_email") or "").strip().lower()
+        if locked_email and locked_email != email:
+            raise HTTPException(
+                status_code=403,
+                detail="This Premium code is locked to a different Google account.",
+            )
+
+        pass_code = str(store.get("email_to_code", {}).get(email) or "").strip().upper()
+        pass_rec = store.get("passes", {}).get(pass_code) if pass_code else None
+        if not isinstance(pass_rec, dict):
+            raise HTTPException(status_code=403, detail="Access pass not found for this account.")
+
+        now_dt = datetime.now()
+        now_iso = now_dt.isoformat(timespec="seconds")
+        v_days = max(1, int(c_rec.get("validity_days") or 30))
+        code_exp = (now_dt + timedelta(days=v_days)).isoformat(timespec="seconds")
+        old_exp = str(pass_rec.get("expires_at") or "").strip()
+        if old_exp:
+            try:
+                if datetime.fromisoformat(old_exp) > datetime.fromisoformat(code_exp):
+                    code_exp = old_exp
+            except Exception:
+                pass
+
+        pass_rec["plan"] = "premium"
+        pass_rec["daily_limit"] = max(10, int(pass_rec.get("daily_limit") or 10))
+        pass_rec["expires_at"] = code_exp
+        pass_rec["premium_code_used"] = code_norm
+        pass_rec["upgraded_at"] = now_iso
+
+        c_rec["used_count"] = int(c_rec.get("used_count") or 0) + 1
+        redemptions = list(c_rec.get("redemptions") or [])
+        redemptions.append({
+            "email": email,
+            "pass_code": pass_code,
+            "redeemed_at": now_iso,
+        })
+        c_rec["redemptions"] = redemptions[-50:]
+        save_access_store(store)
+        quota = _get_pass_quota_info(pass_rec)
+
+    return {
+        "ok": True,
+        "plan": "premium",
+        "style_access": quota["style_access"],
+        "quota": quota,
+        "message": "Premium unlocked! All styles & 10 downloads/day are now active.",
+    }
+
+
 @app.get("/api/admin/passes")
 async def api_admin_list_passes(_admin: dict = Depends(require_admin), response: Response = None):
     if response is not None:
         response.headers["Cache-Control"] = "no-store, private"
     store = load_access_store()
+    cfg = load_config()
+    user_models = cfg.get("user_models") or {}
+
     raw_passes = sorted(
         store.get("passes", {}).values(),
         key=lambda x: str(x.get("created_at") or ""),
@@ -2216,40 +2958,63 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
     passes = []
     for p in raw_passes:
         q = _get_pass_quota_info(p)
+        b_email = str(p.get("bound_email") or "").strip().lower()
+        um_gem = (user_models.get(b_email, {}) if b_email else {}).get("gemini") or {}
+        has_user_key = bool(str(um_gem.get("api_key") or "").strip())
         passes.append({
             **p,
             "plan": q["plan"],
             "style_access": q["style_access"],
             "daily_used": q["daily_used"],
             "daily_limit": q["daily_limit"],
+            "remaining_today": q["remaining_today"],
             "days_left": q["days_left"],
             "expired": q["expired"],
+            "has_user_key": has_user_key,
+            "last_key_source": str(p.get("last_key_source") or ""),
+            "premium_code_used": str(p.get("premium_code_used") or ""),
         })
-    pool_counts = {
-        pid: len(get_server_key_pool(pid))
-        for pid in ("gemini", "groq", "arena", "deepseek", "openai", "grok", "claude")
-    }
-    cfg = load_config()
-    cfg_pools = cfg.get("server_key_pools") or {}
+
+    # Structured Premium Codes list
+    raw_codes = sorted(
+        (store.get("premium_codes") or {}).values(),
+        key=lambda x: str(x.get("created_at") or ""),
+        reverse=True,
+    )
+    premium_codes = []
+    for c in raw_codes:
+        max_u = max(1, int(c.get("max_uses") or 1))
+        used_u = int(c.get("used_count") or 0)
+        premium_codes.append({
+            **c,
+            "status": _compute_premium_code_status(c),
+            "remaining_uses": max(0, max_u - used_u),
+        })
+
+    # Structured Per-Key Pool Stats (masked only — raw keys NEVER returned in pool_key_records!)
+    pool_counts: dict[str, int] = {}
     pool_keys_masked: dict[str, list[dict[str, Any]]] = {}
+    pool_key_records: dict[str, list[dict[str, Any]]] = {}
     for pid in ("gemini", "groq", "arena", "deepseek", "openai", "grok", "claude"):
-        saved_keys = _split_api_keys_blob(cfg_pools.get(pid))
-        if pid == "gemini" and cfg.get("server_gemini_key"):
-            for k in _split_api_keys_blob(cfg.get("server_gemini_key")):
-                if k not in saved_keys:
-                    saved_keys.append(k)
-        entries = [{"index": i, "mask": mask_key(k), "source": "saved"} for i, k in enumerate(saved_keys)]
-        for k in get_server_key_pool(pid):
-            if k not in saved_keys:
-                entries.append({"index": -1, "mask": mask_key(k), "source": "env"})
+        recs = _sync_and_get_pool_records(pid, save_if_changed=False)
+        pool_counts[pid] = len(recs)
+        clean_recs = [{k: v for k, v in r.items() if k != "_raw_key"} for r in recs]
+        pool_key_records[pid] = clean_recs
+        saved_idx = 0
+        entries = []
+        for r in clean_recs:
+            entries.append({
+                **r,
+                "index": saved_idx if r["source"] == "saved" else -1,
+                "mask": r["maskedKey"],
+            })
+            if r["source"] == "saved":
+                saved_idx += 1
         pool_keys_masked[pid] = entries
+
     raw_pools = {}
     for pid in ("gemini", "groq", "arena", "deepseek", "openai", "grok", "claude"):
-        saved_keys = _split_api_keys_blob(cfg_pools.get(pid))
-        if pid == "gemini" and cfg.get("server_gemini_key"):
-            for k in _split_api_keys_blob(cfg.get("server_gemini_key")):
-                if k not in saved_keys:
-                    saved_keys.append(k)
+        saved_keys = _get_saved_provider_keys(cfg, pid)
         if saved_keys:
             raw_pools[pid] = saved_keys
 
@@ -2261,8 +3026,11 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
     return {
         "passes": passes,
         "email_to_code": store.get("email_to_code") or {},
+        "premium_codes": premium_codes,
         "pool_counts": pool_counts,
         "pool_keys_masked": pool_keys_masked,
+        "pool_key_records": pool_key_records,
+        "key_pool_meta": cfg.get("key_pool_meta") or {},
         "raw_pools": raw_pools,
         "storage_mode": storage_mode,
         "gemini_env_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GEMINI_API_KEYS", "").strip()),
@@ -2298,13 +3066,25 @@ async def api_admin_restore_vault(request: Request, _admin: dict = Depends(requi
             cn = _normalize_access_code(c_raw)
             if em and cn and cn in store["passes"] and em not in store["email_to_code"]:
                 store["email_to_code"][str(em).strip().lower()] = cn
-    if restored_passes:
+    in_pcodes = body.get("premium_codes") or {}
+    if isinstance(in_pcodes, list):
+        in_pcodes = {c.get("code"): c for c in in_pcodes if isinstance(c, dict) and c.get("code")}
+    restored_pcodes = 0
+    if isinstance(in_pcodes, dict):
+        pc_store = store.setdefault("premium_codes", {})
+        for c_raw, c_rec in in_pcodes.items():
+            cn = _normalize_access_code(c_raw)
+            if cn and isinstance(c_rec, dict) and cn not in pc_store:
+                pc_store[cn] = c_rec
+                restored_pcodes += 1
+    if restored_passes or restored_pcodes:
         save_access_store(store)
 
     restored_keys = 0
+    cfg = load_config()
+    cfg_changed = False
     in_pools = body.get("server_key_pools") or {}
     if isinstance(in_pools, dict) and in_pools:
-        cfg = load_config()
         pools = cfg.setdefault("server_key_pools", {})
         for pid, raw_keys in in_pools.items():
             if pid not in MODEL_CATALOG:
@@ -2319,10 +3099,87 @@ async def api_admin_restore_vault(request: Request, _admin: dict = Depends(requi
                 pools[pid] = existing
                 if pid == "gemini":
                     cfg["server_gemini_key"] = existing[0]
-        if restored_keys:
-            save_config(cfg)
+                cfg_changed = True
+    in_kmeta = body.get("key_pool_meta") or {}
+    if isinstance(in_kmeta, dict) and in_kmeta:
+        kmeta = cfg.setdefault("key_pool_meta", {})
+        for pid, m_dict in in_kmeta.items():
+            if isinstance(m_dict, dict):
+                dst = kmeta.setdefault(pid, {})
+                for kid, m_rec in m_dict.items():
+                    if isinstance(m_rec, dict) and kid not in dst:
+                        dst[kid] = m_rec
+                        cfg_changed = True
+    if restored_keys or cfg_changed:
+        save_config(cfg)
 
-    return {"ok": True, "restored_passes": restored_passes, "restored_keys": restored_keys}
+    return {"ok": True, "restored_passes": restored_passes, "restored_codes": restored_pcodes, "restored_keys": restored_keys}
+
+
+@app.post("/api/admin/premium-codes")
+async def api_admin_create_premium_code(req: AdminCreatePremiumCodeReq, admin: dict = Depends(require_admin)):
+    store = load_access_store()
+    pcodes = store.setdefault("premium_codes", {})
+    code = _normalize_access_code(req.code or "") or _generate_premium_unlock_code(pcodes)
+    if len(code) < 4:
+        raise HTTPException(status_code=400, detail="Premium code must be at least 4 characters.")
+    if code in pcodes:
+        raise HTTPException(status_code=409, detail=f"Premium code '{code}' already exists.")
+    now_dt = datetime.now()
+    v_days = max(1, int(req.validity_days or 30))
+    rec = {
+        "code": code,
+        "label": " ".join((req.label or "").strip().split()),
+        "validity_days": v_days,
+        "max_uses": max(1, int(req.max_uses or 1)),
+        "used_count": 0,
+        "locked_email": (req.locked_email or "").strip().lower(),
+        "revoked": False,
+        "created_at": now_dt.isoformat(timespec="seconds"),
+        "expires_at": (now_dt + timedelta(days=v_days)).isoformat(timespec="seconds"),
+        "created_by": admin["admin_id"],
+        "redemptions": [],
+    }
+    pcodes[code] = rec
+    save_access_store(store)
+    return {"ok": True, "code": {**rec, "status": _compute_premium_code_status(rec)}}
+
+
+@app.post("/api/admin/premium-codes/{code}/revoke")
+async def api_admin_toggle_premium_code_revoke(code: str, _admin: dict = Depends(require_admin)):
+    cn = _normalize_access_code(code)
+    store = load_access_store()
+    rec = (store.get("premium_codes") or {}).get(cn)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Premium code not found.")
+    rec["revoked"] = not bool(rec.get("revoked"))
+    save_access_store(store)
+    return {"ok": True, "revoked": rec["revoked"], "status": _compute_premium_code_status(rec)}
+
+
+@app.delete("/api/admin/premium-codes/{code}")
+async def api_admin_delete_premium_code(code: str, _admin: dict = Depends(require_admin)):
+    cn = _normalize_access_code(code)
+    store = load_access_store()
+    if cn not in (store.get("premium_codes") or {}):
+        raise HTTPException(status_code=404, detail="Premium code not found.")
+    store["premium_codes"].pop(cn, None)
+    save_access_store(store)
+    return {"ok": True}
+
+
+@app.post("/api/admin/passes/{code}/reset-quota")
+async def api_admin_reset_pass_quota(code: str, _admin: dict = Depends(require_admin)):
+    cn = _normalize_access_code(code)
+    store = load_access_store()
+    rec = store.get("passes", {}).get(cn)
+    if not rec:
+        raise HTTPException(status_code=404, detail="Pass not found.")
+    rec["daily_used"] = 0
+    rec["downloaded_exports"] = []
+    rec["usage_date"] = datetime.now().strftime("%Y-%m-%d")
+    save_access_store(store)
+    return {"ok": True, "daily_used": 0}
 
 
 @app.post("/api/admin/passes")
@@ -2515,6 +3372,129 @@ async def api_admin_remove_pool_key(req: AdminRemovePoolKeyReq, _admin: dict = D
     return {"ok": True, "remaining": len(saved)}
 
 
+@app.post("/api/admin/key-pools/meta")
+async def api_admin_update_pool_key_meta(req: AdminUpdatePoolMetaReq, _admin: dict = Depends(require_admin)):
+    pid = req.provider.strip().lower()
+    if pid not in MODEL_CATALOG:
+        raise HTTPException(status_code=400, detail="Unsupported provider.")
+    with _STORE_LOCK:
+        cfg = load_config()
+        prov_meta = cfg.setdefault("key_pool_meta", {}).setdefault(pid, {})
+        rec = prov_meta.get(req.key_id)
+        if not isinstance(rec, dict):
+            recs = _sync_and_get_pool_records(pid, save_if_changed=True)
+            if not any(r["id"] == req.key_id for r in recs):
+                raise HTTPException(status_code=404, detail="Key record not found.")
+            cfg = load_config()
+            rec = cfg.setdefault("key_pool_meta", {}).setdefault(pid, {}).setdefault(req.key_id, _default_key_meta_entry(req.key_id, 1))
+        if req.label is not None:
+            rec["label"] = " ".join(req.label.strip().split())[:60] or rec.get("label") or "Key"
+        if req.daily_limit is not None:
+            rec["dailyLimit"] = max(1, int(req.daily_limit))
+        if req.minute_limit is not None:
+            rec["minuteLimit"] = max(1, int(req.minute_limit))
+        if req.enabled is not None:
+            rec["enabled"] = bool(req.enabled)
+        save_config(cfg)
+    return {"ok": True, "meta": rec}
+
+
+@app.post("/api/admin/key-pools/reorder")
+async def api_admin_reorder_pool_key(req: AdminReorderPoolReq, _admin: dict = Depends(require_admin)):
+    pid = req.provider.strip().lower()
+    if pid not in MODEL_CATALOG:
+        raise HTTPException(status_code=400, detail="Unsupported provider.")
+    with _STORE_LOCK:
+        cfg = load_config()
+        pools = cfg.setdefault("server_key_pools", {})
+        saved = _get_saved_provider_keys(cfg, pid)
+        ids = [_key_id_for_key(k) for k in saved]
+        if req.key_id not in ids:
+            raise HTTPException(status_code=404, detail="Saved key not found.")
+        idx = ids.index(req.key_id)
+        swap_idx = idx - 1 if req.direction == "up" else idx + 1
+        if 0 <= swap_idx < len(saved):
+            saved[idx], saved[swap_idx] = saved[swap_idx], saved[idx]
+            pools[pid] = saved
+            if pid == "gemini":
+                cfg["server_gemini_key"] = saved[0]
+            prov_meta = cfg.setdefault("key_pool_meta", {}).setdefault(pid, {})
+            for p_i, k in enumerate(saved, start=1):
+                kid = _key_id_for_key(k)
+                if kid in prov_meta:
+                    prov_meta[kid]["priority"] = p_i
+            save_config(cfg)
+    return {"ok": True}
+
+
+@app.post("/api/admin/key-pools/reset-stats")
+async def api_admin_reset_pool_stats(req: AdminResetPoolStatsReq, _admin: dict = Depends(require_admin)):
+    pid = req.provider.strip().lower()
+    if pid not in MODEL_CATALOG:
+        raise HTTPException(status_code=400, detail="Unsupported provider.")
+    today = datetime.now().strftime("%Y-%m-%d")
+    with _STORE_LOCK:
+        cfg = load_config()
+        prov_meta = cfg.setdefault("key_pool_meta", {}).setdefault(pid, {})
+        targets = list(prov_meta.keys()) if req.key_id == "all" else [req.key_id]
+        for kid in targets:
+            rec = prov_meta.get(kid)
+            if isinstance(rec, dict):
+                rec["usedToday"] = 0
+                rec["usageDate"] = today
+                rec["usedThisMinute"] = 0
+                rec["totalErrors429"] = 0
+                rec["cooldownUntil"] = 0.0
+                rec["lastStatus"] = "active"
+                rec["lastErrorSummary"] = ""
+            _KEY_COOLDOWNS.pop(kid, None)
+        save_config(cfg)
+    return {"ok": True}
+
+
+@app.post("/api/admin/key-pools/test")
+async def api_admin_test_pool_key(req: AdminTestPoolKeyReq, _admin: dict = Depends(require_admin)):
+    pid = req.provider.strip().lower()
+    if pid not in MODEL_CATALOG:
+        raise HTTPException(status_code=400, detail="Unsupported provider.")
+    recs = _sync_and_get_pool_records(pid, save_if_changed=True)
+    match = next((r for r in recs if r["id"] == req.key_id), None)
+    if not match:
+        raise HTTPException(status_code=404, detail="Key not found.")
+    raw_key = match["_raw_key"]
+    if pid != "gemini":
+        msg = await verify_provider_connection(pid, raw_key, MODEL_CATALOG[pid]["models"][0], MODEL_CATALOG[pid]["default_base_url"])
+        return {"ok": True, "message": msg}
+
+    # Live tiny generateContent test strictly with x-goog-api-key header (never Authorization Bearer)
+    test_model = normalize_gemini_model_name(MODEL_CATALOG["gemini"]["models"][0])
+    ep = f"https://generativelanguage.googleapis.com/v1beta/models/{test_model}:generateContent"
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            ep,
+            headers={"x-goog-api-key": raw_key, "Content-Type": "application/json"},
+            json={"contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}], "generationConfig": {"maxOutputTokens": 8}},
+        )
+        if resp.status_code == 200:
+            _record_pool_key_usage("gemini", raw_key, tokens_est=8)
+            return {"ok": True, "status": 200, "message": f"Key verified on {test_model} (HTTP 200 OK)."}
+        if resp.status_code == 404:
+            # Try available models on this key
+            avail = await _list_available_gemini_models(client, raw_key, {}, force_refresh=True)
+            if avail:
+                alt = avail[0]
+                r2 = await client.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{alt}:generateContent",
+                    headers={"x-goog-api-key": raw_key, "Content-Type": "application/json"},
+                    json={"contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}], "generationConfig": {"maxOutputTokens": 8}},
+                )
+                if r2.status_code == 200:
+                    _record_pool_key_usage("gemini", raw_key, tokens_est=8)
+                    return {"ok": True, "status": 200, "message": f"Key verified on {alt} ({len(avail)} models available)."}
+        _record_pool_key_error("gemini", raw_key, resp.status_code, resp.text)
+        raise HTTPException(status_code=resp.status_code, detail=f"Key test failed (HTTP {resp.status_code}): {resp.text[:260]}")
+
+
 @app.post("/api/admin/gemini-key")
 async def api_admin_set_gemini_key(req: AdminGeminiKeyReq, _admin: dict = Depends(require_admin)):
     keys = _split_api_keys_blob(req.api_key)
@@ -2577,7 +3557,7 @@ async def verify_provider_connection(provider: str, api_key: str, model: str, ba
         if provider == "gemini":
             resp = await client.get(
                 "https://generativelanguage.googleapis.com/v1beta/models",
-                params={"key": api_key},
+                headers={"x-goog-api-key": api_key},
             )
             if resp.status_code != 200:
                 raise HTTPException(status_code=400, detail=f"Gemini connection failed ({resp.status_code}): {resp.text[:250]}")
@@ -2810,10 +3790,10 @@ async def _list_available_gemini_models(
     if not force_refresh and cached and (now - cached[0]) < 300.0 and cached[1]:
         return list(cached[1])
     try:
+        req_hdrs = {"x-goog-api-key": api_key} if api_key else dict(headers or {})
         r = await client.get(
             "https://generativelanguage.googleapis.com/v1beta/models",
-            params={"key": api_key} if api_key else None,
-            headers=None if api_key else headers,
+            headers=req_hdrs,
             timeout=20.0,
         )
         if r.status_code != 200:
@@ -2900,22 +3880,58 @@ def _retry_after_delay(resp: Optional[httpx.Response], attempt_idx: int) -> floa
     return base_d + jitter
 
 
+def _is_quota_limit_error(status_code: int, err_text: str) -> bool:
+    if status_code == 429:
+        return True
+    low = (err_text or "").lower()
+    return any(
+        k in low
+        for k in ("resource_exhausted", "quota exceeded", "rate limit", "limit exceeded", "perday", "perminute", "exceeded your current quota")
+    )
+
+
+async def _emit_admin_api_switch_notice(user: Optional[dict[str, Any]]) -> None:
+    if user is None:
+        return
+    msg = "Your API limit has ended. Continuing seamlessly with Admin API."
+    user["_switched_to_admin_api"] = True
+    user["_switch_message"] = msg
+    cb = user.get("_progress_cb")
+    if callable(cb) and not user.get("_switch_emitted"):
+        user["_switch_emitted"] = True
+        try:
+            await cb({
+                "pct": int(user.get("_last_pct") or 38),
+                "stage": "switch_api",
+                "message": "Switched to Admin API — continuing video...",
+                "switchedToAdminApi": True,
+                "switchMessage": msg,
+            })
+        except Exception:
+            pass
+
+
 async def _call_gemini_raw(
     use_model: str,
     payload: dict[str, Any],
     user: dict[str, Any],
     override_keys: Optional[list[str]] = None,
+    has_remaining_fallback_keys: bool = False,
 ) -> tuple[dict[str, Any], str]:
     conn = get_provider_connection("gemini", user)
+    user_own_key = str(conn.get("user_api_key") or "").strip()
+    admin_pool_keys = _ordered_pool_keys("gemini")
     if override_keys is not None:
-        keys_to_try = list(override_keys)
+        keys_to_try = [k for k in override_keys if k]
     else:
         keys_to_try = []
-        if conn.get("user_api_key"):
-            keys_to_try.append(conn["user_api_key"])
-        for pk in _ordered_pool_keys("gemini"):
+        if user_own_key and _KEY_COOLDOWNS.get(_key_id_for_key(user_own_key), 0) <= time.time():
+            keys_to_try.append(user_own_key)
+        for pk in admin_pool_keys:
             if pk not in keys_to_try:
                 keys_to_try.append(pk)
+        if not keys_to_try and user_own_key:
+            keys_to_try.append(user_own_key)
 
     oauth_token = conn.get("google_oauth_token", "")
     if not keys_to_try and not oauth_token:
@@ -2931,14 +3947,23 @@ async def _call_gemini_raw(
         last_exc: Optional[Exception] = None
         last_live_models: list[str] = []
         transient_exhausted = False
+        try:
+            payload_chars = len(json.dumps(payload, ensure_ascii=False))
+        except Exception:
+            payload_chars = 4000
 
         async def _post_with_retries(target_model: str, *, api_key: str = "", headers: Optional[dict[str, str]] = None, max_attempts: int = 3) -> Optional[httpx.Response]:
             nonlocal last_resp, last_exc, transient_exhausted
             ep = f"https://generativelanguage.googleapis.com/v1beta/models/{target_model}:generateContent"
-            params = {"key": api_key} if api_key else None
+            # Strictly NEVER mix Authorization: Bearer with x-goog-api-key!
+            if api_key:
+                req_hdrs = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+            else:
+                req_hdrs = {"Content-Type": "application/json", **dict(headers or {})}
+
             for att in range(max_attempts):
                 try:
-                    resp = await client.post(ep, params=params, headers=headers, json=payload)
+                    resp = await client.post(ep, headers=req_hdrs, json=payload)
                     last_resp = resp
                 except (httpx.TimeoutException, httpx.TransportError) as exc:
                     last_exc = exc
@@ -2955,7 +3980,7 @@ async def _call_gemini_raw(
                 if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "maxoutputtokens", "systeminstruction", "developer instruction", "thinking", "thinkingbudget", "includethoughts")):
                     adapted = _adapt_gemini_payload_for_retry(payload, resp.text)
                     try:
-                        resp2 = await client.post(ep, params=params, headers=headers, json=adapted)
+                        resp2 = await client.post(ep, headers=req_hdrs, json=adapted)
                         last_resp = resp2
                         if resp2.status_code == 200:
                             return resp2
@@ -2964,6 +3989,11 @@ async def _call_gemini_raw(
                         last_exc = exc
                         transient_exhausted = True
                         return None
+
+                # Fail fast on 429 quota/rate exhaustion when rotating across pool keys!
+                if _is_quota_limit_error(resp.status_code, resp.text):
+                    transient_exhausted = True
+                    return resp
 
                 if _is_transient_gemini_error(resp.status_code, resp.text):
                     transient_exhausted = True
@@ -2974,11 +4004,27 @@ async def _call_gemini_raw(
                 return resp
             return last_resp
 
-        # 1. Try Primary Model across API keys with backoff + jitter
-        for api_key in keys_to_try:
-            resp = await _post_with_retries(requested_model, api_key=api_key, max_attempts=len(_GEMINI_RETRY_DELAYS))
+        # 1. Try Primary Model across API keys (User Key FIRST -> Admin Key Pool #1, #2, ...)
+        user_key_failed_quota = False
+        for k_idx, api_key in enumerate(keys_to_try):
+            is_user_key = bool(user_own_key and api_key == user_own_key)
+            has_next_key = (k_idx + 1 < len(keys_to_try)) or has_remaining_fallback_keys
+            if not is_user_key and (user_key_failed_quota or user.get("_user_key_exhausted")):
+                await _emit_admin_api_switch_notice(user)
+
+            attempts_for_key = 2 if has_next_key else len(_GEMINI_RETRY_DELAYS)
+            resp = await _post_with_retries(requested_model, api_key=api_key, max_attempts=attempts_for_key)
             if resp is not None and resp.status_code == 200:
+                tok_est = max(1, (payload_chars + len(resp.text or "")) // 4)
+                if is_user_key:
+                    _record_user_key_stats(user, "gemini", True)
+                    _record_user_last_key_source(user, "user_key")
+                else:
+                    prio = _record_pool_key_usage("gemini", api_key, tokens_est=tok_est)
+                    src_tag = "admin_fallback" if (user_key_failed_quota or user.get("_switched_to_admin_api")) else f"admin_pool #{prio or 1}"
+                    _record_user_last_key_source(user, src_tag)
                 return resp.json(), requested_model
+
             if resp is not None:
                 err_low = (resp.text or "").lower()
                 if resp.status_code == 404 or (resp.status_code == 400 and any(k in err_low for k in ("not found", "is not supported", "unknown model", "invalid model"))):
@@ -2988,16 +4034,25 @@ async def _call_gemini_raw(
                         status_code=resp.status_code,
                         detail=f"Gemini API ({requested_model}) HTTP {resp.status_code}: {resp.text[:260]}{models_note}",
                     )
-                if resp.status_code == 401 or (resp.status_code == 403 and "api key" in err_low):
-                    _mark_key_cooldown(api_key, 60.0)
+                if _is_quota_limit_error(resp.status_code, resp.text) or resp.status_code in {401, 403}:
+                    if is_user_key:
+                        user_key_failed_quota = True
+                        user["_user_key_exhausted"] = True
+                        _mark_key_cooldown(api_key, 120.0)
+                        _record_user_key_stats(user, "gemini", False, f"HTTP {resp.status_code}: {resp.text[:120]}")
+                    else:
+                        _record_pool_key_error("gemini", api_key, resp.status_code, resp.text)
                     continue
                 if _is_transient_gemini_error(resp.status_code, resp.text):
-                    _mark_key_cooldown(api_key, 45.0)
+                    if is_user_key:
+                        _mark_key_cooldown(api_key, 45.0)
+                    else:
+                        _record_pool_key_error("gemini", api_key, resp.status_code, resp.text)
                     continue
 
-        # 2. Try Google OAuth Bearer if configured
+        # 2. Try Google OAuth Bearer ONLY when no API key is attached in this pass
         oauth_headers: Optional[dict[str, str]] = None
-        if oauth_token:
+        if oauth_token and not has_remaining_fallback_keys:
             tok_rec = get_user_oauth_tokens(user) or {}
             if "generative-language" in (tok_rec.get("scope") or ""):
                 if tok_rec.get("expires_at", 0) <= time.time() + 30:
@@ -3010,6 +4065,7 @@ async def _call_gemini_raw(
                     oauth_headers["x-goog-user-project"] = gcp_proj
                 resp = await _post_with_retries(requested_model, headers=oauth_headers, max_attempts=2)
                 if resp is not None and resp.status_code == 200:
+                    _record_user_last_key_source(user, "google_oauth")
                     return resp.json(), requested_model
                 if resp is not None:
                     err_low = (resp.text or "").lower()
@@ -3021,8 +4077,8 @@ async def _call_gemini_raw(
                             detail=f"Gemini API ({requested_model}) HTTP {resp.status_code}: {resp.text[:260]}{models_note}",
                         )
 
-        # 3. Seamless healthy backup model failover ONLY when primary model hit transient overload / busy / timeout!
-        if transient_exhausted and (keys_to_try or oauth_headers):
+        # 3. Healthy backup model failover ONLY when no external fallback keys remain and primary model hit transient overload/quota
+        if transient_exhausted and not has_remaining_fallback_keys and (keys_to_try or oauth_headers):
             first_key = keys_to_try[0] if keys_to_try else ""
             if not last_live_models:
                 last_live_models = await _list_available_gemini_models(client, first_key, oauth_headers or {})
@@ -3036,6 +4092,9 @@ async def _call_gemini_raw(
                     for api_key in keys_to_try:
                         b_resp = await _post_with_retries(backup_model, api_key=api_key, max_attempts=2)
                         if b_resp is not None and b_resp.status_code == 200:
+                            is_uk = bool(user_own_key and api_key == user_own_key)
+                            if not is_uk:
+                                _record_pool_key_usage("gemini", api_key, tokens_est=max(1, payload_chars // 4))
                             if user is not None:
                                 user["_backup_notice"] = f"Primary model ({requested_model}) busy — completed with backup model ({backup_model})"
                             return b_resp.json(), backup_model
@@ -3050,6 +4109,9 @@ async def _call_gemini_raw(
         err_code = last_resp.status_code if last_resp is not None else 503
         models_note = f" | Active ListModels: {', '.join(last_live_models[:12])}" if last_live_models else ""
         raise HTTPException(status_code=err_code, detail=f"Gemini API ({requested_model}) HTTP {err_code}: {err_txt}{models_note}")
+
+
+execute_gemini_with_pool = _call_gemini_raw
 
 
 def _guess_mime_from_ext(ext: str) -> str:
@@ -3389,33 +4451,114 @@ def _extract_audio_with_pyav(video_path: Path, wav_path: Path) -> tuple[bool, fl
         return False, 0.0
 
 
+def _probe_video_duration_fast(video_path: Path, ffmpeg_bin: Optional[str], ffprobe_bin: Optional[str]) -> float:
+    """Probe video duration once with lightweight ffprobe/MP4 box inspection."""
+    if ffprobe_bin:
+        try:
+            res = _run_subprocess(
+                [
+                    ffprobe_bin, "-v", "error",
+                    "-show_entries", "format=duration",
+                    "-of", "default=noprint_wrappers=1:nokey=1",
+                    str(video_path),
+                ],
+                timeout=12,
+            )
+            if res.returncode == 0 and (res.stdout or "").strip():
+                val = float((res.stdout or "").strip().splitlines()[0])
+                if val > 0:
+                    return val
+        except Exception:
+            pass
+    try:
+        info = _inspect_media_streams(video_path, ffmpeg_bin, ffprobe_bin)
+        return float(info.get("duration") or 0.0)
+    except Exception:
+        return 0.0
+
+
 def _extract_video_keyframes(
     video_path: Path,
     out_dir: Path,
-    max_frames: int = 12,
+    max_frames: int = 10,
     duration_sec: float = 0.0,
 ) -> list[tuple[Path, float]]:
+    """Extract lightweight JPEG keyframes using fast input-seeking (-ss before -i), with -skip_frame fallback."""
     ffmpeg_bin = _find_ffmpeg_cmd()
     fp_bin = _find_ffprobe_cmd(ffmpeg_bin)
     if not ffmpeg_bin:
         return []
     if duration_sec <= 0.1:
-        info = _inspect_media_streams(video_path, ffmpeg_bin, fp_bin)
-        duration_sec = float(info.get("duration") or 0.0)
-    # Sample cleanly every 1.5-2.0s across up to 60s
-    step_sec = 1.6 if duration_sec <= 20 else max(1.8, min(3.0, duration_sec / float(max_frames)))
-    frame_tpl = str(out_dir / "kf_%02d.png")
-    cmd = [
-        ffmpeg_bin, "-nostdin", "-y", "-i", str(video_path),
-        "-vf", f"fps=1/{step_sec:.2f},scale='min(540,iw)':-2",
-        "-frames:v", str(max_frames),
-        frame_tpl,
-    ]
-    res = _run_subprocess(cmd, timeout=60)
-    if res.returncode != 0:
-        return []
-    files = sorted(out_dir.glob("kf_*.png"))
-    return [(f, round(i * step_sec, 2)) for i, f in enumerate(files)]
+        duration_sec = _probe_video_duration_fast(video_path, ffmpeg_bin, fp_bin)
+    target_n = max(4, min(int(max_frames or 10), 12))
+    eff_dur = max(2.0, min(120.0, float(duration_sec or 24.0)))
+    # Build evenly spaced timestamps safely inside (0.15, eff_dur - 0.15)
+    start_ts = min(0.25, eff_dur * 0.05)
+    end_ts = max(start_ts + 0.2, eff_dur - min(0.25, eff_dur * 0.05))
+    step = (end_ts - start_ts) / max(1, target_n - 1)
+    timestamps = [round(start_ts + i * step, 2) for i in range(target_n)]
+
+    extracted: list[tuple[Path, float]] = []
+    budget_deadline = time.time() + 120.0
+
+    # Strategy 1: Fast input-seeking before -i -> single lightweight JPEG frame per timestamp
+    for idx, ts in enumerate(timestamps):
+        if time.time() >= budget_deadline:
+            break
+        out_jpg = out_dir / f"kf_{idx:02d}.jpg"
+        cmd = [
+            ffmpeg_bin, "-nostdin", "-y",
+            "-ss", f"{ts:.2f}",
+            "-i", str(video_path),
+            "-an", "-sn", "-dn",
+            "-threads", "1",
+            "-frames:v", "1",
+            "-vf", "scale='min(420,iw)':-2",
+            "-q:v", "6",
+            str(out_jpg),
+        ]
+        try:
+            res = _run_subprocess(cmd, timeout=15)
+            if res.returncode == 0 and out_jpg.exists() and out_jpg.stat().st_size > 200:
+                extracted.append((out_jpg, ts))
+        except subprocess.TimeoutExpired:
+            try:
+                out_jpg.unlink(missing_ok=True)
+            except Exception:
+                pass
+            continue
+        except Exception:
+            continue
+
+    if len(extracted) >= 3:
+        return extracted
+
+    # Strategy 2: Fast keyframe-only fallback (-skip_frame nokey) when seek fails
+    if time.time() < budget_deadline:
+        fb_tpl = str(out_dir / "kf_fb_%02d.jpg")
+        fb_cmd = [
+            ffmpeg_bin, "-nostdin", "-y",
+            "-skip_frame", "nokey",
+            "-i", str(video_path),
+            "-an", "-sn", "-dn",
+            "-threads", "1",
+            "-vsync", "vfr",
+            "-vf", "scale='min(384,iw)':-2",
+            "-q:v", "7",
+            "-frames:v", "12",
+            fb_tpl,
+        ]
+        try:
+            res_fb = _run_subprocess(fb_cmd, timeout=30)
+            if res_fb.returncode == 0:
+                fb_files = sorted(out_dir.glob("kf_fb_*.jpg"))
+                if fb_files:
+                    fb_step = eff_dur / max(1, len(fb_files))
+                    return [(f, round(i * fb_step, 2)) for i, f in enumerate(fb_files) if f.stat().st_size > 200]
+        except Exception:
+            pass
+
+    return extracted
 
 
 async def _upload_video_to_gemini_file_api(
@@ -3494,7 +4637,57 @@ def _build_media_parts_for_refs(
         raw = fpath.read_bytes()
 
         if kind == "video":
-            kfs = _extract_video_keyframes(fpath, rdir, max_frames=12)
+            browser_kfs: list[dict[str, Any]] = []
+            bk_file = rdir / "browser_keyframes.json"
+            if bk_file.exists():
+                try:
+                    loaded_bk = json.loads(bk_file.read_text(encoding="utf-8"))
+                    if isinstance(loaded_bk, list):
+                        browser_kfs = [x for x in loaded_bk if isinstance(x, dict) and x.get("b64")]
+                except Exception:
+                    browser_kfs = []
+
+            hint_dur = float(meta.get("duration_sec") or 0.0)
+            kfs: list[tuple[Path, float]] = []
+            try:
+                kfs = _extract_video_keyframes(fpath, rdir, max_frames=10, duration_sec=hint_dur)
+            except Exception:
+                kfs = []
+
+            kf_parts_built: list[dict[str, Any]] = []
+            for kf, ts_sec in kfs:
+                try:
+                    kf_mime = _guess_mime_from_ext(kf.suffix or ".jpg")
+                    kf_parts_built.append({
+                        "kind": "image",
+                        "mime": kf_mime,
+                        "b64": base64.b64encode(kf.read_bytes()).decode("ascii"),
+                        "name": f"{meta['filename']}@{ts_sec:.1f}s",
+                        "ts_sec": ts_sec,
+                    })
+                except Exception:
+                    pass
+                finally:
+                    # Clean up temporary extracted JPEG files immediately after reading bytes
+                    if kf.name.startswith("kf_") and kf.suffix.lower() == ".jpg":
+                        try:
+                            kf.unlink(missing_ok=True)
+                        except Exception:
+                            pass
+
+            # Fallback to browser-extracted JPEG keyframes if ffmpeg timed out or produced too few frames
+            if len(kf_parts_built) < 2 and browser_kfs:
+                kf_parts_built = []
+                for idx_bk, bk in enumerate(browser_kfs[:12]):
+                    ts_sec = float(bk.get("ts") or (idx_bk * 2.0))
+                    kf_parts_built.append({
+                        "kind": "image",
+                        "mime": str(bk.get("mime") or "image/jpeg"),
+                        "b64": str(bk["b64"]),
+                        "name": f"{meta['filename']}@{ts_sec:.1f}s",
+                        "ts_sec": ts_sec,
+                    })
+
             if provider == "gemini" and not force_keyframes:
                 parts.append({
                     "kind": "video",
@@ -3503,29 +4696,14 @@ def _build_media_parts_for_refs(
                     "b64": base64.b64encode(raw).decode("ascii") if len(raw) <= 18 * 1024 * 1024 else "",
                     "name": meta["filename"],
                 })
-                # Also pass evenly-spaced timestamped keyframes alongside full video so every cut/prop is grounded!
-                for kf, ts_sec in kfs:
-                    parts.append({
-                        "kind": "image",
-                        "mime": "image/png",
-                        "b64": base64.b64encode(kf.read_bytes()).decode("ascii"),
-                        "name": f"{meta['filename']}@{ts_sec:.1f}s",
-                        "ts_sec": ts_sec,
-                    })
+                parts.extend(kf_parts_built)
                 continue
-            if not kfs:
+            if not kf_parts_built:
                 raise HTTPException(
                     status_code=400,
-                    detail="Could not extract keyframes from the video (keep videos under 18MB or attach image screenshots).",
+                    detail="Could not extract keyframes from the video (upload smaller clip or attach image screenshots).",
                 )
-            for kf, ts_sec in kfs:
-                parts.append({
-                    "kind": "image",
-                    "mime": "image/png",
-                    "b64": base64.b64encode(kf.read_bytes()).decode("ascii"),
-                    "name": f"{meta['filename']}@{ts_sec:.1f}s",
-                    "ts_sec": ts_sec,
-                })
+            parts.extend(kf_parts_built)
         else:
             if len(raw) > 12 * 1024 * 1024:
                 raise HTTPException(status_code=400, detail=f"Image '{meta['filename']}' exceeds the 12MB limit.")
@@ -3564,6 +4742,7 @@ async def _call_single_provider_with_key(
     media_list: list[dict[str, Any]],
     reference_ids: Optional[list[str]],
     expect_json: bool = False,
+    has_remaining_fallback_keys: bool = False,
 ) -> tuple[dict[str, Any], str]:
     if provider == "gemini":
         # Upload any reference video via Gemini File API when API key is available
@@ -3604,13 +4783,16 @@ async def _call_single_provider_with_key(
                 "generationConfig": gen_cfg,
             }
 
+        ok_kw: dict[str, Any] = {"override_keys": [api_key]} if api_key else {}
+        if has_remaining_fallback_keys:
+            ok_kw["has_remaining_fallback_keys"] = True
         try:
-            data, used_m = await _call_gemini_raw(use_model, _gem_payload(resolved_media), user, override_keys=[api_key])
+            data, used_m = await _call_gemini_raw(use_model, _gem_payload(resolved_media), user, **ok_kw)
         except HTTPException as exc:
             has_video_mp = any(mp.get("kind") == "video" for mp in media_list)
             if exc.status_code == 400 and has_video_mp and reference_ids:
                 kf_parts = await asyncio.to_thread(_build_media_parts_for_refs, reference_ids, user, "gemini", True)
-                data, used_m = await _call_gemini_raw(use_model, _gem_payload(kf_parts), user, override_keys=[api_key])
+                data, used_m = await _call_gemini_raw(use_model, _gem_payload(kf_parts), user, **ok_kw)
             else:
                 raise
         txt, finish_reason = _extract_gemini_text(data)
@@ -3731,14 +4913,20 @@ async def call_connected_model(
             use_model = normalize_gemini_model_name(use_model)
         base_url = conn["base_url"].rstrip("/")
 
+        user_own_key = str(conn.get("user_api_key") or "").strip()
         keys_to_try: list[str] = []
-        # Priority 1: User's own private API key FIRST
-        if conn.get("user_api_key"):
-            keys_to_try.append(conn["user_api_key"])
-        # Priority 2: Admin's server key pool (rotated round-robin)
-        for pk in _ordered_pool_keys(pid):
+        # Priority 1: User's own private API key FIRST (unless already cooling down for quota)
+        if user_own_key and _KEY_COOLDOWNS.get(_key_id_for_key(user_own_key), 0) <= time.time():
+            keys_to_try.append(user_own_key)
+        # Priority 2: Admin's server key pool (ordered by priority & remaining quota)
+        admin_keys = _ordered_pool_keys(pid)
+        for pk in admin_keys:
             if pk not in keys_to_try:
                 keys_to_try.append(pk)
+
+        if user_own_key and _KEY_COOLDOWNS.get(_key_id_for_key(user_own_key), 0) > time.time() and admin_keys and pid == "gemini":
+            user["_user_key_exhausted"] = True
+            await _emit_admin_api_switch_notice(user)
 
         if not keys_to_try and not (pid == "gemini" and conn.get("google_oauth_token")):
             raise HTTPException(
@@ -3753,8 +4941,13 @@ async def call_connected_model(
             )
             return raw, pid, used_m
 
-        for api_key in keys_to_try:
+        user_key_failed_here = False
+        for k_idx, api_key in enumerate(keys_to_try):
             tried_any_key = True
+            is_uk = bool(user_own_key and api_key == user_own_key)
+            has_next = k_idx + 1 < len(keys_to_try)
+            if not is_uk and (user_key_failed_here or user.get("_user_key_exhausted")) and pid == "gemini":
+                await _emit_admin_api_switch_notice(user)
             try:
                 raw, used_m = await _call_single_provider_with_key(
                     pid,
@@ -3767,10 +4960,14 @@ async def call_connected_model(
                     media_list,
                     reference_ids,
                     expect_json=expect_json,
+                    has_remaining_fallback_keys=has_next,
                 )
                 return raw, pid, used_m
             except (HTTPException, LLMParseError) as exc:
                 last_err = exc
+                if isinstance(exc, HTTPException) and is_uk and _is_quota_limit_error(exc.status_code, str(exc.detail)):
+                    user_key_failed_here = True
+                    user["_user_key_exhausted"] = True
                 continue
             except Exception as exc:
                 last_err = exc
@@ -3792,7 +4989,12 @@ async def call_connected_model(
 # Routes: Story-to-Video Generation & Hidden Runner Execution
 # ---------------------------------------------------------------------------
 @app.post("/api/studio/references")
-async def api_upload_reference_media(file: UploadFile = File(...), user: dict = Depends(require_verified_access)):
+async def api_upload_reference_media(
+    file: UploadFile = File(...),
+    keyframes_json: str = Form(""),
+    duration_sec: float = Form(0.0),
+    user: dict = Depends(require_verified_access),
+):
     orig_name = Path(file.filename or "ref.png").name
     ext = Path(orig_name).suffix.lower()
     image_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
@@ -3811,6 +5013,26 @@ async def api_upload_reference_media(file: UploadFile = File(...), user: dict = 
     (rdir / safe_fname).write_bytes(raw)
     kind = "video" if ext in video_exts else "image"
     mime = file.content_type or _guess_mime_from_ext(ext)
+
+    browser_kf_count = 0
+    if kind == "video" and keyframes_json.strip():
+        try:
+            parsed_kfs = json.loads(keyframes_json)
+            if isinstance(parsed_kfs, list):
+                clean_kfs = []
+                for kf in parsed_kfs[:12]:
+                    if isinstance(kf, dict) and isinstance(kf.get("b64"), str) and kf["b64"]:
+                        clean_kfs.append({
+                            "ts": round(max(0.0, float(kf.get("ts") or 0.0)), 2),
+                            "mime": str(kf.get("mime") or "image/jpeg"),
+                            "b64": kf["b64"][:450000],
+                        })
+                if clean_kfs:
+                    (rdir / "browser_keyframes.json").write_text(json.dumps(clean_kfs), encoding="utf-8")
+                    browser_kf_count = len(clean_kfs)
+        except Exception:
+            pass
+
     meta = {
         "ref_id": ref_id,
         "owner": user["email"],
@@ -3819,6 +5041,8 @@ async def api_upload_reference_media(file: UploadFile = File(...), user: dict = 
         "mime": mime,
         "kind": kind,
         "size": len(raw),
+        "duration_sec": round(float(duration_sec or 0.0), 2) if duration_sec else 0.0,
+        "browser_keyframes_count": browser_kf_count,
         "created_at": datetime.now().isoformat(timespec="seconds"),
     }
     (rdir / "ref_meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -3828,6 +5052,7 @@ async def api_upload_reference_media(file: UploadFile = File(...), user: dict = 
         "display_name": meta["display_name"],
         "mime": mime,
         "size": len(raw),
+        "browser_keyframes_count": browser_kf_count,
     }
 
 
@@ -3844,8 +5069,9 @@ def _inspect_reference_video_for_clone(reference_ids: list[str], user: dict[str,
         fpath = rdir / meta["filename"]
         if not fpath.exists():
             continue
+        hint_dur = float(meta.get("duration_sec") or 0.0)
         info = _inspect_media_streams(fpath, ff_bin, fp_bin)
-        dur = float(info.get("duration") or 0.0)
+        dur = float(info.get("duration") or hint_dur or 0.0)
         return (round(min(60.0, dur), 2) if dur > 0 else None), (fpath if info.get("has_audio") or dur > 0 else None)
     return None, None
 
@@ -4195,11 +5421,15 @@ async def _run_studio_generate_pipeline(
     response: Optional[Response] = None,
     progress_cb=None,
 ) -> dict[str, Any]:
-    user.pop("_backup_notice", None)
+    for k_tmp in ("_backup_notice", "_switched_to_admin_api", "_switch_message", "_switch_emitted", "_user_key_exhausted", "_last_pct"):
+        user.pop(k_tmp, None)
 
     async def _emit(pct: int, stage: str, message: str):
+        user["_last_pct"] = pct
         if progress_cb is not None:
             await progress_cb({"pct": pct, "stage": stage, "message": message})
+
+    user["_progress_cb"] = progress_cb
 
     style_tier = "premium" if str(req.style_tier or "classic_2d").strip().lower() == "premium" else "classic_2d"
     _require_active_pass_unblocked(user, style_tier=style_tier)
@@ -4319,7 +5549,53 @@ async def _run_studio_generate_pipeline(
                     ref_audio_path = Path(cp["ref_audio_path"])
                 if not script_source:
                     raise HTTPException(status_code=400, detail="Checkpoint contains no generated scenes to resume.")
-                await _emit(80, "verify", "Resuming from saved checkpoint...")
+                await _emit(int(cp.get("pct") or 78), "verify", "Resuming from saved checkpoint...")
+
+                # Resume any remaining unfinished Stage 2 scene batches cleanly!
+                resume_check = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, False)
+                extracted_res = resume_check.get("extracted") or {}
+                missing_res = list(resume_check.get("missingSceneTypes") or [])
+                if extracted_res and missing_res:
+                    _, _, helpers_only = _extract_js_decl_span(script_source, "SCENE_HELPERS")
+                    chars_json = json.dumps(extracted_res.get("characters") or {}, ensure_ascii=False)
+                    story_json = json.dumps(extracted_res.get("story") or {}, ensure_ascii=False)
+                    total_b = max(1, (len(missing_res) + 3) // 4)
+                    for batch_idx, b_i in enumerate(range(0, len(missing_res), 4), start=1):
+                        if batch_idx > 1:
+                            await asyncio.sleep(0.45)
+                        batch_miss = missing_res[b_i : b_i + 4]
+                        pct_val = min(78, 54 + int((batch_idx / total_b) * 22))
+                        await _emit(pct_val, "render", f"Rendering scenes (Resumed Batch {batch_idx}/{total_b})...")
+                        c_sys, c_user = build_natural_continuation_prompt(
+                            plan_text, chars_json, story_json, helpers_only or "{}", batch_miss, handle=handle,
+                        )
+                        try:
+                            c_res, provider_used, model_used = await call_connected_model(
+                                req.provider, req.model or "", c_sys, c_user, user, expect_json=False,
+                            )
+                        except HTTPException as exc:
+                            _save_generation_checkpoint(run_id, user.get("email") or "", {
+                                "pct": pct_val, "mode": mode, "effective_instr": effective_instr,
+                                "plan_text": plan_text, "script_source": script_source,
+                                "current_batch": batch_idx, "total_batches": total_b,
+                                "history": history, "history_index": history_index,
+                                "ref_audio_path": str(ref_audio_path or ""),
+                                "prev_audio_path": str(prev_audio_path or ""),
+                            })
+                            raise HTTPException(
+                                status_code=exc.status_code,
+                                detail=f"[checkpoint:{run_id}:{pct_val}] {exc.detail}",
+                            ) from exc
+                        _, batch_js = parse_plan_and_script_output(str(c_res.get("raw_text") or ""))
+                        script_source = merge_scene_renderers_into_story_module(script_source, batch_js)
+                        _save_generation_checkpoint(run_id, user.get("email") or "", {
+                            "pct": pct_val, "mode": mode, "effective_instr": effective_instr,
+                            "plan_text": plan_text, "script_source": script_source,
+                            "completed_batches": batch_idx, "total_batches": total_b,
+                            "history": history, "history_index": history_index,
+                            "ref_audio_path": str(ref_audio_path or ""),
+                            "prev_audio_path": str(prev_audio_path or ""),
+                        })
             else:
                 if req.reference_ids:
                     media_parts = await asyncio.to_thread(_build_media_parts_for_refs, req.reference_ids, user, req.provider)
@@ -4431,6 +5707,14 @@ async def _run_studio_generate_pipeline(
                                 ) from exc
                             _, batch_js = parse_plan_and_script_output(str(c_res.get("raw_text") or ""))
                             script_source = merge_scene_renderers_into_story_module(script_source, batch_js)
+                            _save_generation_checkpoint(run_id, user.get("email") or "", {
+                                "pct": pct_val, "mode": mode, "effective_instr": effective_instr,
+                                "plan_text": plan_text, "script_source": script_source,
+                                "completed_batches": batch_idx, "total_batches": total_batches,
+                                "history": history, "history_index": history_index,
+                                "ref_audio_path": str(ref_audio_path or ""),
+                                "prev_audio_path": str(prev_audio_path or ""),
+                            })
 
             # Save checkpoint before Pre-Flight Verification & Surgical Repair (eliminates 93% total loss!)
             _save_generation_checkpoint(run_id, user.get("email") or "", {
@@ -4567,6 +5851,12 @@ async def _run_studio_generate_pipeline(
             auto_audio_name = None
 
     backup_notice = str(user.pop("_backup_notice", "") or "")
+    switched_admin = bool(user.pop("_switched_to_admin_api", False))
+    switch_message = str(user.pop("_switch_message", "") or "")
+    user.pop("_progress_cb", None)
+    user.pop("_switch_emitted", None)
+    user.pop("_user_key_exhausted", None)
+    user.pop("_last_pct", None)
     meta = {
         "run_id": run_id,
         "title": story_meta["title"],
@@ -4609,6 +5899,8 @@ async def _run_studio_generate_pipeline(
         "validation_report": meta["validation_report"],
         "conflict_warning": conflict_warning,
         "backup_notice": backup_notice,
+        "switchedToAdminApi": switched_admin,
+        "switchMessage": switch_message,
         "story_meta": story_meta,
         "can_undo": history_index > 0,
         "can_redo": history_index < len(history) - 1,
