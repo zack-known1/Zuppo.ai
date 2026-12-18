@@ -726,14 +726,9 @@ def verify_dir_owner(rdir: Path, meta_filename: str, user: dict[str, Any]) -> di
 # Unified Model Catalog
 # ---------------------------------------------------------------------------
 GEMINI_MODEL_UPGRADES: dict[str, str] = {
-    "gemini-3.5-flash": "gemini-2.5-flash",
-    "gemini-3.5-flash-lite": "gemini-2.5-flash-lite",
-    "gemini-3.5-pro": "gemini-2.5-pro",
-    "gemini-3.8-flash": "gemini-2.5-flash",
-    "gemini-3.0-flash": "gemini-2.5-flash",
-    "gemini-1.5-flash": "gemini-2.5-flash-lite",
-    "gemini-1.5-flash-8b": "gemini-2.5-flash-lite",
-    "gemini-1.5-pro": "gemini-2.5-pro",
+    "gemini-1.5-flash": "gemini-3.5-flash-lite",
+    "gemini-1.5-flash-8b": "gemini-3.5-flash-lite",
+    "gemini-1.5-pro": "gemini-3.5-pro",
 }
 
 
@@ -742,16 +737,10 @@ def normalize_gemini_model_name(model_name: str) -> str:
     if clean.startswith("models/"):
         clean = clean[len("models/") :]
     if not clean:
-        return "gemini-2.5-flash"
+        return "gemini-3.5-flash"
     low = clean.lower()
     if low in GEMINI_MODEL_UPGRADES:
         return GEMINI_MODEL_UPGRADES[low]
-    if low.startswith(("gemini-3.5-", "gemini-3.8-", "gemini-3.0-", "gemini-1.5-", "gemini-1.0-")):
-        if "pro" in low:
-            return "gemini-2.5-pro"
-        if "lite" in low:
-            return "gemini-2.5-flash-lite"
-        return "gemini-2.5-flash"
     return clean
 
 
@@ -762,7 +751,14 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "badge": "Gemini",
         "env_var": "GEMINI_API_KEY",
         "default_base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"],
+        "models": [
+            "gemini-3.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-pro",
+            "gemini-3.8-flash",
+            "gemini-2.5-flash",
+            "gemini-2.5-pro",
+        ],
         "key_placeholder": "AIzaSy... (optional — uses server pool if blank)",
         "supports_custom_base_url": False,
     },
@@ -791,7 +787,7 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
             "meta-llama/llama-3.3-70b-instruct:free",
             "deepseek/deepseek-r1:free",
             "qwen/qwen-2.5-72b-instruct:free",
-            "google/gemini-2.5-flash",
+            "google/gemini-3.5-flash",
             "anthropic/claude-sonnet-4",
             "openai/gpt-4o",
         ],
@@ -2684,6 +2680,10 @@ async def _list_available_gemini_models(
             and "image" not in (m.get("name") or "").lower()
         ]
         preferred = [
+            "gemini-3.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-pro",
+            "gemini-3.8-flash",
             "gemini-2.5-flash",
             "gemini-2.5-pro",
             "gemini-2.5-flash-lite",
@@ -2750,65 +2750,43 @@ async def _call_gemini_raw(
             detail="Gemini is not configured on the server yet. Contact the administrator or add your Gemini API key.",
         )
 
-    normalized_requested = normalize_gemini_model_name(use_model)
-    static_fallbacks = [
-        normalized_requested,
-        "gemini-2.5-flash",
-        "gemini-2.5-pro",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash",
-    ]
-    base_candidates: list[str] = []
-    for m in static_fallbacks:
-        if m and m not in base_candidates:
-            base_candidates.append(m)
+    requested_model = normalize_gemini_model_name(use_model)
 
     async with httpx.AsyncClient(timeout=180.0) as client:
         last_resp: Optional[httpx.Response] = None
-        last_cand: str = normalized_requested
+        last_live_models: list[str] = []
 
         for api_key in keys_to_try:
-            candidates = list(base_candidates)
-            discovered_added = False
-            idx = 0
-            saw_rate_limit = False
-            while idx < len(candidates):
-                candidate = candidates[idx]
-                last_cand = candidate
-                idx += 1
-                ep = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate}:generateContent"
-                resp = await client.post(ep, params={"key": api_key}, json=payload)
-                last_resp = resp
-                if resp.status_code == 200:
-                    return resp.json(), candidate
+            ep = f"https://generativelanguage.googleapis.com/v1beta/models/{requested_model}:generateContent"
+            resp = await client.post(ep, params={"key": api_key}, json=payload)
+            last_resp = resp
+            if resp.status_code == 200:
+                return resp.json(), requested_model
 
-                err_low = (resp.text or "").lower()
-                if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "maxoutputtokens", "systeminstruction", "developer instruction", "thinking", "thinkingbudget", "includethoughts")):
-                    adapted = _adapt_gemini_payload_for_retry(payload, resp.text)
-                    resp2 = await client.post(ep, params={"key": api_key}, json=adapted)
-                    last_resp = resp2
-                    if resp2.status_code == 200:
-                        return resp2.json(), candidate
+            err_low = (resp.text or "").lower()
+            if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "maxoutputtokens", "systeminstruction", "developer instruction", "thinking", "thinkingbudget", "includethoughts")):
+                adapted = _adapt_gemini_payload_for_retry(payload, resp.text)
+                resp2 = await client.post(ep, params={"key": api_key}, json=adapted)
+                last_resp = resp2
+                if resp2.status_code == 200:
+                    return resp2.json(), requested_model
 
-                if resp.status_code == 401 or (resp.status_code == 403 and "api key" in err_low):
-                    _mark_key_cooldown(api_key, 60.0)
-                    break
+            if resp.status_code == 404 or (resp.status_code == 400 and any(k in err_low for k in ("not found", "is not supported", "unknown model", "invalid model"))):
+                last_live_models = await _list_available_gemini_models(client, api_key, {})
+                models_note = f" | Active ListModels on key: {', '.join(last_live_models[:12])}" if last_live_models else ""
+                raise HTTPException(
+                    status_code=resp.status_code,
+                    detail=f"Gemini API ({requested_model}) HTTP {resp.status_code}: {resp.text[:260]}{models_note}",
+                )
 
-                if resp.status_code == 429:
-                    saw_rate_limit = True
-
-                if resp.status_code in {400, 403, 404, 429, 500, 503}:
-                    if not discovered_added:
-                        discovered_added = True
-                        live_models = await _list_available_gemini_models(client, api_key, {})
-                        for lm in live_models:
-                            if lm not in candidates:
-                                candidates.append(lm)
-                    if idx < len(candidates):
-                        await asyncio.sleep(0.15 if resp.status_code in {429, 500, 503} else 0.0)
-                        continue
-            if saw_rate_limit:
+            if resp.status_code == 401 or (resp.status_code == 403 and "api key" in err_low):
                 _mark_key_cooldown(api_key, 60.0)
+                continue
+
+            if resp.status_code in {429, 500, 503}:
+                _mark_key_cooldown(api_key, 60.0)
+                await asyncio.sleep(0.15)
+                continue
 
         if oauth_token:
             tok_rec = get_user_oauth_tokens(user) or {}
@@ -2821,27 +2799,24 @@ async def _call_gemini_raw(
                 headers = {"Authorization": f"Bearer {oauth_token}"}
                 if gcp_proj:
                     headers["x-goog-user-project"] = gcp_proj
-                oauth_cands = list(base_candidates)
-                oauth_disc = False
-                oidx = 0
-                while oidx < len(oauth_cands):
-                    cand = oauth_cands[oidx]
-                    oidx += 1
-                    ep = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent"
-                    resp = await client.post(ep, headers=headers, json=payload)
-                    last_resp = resp
-                    if resp.status_code == 200:
-                        return resp.json(), cand
-                    if resp.status_code in {400, 404, 429, 500, 503} and not oauth_disc:
-                        oauth_disc = True
-                        live_models = await _list_available_gemini_models(client, "", headers)
-                        for lm in live_models:
-                            if lm not in oauth_cands:
-                                oauth_cands.append(lm)
+                ep = f"https://generativelanguage.googleapis.com/v1beta/models/{requested_model}:generateContent"
+                resp = await client.post(ep, headers=headers, json=payload)
+                last_resp = resp
+                if resp.status_code == 200:
+                    return resp.json(), requested_model
+                err_low = (resp.text or "").lower()
+                if resp.status_code == 404 or (resp.status_code == 400 and any(k in err_low for k in ("not found", "is not supported", "unknown model", "invalid model"))):
+                    last_live_models = await _list_available_gemini_models(client, "", headers)
+                    models_note = f" | Active ListModels on OAuth: {', '.join(last_live_models[:12])}" if last_live_models else ""
+                    raise HTTPException(
+                        status_code=resp.status_code,
+                        detail=f"Gemini API ({requested_model}) HTTP {resp.status_code}: {resp.text[:260]}{models_note}",
+                    )
 
         err_txt = last_resp.text[:350] if last_resp is not None else "No active Gemini key"
         err_code = last_resp.status_code if last_resp is not None else 502
-        raise HTTPException(status_code=err_code, detail=f"Gemini API ({last_cand}) HTTP {err_code}: {err_txt}")
+        models_note = f" | Active ListModels: {', '.join(last_live_models[:12])}" if last_live_models else ""
+        raise HTTPException(status_code=err_code, detail=f"Gemini API ({requested_model}) HTTP {err_code}: {err_txt}{models_note}")
 
 
 def _guess_mime_from_ext(ext: str) -> str:
@@ -3287,7 +3262,7 @@ async def _call_single_provider_with_key(
             gp: list[dict[str, Any]] = [{"text": user_msg}]
             for mp in mp_list:
                 gp.append({"inline_data": {"mime_type": mp["mime"], "data": mp["b64"]}})
-            is_thinking_model = ("2.5" in use_model) or ("gemini-3" in use_model)
+            is_thinking_model = ("2.5" in use_model) or ("3." in use_model) or ("gemini-3" in use_model)
             gen_cfg: dict[str, Any] = {
                 "temperature": 0.45,
                 "maxOutputTokens": 65536 if is_thinking_model else 16384,
@@ -3666,15 +3641,16 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
       if (renderSceneFn) {{
         renderSceneFn(targetCtx, sceneType, Math.max(0, lt), Math.max(0.1, clipSrcDur), zoom || 1.0, stateArg);
       }} else {{
-        const fn = renderers[sceneType] || Object.values(renderers)[0];
-        if (typeof fn === 'function') {{
-          if ((zoom || 1) > 1) {{
-            targetCtx.translate(180, 320);
-            targetCtx.scale(zoom, zoom);
-            targetCtx.translate(-180, -320);
-          }}
-          fn(targetCtx, Math.max(0, lt), Math.max(0.1, clipSrcDur), zoom || 1.0, stateArg);
+        const fn = renderers[sceneType];
+        if (typeof fn !== 'function') {{
+          throw new Error('Missing SCENE_RENDERERS.' + sceneType);
         }}
+        if ((zoom || 1) > 1) {{
+          targetCtx.translate(180, 320);
+          targetCtx.scale(zoom, zoom);
+          targetCtx.translate(-180, -320);
+        }}
+        fn(targetCtx, Math.max(0, lt), Math.max(0.1, clipSrcDur), zoom || 1.0, stateArg);
       }}
     }} finally {{
       targetCtx.restore();
@@ -3697,7 +3673,7 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
           const fn = renderers[cl.sceneType];
           if (typeof fn !== 'function') throw new Error('Missing SCENE_RENDERERS.' + cl.sceneType);
           const dur = Math.max(0.5, Number(cl.srcDuration) || 4.0);
-          const pts = [0, dur * 0.5, Math.max(0, dur - 0.1)];
+          const pts = [Math.min(0.2, dur * 0.25), dur * 0.5, Math.max(0, dur - 0.1)];
           let midThumb = null;
           for (let p = 0; p < pts.length; p++) {{
             ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -3806,8 +3782,8 @@ def _build_story_module_from_local_spec(spec: dict[str, Any]) -> str:
         f"  const STORY = {json.dumps(story_obj, ensure_ascii=False)};\n"
         f"  {stg2}\n"
         "  function renderScene(ctx, sceneType, lt, clipSrcDur, zoom, state) {\n"
-        "    const fn = SCENE_RENDERERS[sceneType] || Object.values(SCENE_RENDERERS)[0];\n"
-        "    if (!fn) return;\n"
+        "    const fn = SCENE_RENDERERS[sceneType];\n"
+        "    if (!fn) throw new Error('Missing SCENE_RENDERERS.' + sceneType);\n"
         "    ctx.save();\n"
         "    if (zoom && zoom !== 1.0) { ctx.translate(180, 320); ctx.scale(zoom, zoom); ctx.translate(-180, -320); }\n"
         "    fn(ctx, Math.max(0, lt), Math.max(0.1, clipSrcDur), zoom || 1.0, state || {});\n"

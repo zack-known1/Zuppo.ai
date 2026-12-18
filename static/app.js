@@ -15,7 +15,7 @@
     redirectUri: '',
     providers: [],
     selectedProvider: 'gemini',
-    selectedModel: 'gemini-2.5-flash',
+    selectedModel: 'gemini-3.5-flash',
     mode: 'new',
     hasActiveVideo: false,
     canUndo: false,
@@ -594,7 +594,7 @@
   }
 
   function syncSelectedModelState() {
-    const val = $('unifiedModelSelect').value || 'gemini::gemini-2.5-flash';
+    const val = $('unifiedModelSelect').value || 'gemini::gemini-3.5-flash';
     const [prov, mod] = val.split('::');
     state.selectedProvider = prov || 'gemini';
     state.selectedModel = mod || '';
@@ -606,7 +606,7 @@
   function getActiveModelPayload() {
     const prov = state.selectedProvider;
     const mod = state.selectedModel === '__custom__'
-      ? ($('arenaCustomModelInput').value.trim() || 'google/gemini-2.5-flash')
+      ? ($('arenaCustomModelInput').value.trim() || 'google/gemini-3.5-flash')
       : state.selectedModel;
     return { provider: prov, model: mod };
   }
@@ -966,6 +966,17 @@
     };
 
     $('generateVideoBtn').disabled = true;
+    if (state.mode === 'new' || state.mode === 'clone') {
+      state.selectedClipUid = '';
+      state.playheadSec = 0;
+      const frame = $('previewFrame');
+      if (frame) {
+        frame.src = 'about:blank';
+        frame.classList.add('hidden');
+      }
+      if ($('emptyPreviewState')) $('emptyPreviewState').classList.remove('hidden');
+      setPreviewToolbarEnabled(false);
+    }
     const modeLabel = state.mode === 'edit'
       ? 'Applying surgical scene edit'
       : (state.mode === 'clone' ? 'Analyzing reference & building video' : 'Planning scenes & rendering video');

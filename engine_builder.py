@@ -1484,7 +1484,7 @@ for (const c of clips) {
     continue;
   }
   const dur = Math.max(0.5, Number(c.srcDuration) || 4.0);
-  const pts = [0, dur * 0.5, Math.max(0, dur - 0.1)];
+  const pts = [Math.min(0.2, dur * 0.25), dur * 0.5, Math.max(0, dur - 0.1)];
   let midGrid = null;
   for (let i = 0; i < pts.length; i++) {
     const rCtx = makeRasterCtx();
@@ -2223,13 +2223,17 @@ def _sanitize_character(cid: str, raw: dict[str, Any]) -> dict[str, Any]:
     traits_raw = raw.get("traits") if isinstance(raw.get("traits"), list) else []
     traits_set = {str(t).strip().lower() for t in traits_raw if str(t).strip()}
 
-    skin = str(pal.get("skin") or raw.get("skin") or "#f2b880")
+    skin = str(pal.get("skin") or pal.get("belly") or raw.get("skin") or ("#f1c294" if species == "monkey" else "#f2b880"))
     skin_shade = str(pal.get("skinShade") or raw.get("skinShade") or "#dc995d")
     hair = str(pal.get("hair") or raw.get("hair") or "#1a1412")
-    top = str(pal.get("top") or raw.get("top") or "#38bdf8")
-    top_shade = str(pal.get("topShade") or raw.get("topShade") or "#0284c7")
+    default_fur = "#8c5327" if species == "monkey" else ("#d97706" if species == "lion" else ("#78350f" if species == "bear" else "#38bdf8"))
+    top = str(pal.get("fur") or pal.get("top") or raw.get("fur") or raw.get("top") or default_fur)
+    top_shade = str(pal.get("furDark") or pal.get("topShade") or raw.get("topShade") or top)
     bottom = str(pal.get("bottom") or raw.get("bottom") or raw.get("hem") or "#1e293b")
     outline = str(pal.get("outline") or raw.get("outline") or "#14100c")
+    fur = str(pal.get("fur") or raw.get("fur") or top)
+    fur_dark = str(pal.get("furDark") or raw.get("furDark") or top_shade)
+    belly = str(pal.get("belly") or raw.get("belly") or skin)
 
     has_tie = bool(raw.get("hasTie", False)) or ("tie" in traits_set)
     moustache = bool(raw.get("moustache", False)) or ("moustache" in traits_set) or ("mustache" in traits_set)
@@ -2259,9 +2263,13 @@ def _sanitize_character(cid: str, raw: dict[str, Any]) -> dict[str, Any]:
             "skin": skin,
             "skinShade": skin_shade,
             "top": top,
+            "topShade": top_shade,
             "bottom": bottom,
             "hair": hair,
             "outline": outline,
+            "fur": fur,
+            "furDark": fur_dark,
+            "belly": belly,
         },
         "traits": norm_traits,
         "skin": skin,
@@ -4305,8 +4313,10 @@ const STORY_MODULE = (function () {
   };
 
   function renderScene(ctx, sceneType, lt, clipSrcDur, zoom, state) {
-    const fn = SCENE_RENDERERS[sceneType] || Object.values(SCENE_RENDERERS)[0];
-    if (!fn) return;
+    const fn = SCENE_RENDERERS[sceneType];
+    if (!fn) {
+      throw new Error('Missing SCENE_RENDERERS.' + sceneType);
+    }
     ctx.save();
     if (zoom && zoom !== 1.0) {
       ctx.translate(180, 320);
@@ -4321,12 +4331,14 @@ const STORY_MODULE = (function () {
 })();
 
 Strict Visual & Coding Quality Rules:
-- Every clip.sceneType MUST have its own matching function in SCENE_RENDERERS.
+- Every clip.sceneType MUST have its own matching function in SCENE_RENDERERS (NEVER use Object.values(SCENE_RENDERERS)[0] as a silent fallback).
 - Every scene location MUST genuinely match the story text (never dump park/village/street scenes into an office box).
 - Keep exact locked character species, colors, and outfits across every scene:
   * Humans: shaded round head, hair/cap/bun, expressive eyes (blink + sad/shocked/crying/laughing/happy), thin wire glasses (never opaque black rectangles covering the eyes), lip-sync mouth when state.isSpeaking is true, shaded capsule torso, collar/tie/apron/saree, clean stick limbs & shoes.
   * Monkeys: distinct fur body, tan belly, round ears, tan muzzle, animated curled tail, agile limbs—never draw a human body labeled monkey.
   * Dogs, lions, birds, ghosts, objects: authentic stylized shapes & animations.
+- Tree canopies (`drawTree`): draw the dark outline circles FIRST on an outer pass (or fill silhouette with #090d16 at radius + 2.4), then draw all green canopy fills on top so there are ZERO overlapping black circle-stroke intersections inside the foliage.
+- Watermark (`drawWatermark`): draw light translucent white/gold text (`rgba(254, 240, 138, 0.9)`) with a subtle dark stroke (`rgba(9, 13, 22, 0.78)`) at `y = 612` so it stays crisp above the bottom HUD edge even on dark/green ground.
 - Strict Z-order: sky/wall -> distant scenery -> midground furniture (chair back/bench/bed) -> characters (hide/clip lower legs behind foreground desk/table when seated!) -> foreground desks/tables/computers/bushes -> VFX, speech bubbles, tilted badges, and subtle handle watermark.
 - For fire/flames: draw compact, organic multi-layered flames (glow + deep red outer S-curve + amber mid + yellow-white core + rising embers), never giant flat triangles.
 - Clean subtitles: keep key faces/props above y=495 so bottom auto-wrapped subtitles never block the action. Do NOT render subtitle text inside SCENE_RENDERERS (the studio renders wrapped STORY.beats captions cleanly at y=495..565).
@@ -4801,7 +4813,7 @@ for (const c of clips) {
   }
   if (!checkRenderers) continue;
   const dur = Math.max(0.5, Number(c.srcDuration) || 4.0);
-  const pts = [0, dur * 0.5, Math.max(0, dur - 0.1)];
+  const pts = [Math.min(0.2, dur * 0.25), dur * 0.5, Math.max(0, dur - 0.1)];
   let midGrid = null;
   for (let i = 0; i < pts.length; i++) {
     const rCtx = makeRasterCtx();
