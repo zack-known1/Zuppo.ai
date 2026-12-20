@@ -934,6 +934,7 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
 
 _POOL_RR_INDEX: dict[str, int] = {}
 _KEY_COOLDOWNS: dict[str, float] = {}
+_AUTO_REFRESH_LAST: dict[str, float] = {}
 
 
 def _key_id_for_key(api_key: str) -> str:
@@ -1071,16 +1072,25 @@ def _sync_and_get_pool_records(provider: str, save_if_changed: bool = False) -> 
                 if rec.get("usageDate") != today:
                     rec["usageDate"] = today
                     rec["usedToday"] = 0
-                    if rec.get("lastStatus") == "daily_limit":
-                        rec["lastStatus"] = "active"
-                        rec["cooldownUntil"] = 0.0
+                    rec["usedThisMinute"] = 0
+                    rec["totalErrors429"] = 0
+                    rec["lastStatus"] = "active"
+                    rec["cooldownUntil"] = 0.0
+                    rec["lastErrorSummary"] = ""
+                    _KEY_COOLDOWNS.pop(kid, None)
                     changed = True
                 if int(rec.get("minuteBucket") or 0) != cur_min:
                     rec["minuteBucket"] = cur_min
                     rec["usedThisMinute"] = 0
-                    if rec.get("lastStatus") == "minute_cooldown" and float(rec.get("cooldownUntil") or 0.0) <= now:
-                        rec["lastStatus"] = "active"
                     changed = True
+                cd_mem_chk = float(_KEY_COOLDOWNS.get(kid, 0.0) or 0.0)
+                cd_rec_chk = float(rec.get("cooldownUntil") or 0.0)
+                if rec.get("lastStatus") not in {None, "", "active"} and cd_rec_chk <= now and cd_mem_chk <= now:
+                    if rec.get("lastStatus") != "daily_limit" or int(rec.get("usedToday") or 0) < max(1, int(rec.get("dailyLimit") or 1500)):
+                        rec["lastStatus"] = "active"
+                        rec["cooldownUntil"] = 0.0
+                        rec["lastErrorSummary"] = ""
+                        changed = True
 
             daily_lim = max(1, int(rec.get("dailyLimit") or 1500))
             min_lim = max(1, int(rec.get("minuteLimit") or 15))
@@ -1162,8 +1172,27 @@ def _record_pool_key_error(provider: str, api_key: str, status_code: int, err_te
     today = datetime.now().strftime("%Y-%m-%d")
     now = time.time()
     low = (err_text or "").lower()
-    is_daily = any(k in low for k in ("perday", "per day", "daily", "requests_per_day", "rpd"))
-    is_quota = status_code == 429 or any(k in low for k in ("resource_exhausted", "quota", "rate limit", "limit exceeded", "perminute"))
+    is_daily = any(
+        k in low
+        for k in (
+            "perday",
+            "per day",
+            "daily",
+            "requests_per_day",
+            "rpd",
+            "plan and billing",
+            "limit: 0",
+            "limit:0",
+            "free_tier_requests",
+        )
+    )
+    is_transient = status_code in {502, 503, 504} or any(
+        k in low for k in ("high demand", "overloaded", "unavailable", "try again")
+    )
+    is_quota = (not is_transient) and (
+        status_code == 429
+        or any(k in low for k in ("resource_exhausted", "quota", "rate limit", "limit exceeded", "perminute"))
+    )
     is_perm = status_code in {401, 403}
 
     if is_daily:
@@ -1178,7 +1207,7 @@ def _record_pool_key_error(provider: str, api_key: str, status_code: int, err_te
         cooldown_sec = 300.0
         next_status = "perm_error"
     else:
-        cooldown_sec = 15.0
+        cooldown_sec = 20.0
         next_status = "transient_cooldown"
 
     summary = f"HTTP {status_code}: {(err_text or '')[:140]}"
@@ -1242,22 +1271,37 @@ def _record_user_last_key_source(user: Optional[dict[str, Any]], source_label: s
 
 
 def _ordered_pool_keys(provider: str) -> list[str]:
-    records = _sync_and_get_pool_records(provider, save_if_changed=False)
+    pid = _normalize_provider_id(provider)
+    records = _sync_and_get_pool_records(pid, save_if_changed=True)
     if not records:
         return []
-    now = time.time()
     enabled = [r for r in records if r["enabled"]]
-    healthy: list[str] = []
-    cooling: list[str] = []
+    healthy_recs: list[dict[str, Any]] = []
+    cooling_recs: list[dict[str, Any]] = []
     for r in enabled:
         over_daily = r["usedToday"] >= r["dailyLimit"]
         over_min = r["usedThisMinute"] >= r["minuteLimit"]
         in_cd = r["cooldownSecLeft"] > 0 or r["status"] in {"Permission Error (403)", "Daily Limit Reached"}
         if not over_daily and not over_min and not in_cd:
-            healthy.append(r["_raw_key"])
+            healthy_recs.append(r)
         else:
-            cooling.append(r["_raw_key"])
-    return healthy + cooling
+            cooling_recs.append(r)
+
+    healthy_recs.sort(key=lambda r: (1 if r["lastErrorSummary"] else 0, r["usedThisMinute"], r["usedToday"], r["priority"]))
+    if len(healthy_recs) > 1:
+        rr = _POOL_RR_INDEX.get(pid, 0) % len(healthy_recs)
+        _POOL_RR_INDEX[pid] = (rr + 1) % len(healthy_recs)
+        # Rotate only within the best error-free tier so healthy keys share load evenly
+        best_err_flag = 1 if healthy_recs[0]["lastErrorSummary"] else 0
+        top_tier = [r for r in healthy_recs if (1 if r["lastErrorSummary"] else 0) == best_err_flag]
+        rest_tier = [r for r in healthy_recs if (1 if r["lastErrorSummary"] else 0) != best_err_flag]
+        if len(top_tier) > 1:
+            rot = rr % len(top_tier)
+            top_tier = top_tier[rot:] + top_tier[:rot]
+        healthy_recs = top_tier + rest_tier
+
+    cooling_recs.sort(key=lambda r: (1 if r["status"] == "Daily Limit Reached" else 0, r["cooldownSecLeft"], r["priority"]))
+    return [r["_raw_key"] for r in (healthy_recs + cooling_recs)]
 
 
 def _mark_key_cooldown(api_key: str, seconds: float = 60.0) -> None:
@@ -2089,8 +2133,7 @@ async def admin_page(request: Request):
     .brand { display:flex; align-items:center; gap:10px; font-weight:800; font-size:16px; }
     .logo { width:34px; height:34px; border-radius:10px; background:linear-gradient(135deg,#f59e0b,#ea580c); display:grid; place-items:center; font-size:18px; }
     .wrap { max-width:1080px; margin:24px auto; padding:0 16px 48px; display:flex; flex-direction:column; gap:18px; }
-    .grid-2 { display:grid; grid-template-columns:1.2fr 1fr; gap:16px; }
-    @media (max-width:860px) { .grid-2 { grid-template-columns:1fr; } }
+    .grid-2 { display:flex; flex-direction:column; gap:18px; }
     .card { background:#0e1320; border:1px solid rgba(255,255,255,0.12); border-radius:16px; padding:18px; display:flex; flex-direction:column; gap:12px; }
     h2 { margin:0; font-size:15px; font-weight:800; color:#f8fafc; }
     p.sub { margin:0; font-size:12.5px; color:#94a3b8; line-height:1.5; }
@@ -3113,7 +3156,7 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
     pool_keys_masked: dict[str, list[dict[str, Any]]] = {}
     pool_key_records: dict[str, list[dict[str, Any]]] = {}
     for pid in ("gemini", "groq", "openrouter", "cerebras", "mistral", "deepseek", "claude"):
-        recs = _sync_and_get_pool_records(pid, save_if_changed=False)
+        recs = _sync_and_get_pool_records(pid, save_if_changed=True)
         pool_counts[pid] = len(recs)
         clean_recs = [{k: v for k, v in r.items() if k != "_raw_key"} for r in recs]
         pool_key_records[pid] = clean_recs
@@ -3464,12 +3507,12 @@ async def api_admin_set_key_pools(req: AdminKeyPoolsReq, _admin: dict = Depends(
     save_config(cfg)
     discovered_summary = None
     for pid in updated_pids:
-        try:
-            k_list = get_server_key_pool(pid)
-            if k_list:
-                discovered_summary = await discover_provider_models(pid, k_list[0], test_models=True)
-        except Exception:
-            pass
+        k_list = _ordered_pool_keys(pid) or get_server_key_pool(pid)
+        if k_list:
+            try:
+                discovered_summary = await discover_provider_models(pid, k_list[0], api_keys=k_list, test_models=True)
+            except Exception:
+                pass
     return {
         "ok": True,
         "discovered": discovered_summary,
@@ -3489,11 +3532,11 @@ async def api_admin_refresh_models(req: AdminRefreshModelsReq, _admin: dict = De
     for pid in targets:
         if pid not in MODEL_CATALOG or pid == "zuppo_local":
             continue
-        keys = get_server_key_pool(pid)
+        keys = _ordered_pool_keys(pid) or get_server_key_pool(pid)
         api_key = keys[0] if keys else ""
         if not api_key and pid != "openrouter":
             continue
-        results[pid] = await discover_provider_models(pid, api_key, test_models=bool(req.test_models))
+        results[pid] = await discover_provider_models(pid, api_key, api_keys=keys, test_models=bool(req.test_models))
     return {"ok": True, "results": results}
 
 
@@ -3615,42 +3658,54 @@ async def api_admin_test_pool_key(req: AdminTestPoolKeyReq, _admin: dict = Depen
         raise HTTPException(status_code=404, detail="Key not found.")
     raw_key = match["_raw_key"]
     if pid != "gemini":
-        msg = await verify_provider_connection(pid, raw_key, MODEL_CATALOG[pid]["models"][0], MODEL_CATALOG[pid]["default_base_url"])
-        return {"ok": True, "message": msg}
+        cands = _get_selectable_models_for_provider(pid)
+        if not cands:
+            try:
+                disc = await discover_provider_models(pid, raw_key, api_keys=[raw_key], test_models=True)
+                cands = [m["id"] for m in (disc.get("models") or []) if str(m.get("status", "")).startswith("Active")]
+            except Exception:
+                cands = []
+        test_m = cands[0] if cands else (MODEL_CATALOG[pid]["models"][0] if MODEL_CATALOG[pid]["models"] else "")
+        try:
+            msg = await verify_provider_connection(pid, raw_key, test_m, MODEL_CATALOG[pid]["default_base_url"])
+            _record_pool_key_usage(pid, raw_key, tokens_est=4)
+            return {"ok": True, "message": msg}
+        except HTTPException as exc:
+            _record_pool_key_error(pid, raw_key, exc.status_code, str(exc.detail or ""))
+            raise
 
-    # Live tiny generateContent test strictly through centralized Gemini API-key helper (never Authorization Bearer)
-    test_model = normalize_gemini_model_name(MODEL_CATALOG["gemini"]["models"][0])
-    ep = f"https://generativelanguage.googleapis.com/v1beta/models/{test_model}:generateContent"
+    # Live tiny generateContent test across active candidate models (handles 404/429/503 on single preview model cleanly)
     async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await _gemini_http_request(
-            client,
-            "POST",
-            ep,
-            api_key=raw_key,
-            json_body={"contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}], "generationConfig": {"maxOutputTokens": 8}},
-            timeout=20.0,
-        )
-        if resp.status_code == 200:
-            _record_pool_key_usage("gemini", raw_key, tokens_est=8)
-            return {"ok": True, "status": 200, "message": f"Key verified on {test_model} (HTTP 200 OK)."}
-        if resp.status_code == 404:
-            # Try available models on this key
-            avail = await _list_available_gemini_models(client, raw_key, {}, force_refresh=True)
-            if avail:
-                alt = avail[0]
-                r2 = await _gemini_http_request(
-                    client,
-                    "POST",
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{alt}:generateContent",
-                    api_key=raw_key,
-                    json_body={"contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}], "generationConfig": {"maxOutputTokens": 8}},
-                    timeout=20.0,
-                )
-                if r2.status_code == 200:
-                    _record_pool_key_usage("gemini", raw_key, tokens_est=8)
-                    return {"ok": True, "status": 200, "message": f"Key verified on {alt} ({len(avail)} models available)."}
-        _record_pool_key_error("gemini", raw_key, resp.status_code, resp.text)
-        raise HTTPException(status_code=resp.status_code, detail=f"Key test failed: {_format_gemini_error(resp.status_code, resp.text)}")
+        avail = await _list_available_gemini_models(client, raw_key, {}, force_refresh=True)
+        selectable = _get_selectable_models_for_provider("gemini")
+        candidates: list[str] = []
+        for m in (selectable + MODEL_CATALOG["gemini"]["models"] + avail):
+            nm = normalize_gemini_model_name(m)
+            if nm and nm not in candidates:
+                candidates.append(nm)
+
+        last_resp = None
+        for idx_c, test_model in enumerate(candidates[:4]):
+            ep = f"https://generativelanguage.googleapis.com/v1beta/models/{test_model}:generateContent"
+            resp = await _gemini_http_request(
+                client,
+                "POST",
+                ep,
+                api_key=raw_key,
+                json_body={"contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}], "generationConfig": {"maxOutputTokens": 8}},
+                timeout=15.0,
+            )
+            last_resp = resp
+            if resp.status_code == 200:
+                _record_pool_key_usage("gemini", raw_key, tokens_est=8)
+                suffix = f" ({len(avail)} models available)" if idx_c > 0 and avail else ""
+                return {"ok": True, "status": 200, "message": f"Key verified on {test_model} (HTTP 200 OK){suffix}."}
+            if resp.status_code in {401, 403}:
+                break
+        if last_resp is not None:
+            _record_pool_key_error("gemini", raw_key, last_resp.status_code, last_resp.text)
+            raise HTTPException(status_code=last_resp.status_code, detail=f"Key test failed: {_format_gemini_error(last_resp.status_code, last_resp.text)}")
+        raise HTTPException(status_code=502, detail="Key test failed: no Gemini models available.")
 
 
 @app.post("/api/admin/gemini-key")
@@ -3670,7 +3725,8 @@ async def api_admin_set_gemini_key(req: AdminGeminiKeyReq, _admin: dict = Depend
     pools["gemini"] = merged
     save_config(cfg)
     try:
-        await discover_provider_models("gemini", merged[0], test_models=True)
+        pool_k = _ordered_pool_keys("gemini") or merged
+        await discover_provider_models("gemini", pool_k[0], api_keys=pool_k, test_models=True)
     except Exception:
         pass
     return {"ok": True, "configured": True, "count": len(merged)}
@@ -3728,21 +3784,32 @@ def _get_selectable_models_for_provider(provider: str, cfg: Optional[dict[str, A
     cfg_obj = cfg if cfg is not None else load_config()
     disc = (cfg_obj.get("discovered_models") or {}).get(pid) or {}
     disc_entries = disc.get("models") or []
-    active_ids: list[str] = []
+    verified_ids: list[str] = []
+    other_active_ids: list[str] = []
+    fallback_quota_ids: list[str] = []
     if disc_entries:
         for e in disc_entries:
             if not isinstance(e, dict) or not e.get("id"):
                 continue
+            mid_str = str(e["id"])
             st = str(e.get("status") or "")
-            if st in {"Unavailable", "Quota/Paid Required"}:
-                continue
-            if pid == "groq" and str(e.get("id")).strip().lower() == "llama-3.1-8b-instant":
-                # Keep only if actually verified active by live test or Groq API discovery
+            if pid == "groq" and mid_str.strip().lower() == "llama-3.1-8b-instant":
                 if not e.get("health_checked") and not st.startswith("Active"):
                     continue
-            active_ids.append(str(e["id"]))
-        if active_ids:
-            return active_ids
+            if st == "Unavailable":
+                continue
+            if st == "Quota/Paid Required":
+                fallback_quota_ids.append(mid_str)
+                continue
+            if st == "Active (Free OK)":
+                verified_ids.append(mid_str)
+            else:
+                other_active_ids.append(mid_str)
+        combined = verified_ids + other_active_ids
+        if combined:
+            return combined
+        if fallback_quota_ids:
+            return fallback_quota_ids
     return list(meta.get("models") or [])
 
 
@@ -3750,121 +3817,160 @@ async def discover_provider_models(
     provider: str,
     api_key: str = "",
     *,
+    api_keys: Optional[list[str]] = None,
     base_url: str = "",
     test_models: bool = True,
 ) -> dict[str, Any]:
-    """Fetch live /models from provider API, optionally verify with 1-token check, and store active list cleanly."""
+    """Fetch live /models from provider API, rotate pool keys on 429/503, and store active list cleanly."""
     pid = _normalize_provider_id(provider)
     if pid not in MODEL_CATALOG or pid == "zuppo_local":
         return {"provider": pid, "models": [], "active_count": 0, "quota_count": 0, "unavailable_count": 0}
     meta = MODEL_CATALOG[pid]
     eff_base = (base_url or meta["default_base_url"]).rstrip("/")
     discovered: list[dict[str, Any]] = []
+    key_pool: list[str] = []
+    for k in ([api_key] if api_key else []) + list(api_keys or []) + _ordered_pool_keys(pid):
+        ks = str(k or "").strip()
+        if ks and ks not in key_pool:
+            key_pool.append(ks)
+    primary_key = key_pool[0] if key_pool else ""
 
     async with httpx.AsyncClient(timeout=25.0) as client:
         if pid == "gemini":
-            raw_ids = await _list_available_gemini_models(client, api_key, {}, force_refresh=True) if api_key else list(meta["models"])
-            # Order Flash/Flash-Lite models first, keep Pro models clearly flagged/tested
+            raw_ids: list[str] = []
+            for gk in key_pool:
+                raw_ids = await _list_available_gemini_models(client, gk, {}, force_refresh=True)
+                if raw_ids:
+                    break
+            if not raw_ids:
+                raw_ids = list(meta["models"])
             for idx_m, mid in enumerate(raw_ids[:16]):
                 st = "Active"
                 err_txt = ""
                 checked = False
-                if test_models and api_key and idx_m < 8:
+                if test_models and key_pool and idx_m < 10:
                     checked = True
                     ep = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent"
-                    try:
-                        pr = await _gemini_http_request(
-                            client,
-                            "POST",
-                            ep,
-                            api_key=api_key,
-                            json_body={"contents": [{"role": "user", "parts": [{"text": "OK"}]}], "generationConfig": {"maxOutputTokens": 4}},
-                            timeout=12.0,
-                        )
-                        if pr.status_code == 200:
-                            st = "Active (Free OK)"
-                        elif _is_quota_limit_error(pr.status_code, pr.text) or pr.status_code in {402, 403}:
-                            st = "Quota/Paid Required"
-                            err_txt = _format_gemini_error(pr.status_code, pr.text)[:180]
-                        elif _is_model_not_found_error(pr.status_code, pr.text):
-                            st = "Unavailable"
-                            err_txt = _format_gemini_error(pr.status_code, pr.text)[:180]
-                    except Exception as exc:
-                        st = "Unverified"
-                        err_txt = str(exc)[:120]
-                elif "pro" in mid.lower() and not api_key:
+                    for gk in key_pool[:3]:
+                        try:
+                            pr = await _gemini_http_request(
+                                client,
+                                "POST",
+                                ep,
+                                api_key=gk,
+                                json_body={"contents": [{"role": "user", "parts": [{"text": "OK"}]}], "generationConfig": {"maxOutputTokens": 4}},
+                                timeout=8.0,
+                            )
+                            if pr.status_code == 200:
+                                st = "Active (Free OK)"
+                                err_txt = ""
+                                break
+                            low_txt = (pr.text or "").lower()
+                            if pr.status_code in {502, 503, 504} or any(k in low_txt for k in ("high demand", "overloaded")):
+                                st = "Active"
+                                err_txt = _format_gemini_error(pr.status_code, pr.text)[:140]
+                                continue
+                            if _is_model_not_found_error(pr.status_code, pr.text):
+                                st = "Unavailable"
+                                err_txt = _format_gemini_error(pr.status_code, pr.text)[:180]
+                                break
+                            if _is_quota_limit_error(pr.status_code, pr.text) or pr.status_code in {402, 403}:
+                                st = "Quota/Paid Required"
+                                err_txt = _format_gemini_error(pr.status_code, pr.text)[:180]
+                                continue
+                        except Exception as exc:
+                            st = "Active"
+                            err_txt = str(exc)[:120]
+                            continue
+                elif "pro" in mid.lower() and not key_pool:
                     st = "Quota/Paid Required"
                 discovered.append({"id": mid, "status": st, "health_checked": checked, "error": err_txt})
 
         elif pid in {"groq", "openrouter", "cerebras", "mistral"}:
-            hdrs: dict[str, str] = {}
-            if api_key:
-                hdrs["Authorization"] = f"Bearer {api_key}"
-            if pid == "openrouter":
-                hdrs["HTTP-Referer"] = "https://zuppo.studio"
-                hdrs["X-Title"] = "Zuppo AI Studio"
             candidate_rows: list[str] = []
-            try:
-                mr = await client.get(f"{eff_base}/models", headers=hdrs, timeout=20.0)
-                if mr.status_code == 200:
-                    data_arr = (mr.json() or {}).get("data") or []
-                    if pid == "openrouter":
-                        free_ids: list[str] = []
-                        for item in data_arr:
-                            if not isinstance(item, dict) or not item.get("id"):
-                                continue
-                            pricing = item.get("pricing") or {}
-                            try:
-                                p_in = float(pricing.get("prompt", 1))
-                                p_out = float(pricing.get("completion", 1))
-                            except Exception:
-                                continue
-                            if p_in == 0.0 and p_out == 0.0:
-                                mid_str = str(item["id"]).strip()
-                                if not any(bad in mid_str.lower() for bad in _AUDIO_OR_GUARD_KW):
-                                    free_ids.append(mid_str)
-                        pref_or = ("deepseek", "qwen", "llama", "gemma", "mistral")
-                        candidate_rows = sorted(
-                            free_ids,
-                            key=lambda x: (0 if any(p in x.lower() for p in pref_or) else 1, x.lower()),
-                        )[:24]
-                    else:
-                        raw_oai = [
-                            str(item["id"]).strip()
-                            for item in data_arr
-                            if isinstance(item, dict) and item.get("id")
-                            and not any(bad in str(item["id"]).lower() for bad in _AUDIO_OR_GUARD_KW)
-                        ]
-                        pref_groq = ("llama-3.3-70b-versatile", "meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3-32b")
-                        candidate_rows = [m for m in pref_groq if m in raw_oai] + [m for m in raw_oai if m not in pref_groq]
-                        candidate_rows = candidate_rows[:20]
-            except Exception:
-                candidate_rows = []
+            list_hdrs: dict[str, str] = {}
+            for ok in (key_pool or [""]):
+                hdrs: dict[str, str] = {}
+                if ok:
+                    hdrs["Authorization"] = f"Bearer {ok}"
+                if pid == "openrouter":
+                    hdrs["HTTP-Referer"] = "https://zuppo.studio"
+                    hdrs["X-Title"] = "Zuppo AI Studio"
+                try:
+                    mr = await client.get(f"{eff_base}/models", headers=hdrs, timeout=15.0)
+                    if mr.status_code == 200:
+                        list_hdrs = hdrs
+                        data_arr = (mr.json() or {}).get("data") or []
+                        if pid == "openrouter":
+                            free_ids: list[str] = []
+                            for item in data_arr:
+                                if not isinstance(item, dict) or not item.get("id"):
+                                    continue
+                                pricing = item.get("pricing") or {}
+                                try:
+                                    p_in = float(pricing.get("prompt", 1))
+                                    p_out = float(pricing.get("completion", 1))
+                                except Exception:
+                                    continue
+                                if p_in == 0.0 and p_out == 0.0:
+                                    mid_str = str(item["id"]).strip()
+                                    if not any(bad in mid_str.lower() for bad in _AUDIO_OR_GUARD_KW):
+                                        free_ids.append(mid_str)
+                            pref_or = ("deepseek", "qwen", "llama", "gemma", "mistral")
+                            candidate_rows = sorted(
+                                free_ids,
+                                key=lambda x: (0 if any(p in x.lower() for p in pref_or) else 1, x.lower()),
+                            )[:24]
+                        else:
+                            raw_oai = [
+                                str(item["id"]).strip()
+                                for item in data_arr
+                                if isinstance(item, dict) and item.get("id")
+                                and not any(bad in str(item["id"]).lower() for bad in _AUDIO_OR_GUARD_KW)
+                            ]
+                            pref_groq = ("llama-3.3-70b-versatile", "meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3-32b")
+                            candidate_rows = [m for m in pref_groq if m in raw_oai] + [m for m in raw_oai if m not in pref_groq]
+                            candidate_rows = candidate_rows[:20]
+                        if candidate_rows:
+                            break
+                except Exception:
+                    continue
 
             for idx_m, mid in enumerate(candidate_rows):
                 st = "Active"
                 err_txt = ""
                 checked = False
-                if test_models and api_key and idx_m < 5:
+                if test_models and key_pool and idx_m < 6:
                     checked = True
-                    try:
-                        cr = await client.post(
-                            f"{eff_base}/chat/completions",
-                            headers={**hdrs, "Content-Type": "application/json"},
-                            json={"model": mid, "max_tokens": 5, "messages": [{"role": "user", "content": "OK"}]},
-                            timeout=12.0,
-                        )
-                        if cr.status_code == 200:
-                            st = "Active (Free OK)"
-                        elif _is_model_not_found_error(cr.status_code, cr.text):
-                            st = "Unavailable"
-                            err_txt = cr.text[:160]
-                        elif cr.status_code in {402, 403} or _is_quota_limit_error(cr.status_code, cr.text):
-                            st = "Quota/Paid Required"
-                            err_txt = cr.text[:160]
-                    except Exception as exc:
-                        st = "Active"
-                        err_txt = str(exc)[:100]
+                    for ok in key_pool[:2]:
+                        hdrs_t = {**list_hdrs, "Authorization": f"Bearer {ok}", "Content-Type": "application/json"}
+                        try:
+                            cr = await client.post(
+                                f"{eff_base}/chat/completions",
+                                headers=hdrs_t,
+                                json={"model": mid, "max_tokens": 5, "messages": [{"role": "user", "content": "OK"}]},
+                                timeout=10.0,
+                            )
+                            if cr.status_code == 200:
+                                st = "Active (Free OK)"
+                                err_txt = ""
+                                break
+                            if _is_model_not_found_error(cr.status_code, cr.text):
+                                st = "Unavailable"
+                                err_txt = cr.text[:160]
+                                break
+                            if cr.status_code in {402, 403} or _is_quota_limit_error(cr.status_code, cr.text):
+                                st = "Quota/Paid Required"
+                                err_txt = cr.text[:160]
+                                continue
+                            if cr.status_code in {502, 503, 504}:
+                                st = "Active"
+                                err_txt = cr.text[:140]
+                                continue
+                        except Exception as exc:
+                            st = "Active"
+                            err_txt = str(exc)[:100]
+                            continue
                 discovered.append({"id": mid, "status": st, "health_checked": checked, "error": err_txt})
         else:
             for mid in meta["models"]:
@@ -3876,11 +3982,13 @@ async def discover_provider_models(
     with _STORE_LOCK:
         cfg = load_config()
         dm = cfg.setdefault("discovered_models", {})
-        dm[pid] = {
-            "updated_at": datetime.now().isoformat(timespec="seconds"),
-            "models": discovered,
-        }
-        save_config(cfg)
+        # Never wipe an existing working model list with an empty transient failure
+        if discovered or not (dm.get(pid) or {}).get("models"):
+            dm[pid] = {
+                "updated_at": datetime.now().isoformat(timespec="seconds"),
+                "models": discovered,
+            }
+            save_config(cfg)
 
     return {
         "provider": pid,
@@ -3891,6 +3999,33 @@ async def discover_provider_models(
     }
 
 
+def _needs_model_auto_refresh(cfg: dict[str, Any], pid: str) -> tuple[bool, bool]:
+    """Return (needs_sync_fetch, needs_bg_refresh) for a connected provider."""
+    dm_entry = (cfg.get("discovered_models") or {}).get(pid) or {}
+    models_list = dm_entry.get("models") or []
+    if not models_list:
+        return True, False
+    upd_raw = str(dm_entry.get("updated_at") or "").strip()
+    if not upd_raw:
+        return False, True
+    try:
+        upd_dt = datetime.fromisoformat(upd_raw)
+        if upd_dt.strftime("%Y-%m-%d") != datetime.now().strftime("%Y-%m-%d"):
+            return False, True
+        if (datetime.now() - upd_dt).total_seconds() > 6 * 3600:
+            return False, True
+    except Exception:
+        return False, True
+    return False, False
+
+
+async def _bg_refresh_provider_models(pid: str, keys: list[str]) -> None:
+    try:
+        await discover_provider_models(pid, keys[0] if keys else "", api_keys=keys, test_models=True)
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------------------
 # Routes: Unified Model Catalog & Optional Key Connections
 # ---------------------------------------------------------------------------
@@ -3899,6 +4034,40 @@ async def api_models_catalog(user: dict = Depends(require_verified_access), resp
     if response is not None:
         response.headers["Cache-Control"] = "no-store, private"
     cfg = load_config()
+    now_t = time.time()
+    # Auto-discover/refresh connected providers whose model list is missing or stale (>6h / previous day)
+    for pid, meta in MODEL_CATALOG.items():
+        if pid == "zuppo_local":
+            continue
+        conn_pre = get_provider_connection(pid, user)
+        if not conn_pre["connected"]:
+            continue
+        sync_fetch, bg_fetch = _needs_model_auto_refresh(cfg, pid)
+        last_try = _AUTO_REFRESH_LAST.get(pid, 0.0)
+        if (sync_fetch or bg_fetch) and (now_t - last_try) > 120.0:
+            _AUTO_REFRESH_LAST[pid] = now_t
+            keys_avail: list[str] = []
+            if conn_pre.get("user_api_key"):
+                keys_avail.append(str(conn_pre["user_api_key"]))
+            for pk in (_ordered_pool_keys(pid) or conn_pre.get("pool_keys") or []):
+                if pk and pk not in keys_avail:
+                    keys_avail.append(pk)
+            if keys_avail or pid == "openrouter":
+                if sync_fetch:
+                    try:
+                        await discover_provider_models(
+                            pid,
+                            keys_avail[0] if keys_avail else "",
+                            api_keys=keys_avail,
+                            base_url=conn_pre.get("base_url") or "",
+                            test_models=False,
+                        )
+                        cfg = load_config()
+                    except Exception:
+                        pass
+                else:
+                    asyncio.create_task(_bg_refresh_provider_models(pid, keys_avail))
+
     items = []
     for pid, meta in MODEL_CATALOG.items():
         conn = get_provider_connection(pid, user)
@@ -4670,7 +4839,7 @@ async def _call_gemini_raw(
                             detail=f"Gemini API ({requested_model}) {_format_gemini_error(resp.status_code, resp.text)}{models_note}",
                         )
                     if _is_quota_limit_error(resp.status_code, resp.text) or resp.status_code in {401, 403}:
-                        if "limit: 0" in err_low or "limit:0" in err_low or ("pro" in requested_model.lower() and resp.status_code in {429, 403}):
+                        if "limit: 0" in err_low or "limit:0" in err_low:
                             _mark_model_status("gemini", requested_model, "Quota/Paid Required", resp.text)
                         if is_user_key:
                             user_key_failed_quota = True
@@ -5564,8 +5733,10 @@ async def _call_single_provider_with_key(
         if resp.status_code != 200:
             if _is_model_not_found_error(resp.status_code, resp.text):
                 _mark_model_status(provider, use_model, "Unavailable", resp.text)
-            elif resp.status_code in {401, 402, 403, 429, 503}:
+            elif resp.status_code in {401, 402, 403, 429, 502, 503, 504}:
                 _mark_key_cooldown(api_key, 60.0)
+                if api_key in get_server_key_pool(provider):
+                    _record_pool_key_error(provider, api_key, resp.status_code, resp.text)
             raise HTTPException(status_code=resp.status_code, detail=f"{MODEL_CATALOG[provider]['name']} error ({resp.status_code}): {_redact_secrets(resp.text)}")
         if (user.get("_record_usage", True)):
             _record_pool_key_usage(provider, api_key, tokens_est=max(1, len(user_msg) // 4))

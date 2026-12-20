@@ -856,11 +856,16 @@
 
   function renderUnifiedModelDropdown() {
     const sel = $('unifiedModelSelect');
-    const prevVal = sel.value || `${state.selectedProvider}::${state.selectedModel}`;
+    const prevVal = sel.value || '';
     sel.innerHTML = '';
 
+    const orderedProviders = [...state.providers].sort((a, b) => {
+      const rank = p => (p.connected && p.id !== 'zuppo_local') ? 0 : (p.id === 'zuppo_local' ? 1 : 2);
+      return rank(a) - rank(b);
+    });
+
     let matchedPrev = false;
-    state.providers.forEach(p => {
+    orderedProviders.forEach(p => {
       // Show optional Cerebras / Mistral only when connected or models discovered
       if ((p.id === 'cerebras' || p.id === 'mistral') && !p.connected && !(p.models && p.models.length)) {
         return;
@@ -876,10 +881,10 @@
         const emptyOpt = document.createElement('option');
         emptyOpt.value = `${p.id}::`;
         emptyOpt.textContent = p.connected
-          ? '⏳ Refresh Active Models in Admin'
+          ? '⏳ Auto-discovering models...'
           : `🔒 Add ${p.badge} Key to Discover Active Models`;
         emptyOpt.disabled = !p.connected;
-        if (emptyOpt.value === prevVal) matchedPrev = true;
+        if (prevVal && emptyOpt.value === prevVal) matchedPrev = true;
         grp.appendChild(emptyOpt);
       } else {
         mods.forEach(m => {
@@ -887,7 +892,7 @@
           opt.value = `${p.id}::${m}`;
           opt.textContent = `${p.connected ? '' : '🔒 '}${m}`;
           opt.title = `${p.badge}: ${m}`;
-          if (opt.value === prevVal) matchedPrev = true;
+          if (prevVal && opt.value === prevVal) matchedPrev = true;
           grp.appendChild(opt);
         });
       }
@@ -898,9 +903,12 @@
     if (matchedPrev) {
       sel.value = prevVal;
     } else {
-      const firstReady = state.providers.find(p => p.connected && p.models && p.models.length) || state.providers[0];
+      const firstReady = orderedProviders.find(p => p.connected && p.models && p.models.length) || orderedProviders[0];
       if (firstReady && firstReady.models && firstReady.models.length) {
-        sel.value = `${firstReady.id}::${firstReady.selected_model || firstReady.models[0]}`;
+        const preferredM = (firstReady.selected_model && firstReady.models.includes(firstReady.selected_model))
+          ? firstReady.selected_model
+          : firstReady.models[0];
+        sel.value = `${firstReady.id}::${preferredM}`;
       }
     }
     syncSelectedModelState();
