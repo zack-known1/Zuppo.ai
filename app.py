@@ -2129,179 +2129,280 @@ async def admin_page(request: Request):
     :root { color-scheme: dark; }
     * { box-sizing: border-box; font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
     body { margin:0; background:#070a12; color:#f8fafc; min-height:100vh; }
-    header { height:56px; background:#0a0e19; border-bottom:1px solid rgba(255,255,255,0.1); padding:0 20px; display:flex; align-items:center; justify-content:space-between; }
-    .brand { display:flex; align-items:center; gap:10px; font-weight:800; font-size:16px; }
-    .logo { width:34px; height:34px; border-radius:10px; background:linear-gradient(135deg,#f59e0b,#ea580c); display:grid; place-items:center; font-size:18px; }
-    .wrap { max-width:1080px; margin:24px auto; padding:0 16px 48px; display:flex; flex-direction:column; gap:18px; }
-    .grid-2 { display:flex; flex-direction:column; gap:18px; }
-    .card { background:#0e1320; border:1px solid rgba(255,255,255,0.12); border-radius:16px; padding:18px; display:flex; flex-direction:column; gap:12px; }
-    h2 { margin:0; font-size:15px; font-weight:800; color:#f8fafc; }
-    p.sub { margin:0; font-size:12.5px; color:#94a3b8; line-height:1.5; }
-    .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-    input { flex:1; min-width:160px; background:#090d18; border:1px solid rgba(148,163,184,0.28); color:#f8fafc; border-radius:9px; padding:9px 11px; font-size:13px; }
-    input:focus { outline:none; border-color:#38bdf8; }
-    .btn { background:#2563eb; border:none; color:#fff; font-size:12.5px; font-weight:700; padding:9px 14px; border-radius:9px; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }
+    header { height:54px; background:#0a0e19; border-bottom:1px solid rgba(255,255,255,0.09); padding:0 20px; display:flex; align-items:center; justify-content:space-between; }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:800; font-size:15px; }
+    .ver-pill { font-size:10.5px; font-weight:600; color:#94a3b8; background:#121828; border:1px solid rgba(148,163,184,0.2); padding:2px 8px; border-radius:99px; }
+    .logo { width:32px; height:32px; border-radius:9px; background:linear-gradient(135deg,#f59e0b,#ea580c); display:grid; place-items:center; font-size:16px; }
+    .wrap { max-width:1380px; margin:16px auto; padding:0 16px 36px; display:flex; flex-direction:column; gap:14px; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+    .kpi-card { background:#0d121f; border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:12px 14px; display:flex; flex-direction:column; gap:4px; }
+    .kpi-lbl { font-size:11px; color:#94a3b8; font-weight:600; display:flex; align-items:center; gap:6px; }
+    .kpi-val { font-size:14.5px; font-weight:800; color:#f8fafc; }
+    .kpi-sub { font-size:11px; color:#64748b; }
+    .bento-grid { display:grid; grid-template-columns:320px minmax(430px,1fr) 320px; gap:14px; align-items:start; }
+    .col-stack { display:flex; flex-direction:column; gap:14px; min-width:0; }
+    @media (max-width:1120px) { .bento-grid { grid-template-columns:1fr; } .kpi-grid { grid-template-columns:repeat(2,1fr); } }
+    @media (max-width:600px) { .kpi-grid { grid-template-columns:1fr; } }
+    .card { background:#0e1320; border:1px solid rgba(255,255,255,0.1); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:10px; min-width:0; }
+    .card-hdr { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+    h2 { margin:0; font-size:14px; font-weight:800; color:#f8fafc; display:flex; align-items:center; gap:6px; }
+    .fld-lbl { font-size:11px; color:#94a3b8; font-weight:600; margin-bottom:3px; display:block; }
+    .row { display:flex; gap:7px; flex-wrap:wrap; align-items:center; }
+    input, select, textarea { background:#090d18; border:1px solid rgba(148,163,184,0.24); color:#f8fafc; border-radius:8px; padding:7px 9px; font-size:12.5px; }
+    input { flex:1; min-width:110px; }
+    input:focus, select:focus, textarea:focus { outline:none; border-color:#38bdf8; }
+    .btn { background:#2563eb; border:none; color:#fff; font-size:12px; font-weight:700; padding:7px 12px; border-radius:8px; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:5px; white-space:nowrap; }
     .btn:hover { filter:brightness(1.1); }
-    .btn.sec { background:#1e293b; border:1px solid rgba(255,255,255,0.14); }
+    .btn.sec { background:#182133; border:1px solid rgba(255,255,255,0.12); color:#e2e8f0; }
     .btn.amber { background:linear-gradient(135deg,#f59e0b,#ea580c); color:#090d16; font-weight:800; }
-    .btn.green { background:#15803d; }
-    .btn.danger { background:#991b1b; }
-    .btn.sm { padding:5px 10px; font-size:11.5px; }
-    .msg { font-size:12px; padding:9px 12px; border-radius:9px; background:#090d18; border:1px solid rgba(255,255,255,0.12); color:#cbd5e1; }
-    .msg.ok { border-color:rgba(34,197,94,0.5); color:#86efac; }
-    .msg.err { border-color:rgba(239,68,68,0.5); color:#fca5a5; }
+    .btn.green { background:#16a34a; color:#fff; }
+    .btn.danger { background:#991b1b; color:#fff; }
+    .btn.sm { padding:4px 8px; font-size:11px; border-radius:6px; }
+    .msg { font-size:11.5px; padding:7px 10px; border-radius:8px; background:#090d18; border:1px solid rgba(255,255,255,0.1); color:#cbd5e1; }
+    .msg.ok { border-color:rgba(34,197,94,0.45); color:#86efac; }
+    .msg.err { border-color:rgba(239,68,68,0.45); color:#fca5a5; }
     .hidden { display:none !important; }
     .table-wrap { overflow-x:auto; }
-    table { width:100%; border-collapse:collapse; font-size:12.5px; }
-    th, td { text-align:left; padding:10px 10px; border-bottom:1px solid rgba(255,255,255,0.08); vertical-align:middle; }
-    th { color:#94a3b8; font-size:11px; text-transform:uppercase; letter-spacing:0.04em; }
-    .pill { display:inline-block; padding:3px 9px; border-radius:99px; font-size:11px; font-weight:700; white-space:nowrap; }
-    .pill.unused { background:rgba(56,189,248,0.15); color:#7dd3fc; border:1px solid rgba(56,189,248,0.35); }
-    .pill.locked { background:rgba(245,158,11,0.16); color:#fde68a; border:1px solid rgba(245,158,11,0.35); }
-    .pill.revoked { background:rgba(239,68,68,0.16); color:#fca5a5; border:1px solid rgba(239,68,68,0.35); }
-    .pill.ok { background:rgba(34,197,94,0.16); color:#86efac; border:1px solid rgba(34,197,94,0.38); }
-    .pill.prem { background:linear-gradient(135deg,rgba(245,158,11,0.22),rgba(236,72,153,0.2)); color:#fde68a; border:1px solid rgba(245,158,11,0.45); }
-    code.id-code { background:#151c2e; border:1px solid rgba(148,163,184,0.25); padding:3px 8px; border-radius:6px; font-family:ui-monospace,monospace; font-size:12px; color:#fbbf24; }
-    /* Accordion User Dropdown Cards */
-    .acc-list { display:flex; flex-direction:column; gap:10px; }
-    .user-acc-card { background:#090d18; border:1px solid rgba(148,163,184,0.18); border-radius:12px; overflow:hidden; }
-    .user-acc-hdr { width:100%; background:transparent; border:none; color:#f8fafc; padding:12px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; cursor:pointer; text-align:left; }
+    table { width:100%; border-collapse:collapse; font-size:12px; }
+    th, td { text-align:left; padding:7px 6px; border-bottom:1px solid rgba(255,255,255,0.07); vertical-align:middle; }
+    th { color:#64748b; font-size:10.5px; font-weight:700; white-space:nowrap; }
+    .pill { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:99px; font-size:10.5px; font-weight:700; white-space:nowrap; }
+    .pill.unused { background:rgba(56,189,248,0.14); color:#7dd3fc; border:1px solid rgba(56,189,248,0.32); }
+    .pill.locked { background:rgba(245,158,11,0.15); color:#fde68a; border:1px solid rgba(245,158,11,0.32); }
+    .pill.revoked { background:rgba(239,68,68,0.15); color:#fca5a5; border:1px solid rgba(239,68,68,0.32); }
+    .pill.ok { background:rgba(34,197,94,0.15); color:#86efac; border:1px solid rgba(34,197,94,0.35); }
+    .pill.prem { background:linear-gradient(135deg,rgba(245,158,11,0.2),rgba(236,72,153,0.18)); color:#fde68a; border:1px solid rgba(245,158,11,0.4); }
+    code.id-code { background:#131a2b; border:1px solid rgba(148,163,184,0.22); padding:2px 6px; border-radius:5px; font-family:ui-monospace,monospace; font-size:11px; color:#fbbf24; }
+    /* Compact Dropdown Menu */
+    .menu-wrap { position:relative; display:inline-block; }
+    .menu-pop { position:absolute; right:0; top:calc(100% + 5px); z-index:40; min-width:165px; background:#0b101d; border:1px solid rgba(148,163,184,0.25); border-radius:10px; padding:5px; box-shadow:0 12px 30px rgba(0,0,0,0.65); display:flex; flex-direction:column; gap:3px; }
+    .menu-item { width:100%; background:transparent; border:none; color:#e2e8f0; text-align:left; padding:7px 9px; border-radius:7px; font-size:12px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:7px; }
+    .menu-item:hover { background:rgba(255,255,255,0.07); }
+    .menu-item.danger { color:#fca5a5; }
+    /* Compact expandable drawers */
+    .drawer-box { background:#090d18; border:1px solid rgba(148,163,184,0.18); border-radius:9px; padding:9px; display:flex; flex-direction:column; gap:8px; }
+    .acc-list { display:flex; flex-direction:column; gap:6px; max-height:360px; overflow-y:auto; }
+    .user-acc-card { background:#090d18; border:1px solid rgba(148,163,184,0.16); border-radius:9px; overflow:hidden; }
+    .user-acc-hdr { width:100%; background:transparent; border:none; color:#f8fafc; padding:8px 10px; display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; text-align:left; }
     .user-acc-hdr:hover { background:rgba(255,255,255,0.03); }
-    .user-acc-left { display:flex; align-items:center; gap:9px; flex-wrap:wrap; min-width:0; }
-    .user-acc-right { display:flex; align-items:center; gap:9px; flex-shrink:0; font-size:12px; color:#cbd5e1; }
-    .user-acc-chev { font-size:12px; color:#94a3b8; transition:transform 0.15s ease; }
+    .user-acc-left { display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; }
+    .user-acc-right { display:flex; align-items:center; gap:6px; flex-shrink:0; font-size:11.5px; color:#94a3b8; }
+    .user-acc-chev { font-size:11px; color:#94a3b8; transition:transform 0.15s ease; }
     .user-acc-card.open .user-acc-chev { transform:rotate(180deg); color:#38bdf8; }
-    .user-acc-body { display:none; padding:14px; border-top:1px solid rgba(148,163,184,0.14); background:#0b101d; flex-direction:column; gap:12px; }
+    .user-acc-body { display:none; padding:10px; border-top:1px solid rgba(148,163,184,0.12); background:#0b101d; flex-direction:column; gap:8px; }
     .user-acc-card.open .user-acc-body { display:flex; }
-    .acc-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px; }
-    .acc-field { background:#090d18; border:1px solid rgba(148,163,184,0.15); border-radius:9px; padding:8px 10px; display:flex; flex-direction:column; gap:4px; }
-    .acc-lbl { font-size:10.5px; font-weight:700; color:#94a3b8; text-transform:uppercase; letter-spacing:0.03em; }
-    .acc-val { font-size:12.5px; font-weight:600; color:#f1f5f9; word-break:break-all; }
-    /* Key Pool Cards */
-    .key-card-list { display:flex; flex-direction:column; gap:8px; max-height:360px; overflow-y:auto; }
-    .key-pool-card { background:#090d18; border:1px solid rgba(148,163,184,0.2); border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:7px; }
-    .key-prog-track { width:100%; height:6px; background:#1e293b; border-radius:99px; overflow:hidden; }
-    .key-prog-fill { height:100%; background:linear-gradient(90deg,#38bdf8,#4ade80); transition:width 0.2s ease; }
+    .acc-grid { display:grid; grid-template-columns:1fr; gap:6px; }
+    .acc-field { background:#090d18; border:1px solid rgba(148,163,184,0.14); border-radius:7px; padding:6px 8px; display:flex; flex-direction:column; gap:3px; }
+    .acc-lbl { font-size:10px; font-weight:700; color:#64748b; text-transform:uppercase; }
+    .acc-val { font-size:11.5px; font-weight:600; color:#e2e8f0; word-break:break-all; }
+    .key-card-list { max-height:310px; overflow-y:auto; }
+    .key-prog-track { width:44px; height:4px; background:#1e293b; border-radius:99px; overflow:hidden; display:inline-block; vertical-align:middle; margin-left:4px; }
+    .key-prog-fill { height:100%; background:linear-gradient(90deg,#38bdf8,#4ade80); }
     .key-prog-fill.warn { background:linear-gradient(90deg,#f59e0b,#ef4444); }
+    .quick-row { display:flex; align-items:center; justify-content:space-between; font-size:12px; color:#cbd5e1; padding:4px 0; }
+    .disc-toggle { width:100%; background:transparent; border:none; color:#cbd5e1; font-size:12px; font-weight:700; display:flex; align-items:center; justify-content:space-between; cursor:pointer; padding:0; }
   </style>
 </head>
 <body>
   <header>
-    <div class="brand"><div class="logo">👑</div><span>Zuppo AI — Admin Panel</span></div>
+    <div class="brand">
+      <div class="logo">👑</div>
+      <span>Zuppo AI — Admin Panel</span>
+      <span class="ver-pill">Auto-Pool Active</span>
+    </div>
     <div class="row">
       <a class="btn sec sm" href="/">← Back to Studio</a>
       <button class="btn danger sm" id="adminLogoutBtn" type="button">Sign Out</button>
     </div>
   </header>
   <main class="wrap">
-    <div class="grid-2">
-      <section class="card">
-        <h2>➕ Generate User Pass (Name + Unique ID)</h2>
-        <p class="sub">1 ID = 1 Google Account forever. <strong>Free Plan</strong> = 2D Classic (5 downloads/day); <strong>Premium Plan</strong> = All Styles (10 downloads/day). Editing &amp; regenerating are free.</p>
-        <div class="row">
-          <input type="text" id="newUserName" placeholder="User full name (e.g. John Doe)" />
-        </div>
-        <div class="row">
-          <input type="text" id="newUserCode" placeholder="Unique ID (leave blank or click Generate ID)" />
-          <button class="btn sec" id="genCodeBtn" type="button">🎲 Generate ID</button>
-        </div>
-        <div class="row">
-          <label style="font-size:12px;color:#94a3b8;">Plan:
-            <select id="newPlanSelect" style="background:#090d18;color:#f8fafc;border:1px solid rgba(148,163,184,0.28);border-radius:8px;padding:7px 9px;font-size:12px;margin-left:4px;">
-              <option value="free" selected>Free (2D Classic • 5/day)</option>
-              <option value="premium">Premium (All Styles • 10/day)</option>
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-lbl">🎫 Total Active Passes</div>
+        <div class="kpi-val" id="kpiPassesVal">0 Passes</div>
+        <div class="kpi-sub" id="kpiPassesSub">0 Free • 0 Premium</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">🔑 Key Pool Status</div>
+        <div class="kpi-val" id="kpiKeysVal">0 Active Keys</div>
+        <div class="kpi-sub" id="kpiKeysSub">No keys configured</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">📈 API Usage Today</div>
+        <div class="kpi-val" id="kpiUsageVal">0 / 0 requests</div>
+        <div class="kpi-sub" id="kpiUsageSub">Auto-reset daily</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">⚡ Active Codes</div>
+        <div class="kpi-val" id="kpiCodesVal">0 / 0 Uses</div>
+        <div class="kpi-sub" id="kpiCodesSub">0 Active Codes</div>
+      </div>
+    </section>
+
+    <div class="bento-grid">
+      <!-- LEFT COLUMN -->
+      <div class="col-stack">
+        <section class="card">
+          <div class="card-hdr">
+            <h2>🎫 Generate User Pass</h2>
+          </div>
+          <div>
+            <span class="fld-lbl">Name</span>
+            <input type="text" id="newUserName" placeholder="John Doe" style="width:100%;" />
+          </div>
+          <div>
+            <span class="fld-lbl">Unique ID</span>
+            <div class="row">
+              <input type="text" id="newUserCode" placeholder="Auto or custom ID" />
+              <button class="btn sec sm" id="genCodeBtn" type="button">🎲 Generate ID</button>
+            </div>
+          </div>
+          <div class="row">
+            <div style="flex:1.4;min-width:120px;">
+              <span class="fld-lbl">Plan</span>
+              <select id="newPlanSelect" style="width:100%;">
+                <option value="free" selected>Free (2D • 5/day)</option>
+                <option value="premium">Premium (All • 10/day)</option>
+              </select>
+            </div>
+            <div style="flex:0.7;min-width:60px;">
+              <span class="fld-lbl">Limit</span>
+              <input type="number" id="newDailyLimit" value="5" min="1" max="500" style="width:100%;min-width:0;" />
+            </div>
+            <div style="flex:0.7;min-width:60px;">
+              <span class="fld-lbl">Days</span>
+              <input type="number" id="newValidityDays" value="30" min="1" max="3650" style="width:100%;min-width:0;" />
+            </div>
+          </div>
+          <button class="btn amber" id="createPassBtn" type="button" style="width:100%;padding:9px;">+ Create Pass</button>
+          <div class="msg hidden" id="createMsg"></div>
+        </section>
+
+        <section class="card">
+          <div class="card-hdr">
+            <h2>👥 Issued User Passes (<span id="passCount">0</span>)</h2>
+            <div class="row" style="gap:5px;">
+              <span class="pill unused" id="storageModePill">Auto-Vault</span>
+              <div class="menu-wrap">
+                <button class="btn sec sm" id="passesMenuBtn" type="button">⋮ Tools ▾</button>
+                <div class="menu-pop hidden" id="passesMenuPop">
+                  <button class="menu-item" id="refreshBtn" type="button">↻ Refresh</button>
+                  <button class="menu-item" id="exportVaultBtn" type="button">⬇ Backup JSON</button>
+                  <button class="menu-item" id="importVaultBtn" type="button">⬆ Restore JSON</button>
+                </div>
+              </div>
+              <input type="file" id="importVaultInput" accept=".json,application/json" style="display:none;" />
+            </div>
+          </div>
+          <input type="text" id="userSearchInput" placeholder="🔍 Search user passes..." style="width:100%;" />
+          <div class="acc-list" id="passesAccordionList"></div>
+        </section>
+      </div>
+
+      <!-- CENTER COLUMN -->
+      <div class="col-stack">
+        <section class="card">
+          <div class="card-hdr">
+            <div>
+              <h2>🔑 Multi-Provider Key Pool</h2>
+              <div id="gemStatusMsg" style="font-size:11.5px;color:#94a3b8;margin-top:2px;">Checking pool...</div>
+            </div>
+            <div class="row" style="gap:6px;">
+              <button class="btn sec sm" id="resetAllPoolStatsBtn" type="button">↻ Reset Stats</button>
+              <div class="menu-wrap">
+                <button class="btn sec sm" id="poolMenuBtn" type="button">⋮ ▾</button>
+                <div class="menu-pop hidden" id="poolMenuPop">
+                  <button class="menu-item danger" id="clearPoolKeyBtn" type="button">🗑 Clear Provider Keys</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="row">
+            <select id="poolProviderSelect" style="flex:1;min-width:190px;">
+              <option value="gemini">Google Gemini (Free Flash / Multimodal)</option>
+              <option value="groq">Groq — console.groq.com</option>
+              <option value="openrouter">OpenRouter — :free Models</option>
+              <option value="cerebras">Cerebras (Free Tier)</option>
+              <option value="mistral">Mistral (Free Tier)</option>
+              <option value="deepseek">DeepSeek (Paid)</option>
+              <option value="claude">Anthropic Claude (Paid)</option>
             </select>
-          </label>
-          <label style="font-size:12px;color:#94a3b8;">Downloads/Day:
-            <input type="number" id="newDailyLimit" value="5" min="1" max="500" style="width:72px;min-width:72px;margin-left:4px;" />
-          </label>
-          <label style="font-size:12px;color:#94a3b8;">Validity (days):
-            <input type="number" id="newValidityDays" value="30" min="1" max="3650" style="width:76px;min-width:76px;margin-left:4px;" />
-          </label>
-          <button class="btn amber" id="createPassBtn" type="button" style="margin-left:auto;">Create Pass</button>
-        </div>
-        <div class="msg hidden" id="createMsg"></div>
-      </section>
+            <button class="btn green" id="savePoolKeyBtn" type="button">+ Add Keys</button>
+            <label style="font-size:11.5px;color:#cbd5e1;display:inline-flex;align-items:center;gap:4px;">
+              <input type="checkbox" id="testModelsChk" checked style="min-width:auto;flex:0;" /> Test
+            </label>
+            <button class="btn sec" id="refreshModelsBtn" type="button">🔄 Refresh Models</button>
+          </div>
 
-      <section class="card">
-        <div class="row" style="justify-content:space-between;">
-          <h2>✦ Multi-Provider Key Pool (Auto-Shift on 429/Limit)</h2>
-          <button class="btn sec sm" id="resetAllPoolStatsBtn" type="button">↻ Reset Stats</button>
-        </div>
-        <p class="sub">User's own key runs first; on quota exhaustion or 429, jobs continue seamlessly on this Admin pool. <em>Tracked server-side against configured per-key limits; Google 429 quota responses automatically mark a key exhausted/cooling down.</em></p>
-        <div class="msg" id="gemStatusMsg">Checking pool status...</div>
-        <div class="row">
-          <select id="poolProviderSelect" style="background:#090d18;color:#f8fafc;border:1px solid rgba(148,163,184,0.28);border-radius:9px;padding:8px 10px;font-size:12.5px;">
-            <option value="gemini">Google Gemini (Free Flash / Multimodal)</option>
-            <option value="groq">Groq — console.groq.com (Active Free Models)</option>
-            <option value="openrouter">OpenRouter — openrouter.ai (Live :free Models)</option>
-            <option value="cerebras">Cerebras (Active Free Tier)</option>
-            <option value="mistral">Mistral (Active Free Tier)</option>
-            <option value="deepseek">DeepSeek Official (Paid API Key Required)</option>
-            <option value="claude">Anthropic Claude (Paid API Key Required)</option>
-          </select>
-          <button class="btn green" id="savePoolKeyBtn" type="button">+ Add Keys</button>
-          <button class="btn sec sm" id="refreshModelsBtn" type="button">🔄 Refresh Active Models</button>
-          <label style="font-size:11.5px;color:#cbd5e1;display:inline-flex;align-items:center;gap:4px;">
-            <input type="checkbox" id="testModelsChk" checked /> Test Model
-          </label>
-          <button class="btn danger sm" id="clearPoolKeyBtn" type="button">Clear Provider</button>
-        </div>
-        <p class="sub" style="margin:6px 0 4px;color:#fbbf24;">Note: <strong>Groq</strong> (<code>console.groq.com</code>, keys starting <code>gsk_</code>) is completely separate from xAI Grok (<code>api.x.ai</code>). Arena.ai is not used as a backend provider.</p>
-        <textarea id="serverPoolInput" rows="2" placeholder="Paste 1 or multiple API keys to add (existing keys stay preserved)..." style="width:100%;background:#090d18;border:1px solid rgba(148,163,184,0.28);color:#f8fafc;border-radius:9px;padding:8px 10px;font-size:12px;font-family:ui-monospace,monospace;"></textarea>
-        <div id="savedPoolKeysWrap" class="key-card-list"></div>
-        <div id="discoveredModelsWrap" style="margin-top:10px;padding:9px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.2);border-radius:9px;"></div>
-      </section>
+          <textarea id="serverPoolInput" rows="2" placeholder="+ Paste API key(s) here (comma/line separated)..." style="width:100%;font-family:ui-monospace,monospace;font-size:11.5px;"></textarea>
+
+          <div id="savedPoolKeysWrap" class="key-card-list"></div>
+
+          <div id="discoveredModelsWrap" style="padding:9px 10px;background:#090d18;border:1px solid rgba(148,163,184,0.16);border-radius:9px;"></div>
+        </section>
+      </div>
+
+      <!-- RIGHT COLUMN -->
+      <div class="col-stack">
+        <section class="card">
+          <div class="card-hdr">
+            <h2>💎 Premium Codes (<span id="premCodeCount">0</span>)</h2>
+            <button class="btn sec sm" id="toggleCodeOptsBtn" type="button">⚙ Options ▾</button>
+          </div>
+          <div class="row">
+            <div style="flex:0.8;min-width:65px;">
+              <span class="fld-lbl">Days</span>
+              <input type="number" id="premCodeDays" value="30" min="1" max="3650" style="width:100%;min-width:0;" />
+            </div>
+            <div style="flex:0.8;min-width:65px;">
+              <span class="fld-lbl">Max Uses</span>
+              <input type="number" id="premCodeMaxUses" value="1" min="1" max="500" style="width:100%;min-width:0;" />
+            </div>
+            <div style="align-self:flex-end;">
+              <button class="btn amber" id="createPremCodeBtn" type="button">+ Generate Code</button>
+            </div>
+          </div>
+          <div id="premCodeOptsBox" class="drawer-box hidden">
+            <input type="text" id="premCodeLabel" placeholder="Note (e.g. For John)" style="width:100%;" />
+            <input type="text" id="premCodeLockedEmail" placeholder="Lock email (blank = any Free user)" style="width:100%;" />
+            <input type="text" id="premCodeCustom" placeholder="Custom Code/PIN (blank = auto PRM-...)" style="width:100%;" />
+          </div>
+          <div class="table-wrap" style="max-height:290px;overflow-y:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Code / PIN</th>
+                  <th>Status</th>
+                  <th>Uses</th>
+                  <th>Valid</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="premCodesTbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-hdr">
+            <h2>⚙ Quick Status</h2>
+          </div>
+          <div class="quick-row">
+            <span>⇄ Auto-Shift on 429 / Limit</span>
+            <span class="pill ok">ON</span>
+          </div>
+          <div class="quick-row">
+            <span>↻ Daily Auto-Reset &amp; Refresh</span>
+            <span class="pill ok">ACTIVE</span>
+          </div>
+          <div class="quick-row">
+            <span>● Provider Health</span>
+            <span id="quickHealthVal" style="font-size:11.5px;font-weight:700;color:#86efac;">Checking...</span>
+          </div>
+        </section>
+      </div>
     </div>
-
-    <section class="card">
-      <div class="row" style="justify-content:space-between;">
-        <h2>💎 Premium Unlock Codes / PINs (<span id="premCodeCount">0</span>)</h2>
-      </div>
-      <p class="sub">Generate redeemable PIN/codes for Free users so they can unlock <strong>Premium Characters (10 downloads/day)</strong> inside the Studio popup.</p>
-      <div class="row">
-        <input type="text" id="premCodeLabel" placeholder="Optional note (e.g. For John)" style="min-width:140px;" />
-        <input type="text" id="premCodeLockedEmail" placeholder="Optional lock email (blank = any Free user)" style="min-width:180px;" />
-        <input type="text" id="premCodeCustom" placeholder="Code/PIN (blank = auto PRM-...)" style="max-width:170px;" />
-        <label style="font-size:12px;color:#94a3b8;">Days:
-          <input type="number" id="premCodeDays" value="30" min="1" max="3650" style="width:66px;min-width:66px;margin-left:3px;" />
-        </label>
-        <label style="font-size:12px;color:#94a3b8;">Max Uses:
-          <input type="number" id="premCodeMaxUses" value="1" min="1" max="500" style="width:66px;min-width:66px;margin-left:3px;" />
-        </label>
-        <button class="btn amber" id="createPremCodeBtn" type="button">Generate Premium Code</button>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Code / PIN</th>
-              <th>Note</th>
-              <th>Status</th>
-              <th>Uses</th>
-              <th>Redeemed By</th>
-              <th>Validity</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody id="premCodesTbody"></tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="row" style="justify-content:space-between;">
-        <h2>🔐 Issued User Passes (<span id="passCount">0</span>)</h2>
-        <div class="row">
-          <span class="pill unused" id="storageModePill">Checking storage...</span>
-          <button class="btn sec sm" id="exportVaultBtn" type="button">⬇ Backup JSON</button>
-          <button class="btn sec sm" id="importVaultBtn" type="button">⬆ Restore JSON</button>
-          <input type="file" id="importVaultInput" accept=".json,application/json" style="display:none;" />
-          <button class="btn sec sm" id="refreshBtn" type="button">↻ Refresh</button>
-        </div>
-      </div>
-      <div class="acc-list" id="passesAccordionList"></div>
-    </section>
   </main>
   <script>
     const $ = id => document.getElementById(id);
@@ -2321,12 +2422,43 @@ async def admin_page(request: Request):
 
     function showMsg(txt, cls) {
       const el = $('createMsg');
+      if (!el) return;
       el.textContent = txt;
       el.className = 'msg ' + (cls || '');
+      el.classList.remove('hidden');
+    }
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.menu-wrap')) {
+        document.querySelectorAll('.menu-pop').forEach(m => m.classList.add('hidden'));
+      }
+    });
+    if ($('passesMenuBtn')) {
+      $('passesMenuBtn').onclick = (e) => {
+        e.stopPropagation();
+        $('poolMenuPop')?.classList.add('hidden');
+        $('passesMenuPop')?.classList.toggle('hidden');
+      };
+    }
+    if ($('poolMenuBtn')) {
+      $('poolMenuBtn').onclick = (e) => {
+        e.stopPropagation();
+        $('passesMenuPop')?.classList.add('hidden');
+        $('poolMenuPop')?.classList.toggle('hidden');
+      };
+    }
+    if ($('toggleCodeOptsBtn')) {
+      $('toggleCodeOptsBtn').onclick = () => {
+        $('premCodeOptsBox')?.classList.toggle('hidden');
+      };
     }
 
     let latestPoolsRecords = {};
     let latestDiscoveredModels = {};
+    let latestPassesList = [];
+    let modelsExpanded = false;
+    const expandedKeyCaps = new Set();
+
     function renderDiscoveredModelsPanel() {
       const box = $('discoveredModelsWrap');
       if (!box) return;
@@ -2334,29 +2466,50 @@ async def admin_page(request: Request):
       const entry = latestDiscoveredModels[pid] || {};
       const models = entry.models || [];
       box.innerHTML = '';
-      const hdr = document.createElement('div');
-      hdr.style.cssText = 'font-size:11.5px;font-weight:700;color:#cbd5e1;margin-bottom:6px;display:flex;justify-content:space-between;';
-      hdr.innerHTML = `<span>Live Discovered Models (${pid.toUpperCase()})</span><span style="color:#64748b;font-weight:500;">${entry.updated_at ? 'Updated ' + entry.updated_at.slice(0, 16) : 'Click Refresh Active Models'}</span>`;
-      box.appendChild(hdr);
+
+      const hdrBtn = document.createElement('button');
+      hdrBtn.type = 'button';
+      hdrBtn.className = 'disc-toggle';
+      hdrBtn.innerHTML = `<span>💎 Live Discovered Models (${models.length})</span><span style="font-size:11px;color:#64748b;font-weight:500;">${modelsExpanded ? '▲ Less' : '▾ All'}</span>`;
+      hdrBtn.onclick = () => {
+        modelsExpanded = !modelsExpanded;
+        renderDiscoveredModelsPanel();
+      };
+      box.appendChild(hdrBtn);
+
       if (!models.length) {
         const empty = document.createElement('div');
-        empty.style.cssText = 'font-size:11px;color:#64748b;';
-        empty.textContent = 'No models cached yet — add an API key or click Refresh Active Models.';
+        empty.style.cssText = 'font-size:11px;color:#64748b;margin-top:6px;';
+        empty.textContent = 'No models cached yet — click Refresh Models.';
         box.appendChild(empty);
         return;
       }
+
       const chips = document.createElement('div');
-      chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
-      models.forEach(m => {
+      chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;margin-top:7px;';
+      const showCount = modelsExpanded ? models.length : Math.min(4, models.length);
+      models.slice(0, showCount).forEach(m => {
         const pill = document.createElement('span');
         const st = m.status || 'Active';
         const cls = (st.includes('Active')) ? 'ok' : (st.includes('Quota') || st.includes('Paid') ? 'locked' : 'revoked');
         pill.className = 'pill ' + cls;
-        pill.style.cssText = 'font-size:10.5px;padding:3px 7px;';
-        pill.textContent = `${m.id} • ${st}`;
-        if (m.error) pill.title = m.error;
+        pill.style.cssText = 'font-size:10.5px;padding:2px 7px;';
+        pill.textContent = m.id;
+        pill.title = `${m.id} • ${st}${m.error ? ' — ' + m.error : ''}`;
         chips.appendChild(pill);
       });
+      if (!modelsExpanded && models.length > 4) {
+        const moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.className = 'btn sec sm';
+        moreBtn.style.cssText = 'border-radius:99px;padding:2px 8px;font-size:10.5px;';
+        moreBtn.textContent = `+${models.length - 4} more`;
+        moreBtn.onclick = () => {
+          modelsExpanded = true;
+          renderDiscoveredModelsPanel();
+        };
+        chips.appendChild(moreBtn);
+      }
       box.appendChild(chips);
     }
 
@@ -2368,56 +2521,66 @@ async def admin_page(request: Request):
       const items = latestPoolsRecords[pid] || [];
       wrap.innerHTML = '';
       if (!items.length) {
-        wrap.innerHTML = '<span style="font-size:11.5px;color:#64748b;">No saved admin keys for ' + pid.toUpperCase() + '.</span>';
+        wrap.innerHTML = '<div style="font-size:11.5px;color:#64748b;padding:10px 0;">No keys for ' + pid.toUpperCase() + '.</div>';
         return;
       }
+
+      const tblWrap = document.createElement('div');
+      tblWrap.className = 'table-wrap';
+      const tbl = document.createElement('table');
+      tbl.innerHTML = '<thead><tr><th>Key</th><th>Today</th><th>RPM</th><th>Status</th><th>Actions</th></tr></thead>';
+      const tbody = document.createElement('tbody');
+
       items.forEach((item, idx) => {
-        const card = document.createElement('div');
-        card.className = 'key-pool-card';
+        const used = Number(item.usedToday || 0);
+        const lim = Math.max(1, Number(item.dailyLimit || 1500));
+        const pct = Math.min(100, Math.round((used / lim) * 100));
 
-        const top = document.createElement('div');
-        top.className = 'row';
-        top.style.justifyContent = 'space-between';
+        const tr = document.createElement('tr');
+        const tdKey = document.createElement('td');
+        tdKey.innerHTML = `<div style="display:flex;align-items:center;gap:5px;"><span style="font-size:11px;color:#94a3b8;font-weight:700;">#${item.priority || (idx + 1)}</span><code class="id-code">${item.maskedKey}${item.source === 'env' ? ' (ENV)' : ''}</code></div>`;
 
-        const left = document.createElement('div');
-        left.className = 'row';
-        left.style.gap = '6px';
-        const prioBadge = document.createElement('span');
-        prioBadge.className = 'pill unused';
-        prioBadge.textContent = `#${item.priority || (idx + 1)}`;
-        const maskCode = document.createElement('code');
-        maskCode.className = 'id-code';
-        maskCode.textContent = item.maskedKey + (item.source === 'env' ? ' (ENV)' : '');
+        const tdUse = document.createElement('td');
+        tdUse.style.whiteSpace = 'nowrap';
+        tdUse.innerHTML = `<span>${used}/${lim}</span><span class="key-prog-track"><span class="key-prog-fill${pct >= 85 ? ' warn' : ''}" style="display:block;width:${pct}%;"></span></span>`;
+
+        const tdRpm = document.createElement('td');
+        tdRpm.style.whiteSpace = 'nowrap';
+        tdRpm.textContent = `${item.usedThisMinute || 0}/${item.minuteLimit || 15}`;
+
+        const tdSt = document.createElement('td');
         const stPill = document.createElement('span');
         const stLow = (item.status || 'Active').toLowerCase();
         stPill.className = 'pill ' + (stLow === 'active' ? 'ok' : (stLow.includes('cooldown') ? 'locked' : 'revoked'));
         stPill.textContent = item.status || 'Active';
-        left.append(prioBadge, maskCode, stPill);
+        if (item.lastErrorSummary) stPill.title = item.lastErrorSummary;
+        tdSt.appendChild(stPill);
 
+        const tdAct = document.createElement('td');
         const acts = document.createElement('div');
         acts.className = 'row';
         acts.style.gap = '4px';
+        acts.style.flexWrap = 'nowrap';
 
         const testBtn = document.createElement('button');
-        testBtn.type = 'button'; testBtn.className = 'btn sec sm'; testBtn.textContent = 'Test Key';
+        testBtn.type = 'button'; testBtn.className = 'btn sec sm'; testBtn.textContent = 'Test';
         testBtn.onclick = async () => {
-          testBtn.disabled = true; testBtn.textContent = 'Testing...';
+          testBtn.disabled = true; testBtn.textContent = '...';
           try {
-            const tr = await api('/api/admin/key-pools/test', {
+            const trRes = await api('/api/admin/key-pools/test', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ provider: pid, key_id: item.id })
             });
-            showMsg('✓ ' + tr.message, 'ok');
+            showMsg('✓ ' + trRes.message, 'ok');
           } catch (e) {
             showMsg('✕ ' + e.message, 'err');
           } finally {
             await loadAll();
           }
         };
-        acts.appendChild(testBtn);
 
         const rstBtn = document.createElement('button');
-        rstBtn.type = 'button'; rstBtn.className = 'btn sec sm'; rstBtn.textContent = 'Reset Stats';
+        rstBtn.type = 'button'; rstBtn.className = 'btn sec sm'; rstBtn.textContent = 'Reset';
         rstBtn.onclick = async () => {
           await api('/api/admin/key-pools/reset-stats', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2425,106 +2588,127 @@ async def admin_page(request: Request):
           });
           await loadAll();
         };
-        acts.appendChild(rstBtn);
 
+        const capsBtn = document.createElement('button');
+        capsBtn.type = 'button'; capsBtn.className = 'btn sec sm'; capsBtn.textContent = '⚙ Caps';
+        capsBtn.onclick = () => {
+          if (expandedKeyCaps.has(item.id)) expandedKeyCaps.delete(item.id);
+          else expandedKeyCaps.add(item.id);
+          renderSavedPoolChips();
+        };
+
+        acts.append(testBtn, rstBtn, capsBtn);
         if (item.source !== 'env') {
-          const upBtn = document.createElement('button');
-          upBtn.type = 'button'; upBtn.className = 'btn sec sm'; upBtn.textContent = '↑';
-          upBtn.title = 'Move Up Priority';
-          upBtn.onclick = async () => {
-            await api('/api/admin/key-pools/reorder', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ provider: pid, key_id: item.id, direction: 'up' })
-            });
-            await loadAll();
-          };
-          const dnBtn = document.createElement('button');
-          dnBtn.type = 'button'; dnBtn.className = 'btn sec sm'; dnBtn.textContent = '↓';
-          dnBtn.title = 'Move Down Priority';
-          dnBtn.onclick = async () => {
-            await api('/api/admin/key-pools/reorder', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ provider: pid, key_id: item.id, direction: 'down' })
-            });
-            await loadAll();
-          };
           const rmBtn = document.createElement('button');
           rmBtn.type = 'button'; rmBtn.className = 'btn danger sm'; rmBtn.textContent = '🗑';
           rmBtn.title = 'Delete key';
           rmBtn.onclick = async () => {
-            if (!confirm('Manually remove key ' + item.maskedKey + ' from ' + pid.toUpperCase() + '?')) return;
+            if (!confirm('Remove key ' + item.maskedKey + '?')) return;
             await api('/api/admin/key-pools/remove', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ provider: pid, index: item.index })
             });
             await loadAll();
           };
-          acts.append(upBtn, dnBtn, rmBtn);
+          acts.appendChild(rmBtn);
         }
-        top.append(left, acts);
+        tdAct.appendChild(acts);
+        tr.append(tdKey, tdUse, tdRpm, tdSt, tdAct);
+        tbody.appendChild(tr);
 
-        const used = Number(item.usedToday || 0);
-        const lim = Math.max(1, Number(item.dailyLimit || 1500));
-        const rem = Math.max(0, Number(item.remainingToday ?? (lim - used)));
-        const pct = Math.min(100, Math.round((used / lim) * 100));
-
-        const progWrap = document.createElement('div');
-        progWrap.className = 'key-prog-track';
-        const progFill = document.createElement('div');
-        progFill.className = 'key-prog-fill' + (pct >= 85 ? ' warn' : '');
-        progFill.style.width = `${pct}%`;
-        progWrap.appendChild(progFill);
-
-        const statsRow = document.createElement('div');
-        statsRow.style.cssText = 'display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:11px;color:#94a3b8;';
-        statsRow.textContent = `Today: ${used} / ${lim} (Remaining: ${rem}) • RPM: ${item.usedThisMinute || 0}/${item.minuteLimit || 15} • Total: ${item.totalUsed || 0} • 429s: ${item.totalErrors429 || 0} • ~Tok: ${item.totalTokensEst || 0}`;
-
-        const editRow = document.createElement('div');
-        editRow.className = 'row';
-        editRow.style.gap = '6px';
-        const lblInp = document.createElement('input');
-        lblInp.type = 'text'; lblInp.value = item.label || `Key #${idx + 1}`; lblInp.placeholder = 'Label';
-        lblInp.style.cssText = 'min-width:95px;padding:4px 7px;font-size:11.5px;';
-        const rpdInp = document.createElement('input');
-        rpdInp.type = 'number'; rpdInp.value = lim; rpdInp.min = 1; rpdInp.title = 'Daily Limit (RPD)';
-        rpdInp.style.cssText = 'width:76px;min-width:76px;padding:4px 7px;font-size:11.5px;';
-        const rpmInp = document.createElement('input');
-        rpmInp.type = 'number'; rpmInp.value = item.minuteLimit || 15; rpmInp.min = 1; rpmInp.title = 'Minute Limit (RPM)';
-        rpmInp.style.cssText = 'width:64px;min-width:64px;padding:4px 7px;font-size:11.5px;';
-        const enChk = document.createElement('input');
-        enChk.type = 'checkbox'; enChk.checked = item.enabled !== false;
-        enChk.style.cssText = 'width:auto;min-width:auto;flex:0;';
-        const enLbl = document.createElement('label');
-        enLbl.style.cssText = 'font-size:11px;color:#cbd5e1;display:inline-flex;align-items:center;gap:4px;';
-        enLbl.append(enChk, document.createTextNode('Enabled'));
-        const saveMetaBtn = document.createElement('button');
-        saveMetaBtn.type = 'button'; saveMetaBtn.className = 'btn green sm'; saveMetaBtn.textContent = 'Save Caps';
-        saveMetaBtn.onclick = async () => {
-          await api('/api/admin/key-pools/meta', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              provider: pid,
-              key_id: item.id,
-              label: lblInp.value,
-              daily_limit: parseInt(rpdInp.value || '1500', 10),
-              minute_limit: parseInt(rpmInp.value || '15', 10),
-              enabled: enChk.checked
-            })
-          });
-          showMsg(`✓ Updated caps for ${item.maskedKey}`, 'ok');
-          await loadAll();
-        };
-        editRow.append(lblInp, rpdInp, rpmInp, enLbl, saveMetaBtn);
-
-        card.append(top, progWrap, statsRow, editRow);
-        if (item.lastErrorSummary) {
-          const errEl = document.createElement('div');
-          errEl.style.cssText = 'font-size:10.5px;color:#fca5a5;background:rgba(239,68,68,0.08);padding:4px 7px;border-radius:6px;';
-          errEl.textContent = 'Last Error: ' + item.lastErrorSummary;
-          card.appendChild(errEl);
+        if (expandedKeyCaps.has(item.id) || item.lastErrorSummary) {
+          if (expandedKeyCaps.has(item.id)) {
+            const trExp = document.createElement('tr');
+            const tdExp = document.createElement('td');
+            tdExp.colSpan = 5;
+            const box = document.createElement('div');
+            box.className = 'drawer-box';
+            const editRow = document.createElement('div');
+            editRow.className = 'row';
+            editRow.style.gap = '6px';
+            const lblInp = document.createElement('input');
+            lblInp.type = 'text'; lblInp.value = item.label || `Key #${idx + 1}`; lblInp.placeholder = 'Label';
+            lblInp.style.cssText = 'min-width:85px;padding:4px 7px;font-size:11.5px;';
+            const rpdInp = document.createElement('input');
+            rpdInp.type = 'number'; rpdInp.value = lim; rpdInp.min = 1; rpdInp.title = 'Daily Cap';
+            rpdInp.style.cssText = 'width:70px;min-width:70px;padding:4px 7px;font-size:11.5px;';
+            const rpmInp = document.createElement('input');
+            rpmInp.type = 'number'; rpmInp.value = item.minuteLimit || 15; rpmInp.min = 1; rpmInp.title = 'RPM Cap';
+            rpmInp.style.cssText = 'width:58px;min-width:58px;padding:4px 7px;font-size:11.5px;';
+            const enChk = document.createElement('input');
+            enChk.type = 'checkbox'; enChk.checked = item.enabled !== false;
+            enChk.style.cssText = 'width:auto;min-width:auto;flex:0;';
+            const enLbl = document.createElement('label');
+            enLbl.style.cssText = 'font-size:11px;color:#cbd5e1;display:inline-flex;align-items:center;gap:4px;';
+            enLbl.append(enChk, document.createTextNode('On'));
+            const saveMetaBtn = document.createElement('button');
+            saveMetaBtn.type = 'button'; saveMetaBtn.className = 'btn green sm'; saveMetaBtn.textContent = 'Save';
+            saveMetaBtn.onclick = async () => {
+              await api('/api/admin/key-pools/meta', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  provider: pid,
+                  key_id: item.id,
+                  label: lblInp.value,
+                  daily_limit: parseInt(rpdInp.value || '1500', 10),
+                  minute_limit: parseInt(rpmInp.value || '15', 10),
+                  enabled: enChk.checked
+                })
+              });
+              showMsg(`✓ Updated ${item.maskedKey}`, 'ok');
+              await loadAll();
+            };
+            editRow.append(lblInp, rpdInp, rpmInp, enLbl, saveMetaBtn);
+            if (item.source !== 'env') {
+              const upBtn = document.createElement('button');
+              upBtn.type = 'button'; upBtn.className = 'btn sec sm'; upBtn.textContent = '↑';
+              upBtn.onclick = async () => {
+                await api('/api/admin/key-pools/reorder', {
+                  method: 'POST', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ provider: pid, key_id: item.id, direction: 'up' })
+                });
+                await loadAll();
+              };
+              const dnBtn = document.createElement('button');
+              dnBtn.type = 'button'; dnBtn.className = 'btn sec sm'; dnBtn.textContent = '↓';
+              dnBtn.onclick = async () => {
+                await api('/api/admin/key-pools/reorder', {
+                  method: 'POST', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ provider: pid, key_id: item.id, direction: 'down' })
+                });
+                await loadAll();
+              };
+              editRow.append(upBtn, dnBtn);
+            }
+            box.appendChild(editRow);
+            const statTxt = document.createElement('div');
+            statTxt.style.cssText = 'font-size:10.5px;color:#64748b;';
+            statTxt.textContent = `Total: ${item.totalUsed || 0} • 429s: ${item.totalErrors429 || 0} • ~Tok: ${item.totalTokensEst || 0}`;
+            box.appendChild(statTxt);
+            if (item.lastErrorSummary) {
+              const errEl = document.createElement('div');
+              errEl.style.cssText = 'font-size:10.5px;color:#fca5a5;';
+              errEl.textContent = item.lastErrorSummary;
+              box.appendChild(errEl);
+            }
+            tdExp.appendChild(box);
+            trExp.appendChild(tdExp);
+            tbody.appendChild(trExp);
+          } else if (item.lastErrorSummary) {
+            const trErr = document.createElement('tr');
+            const tdErr = document.createElement('td');
+            tdErr.colSpan = 5;
+            tdErr.style.cssText = 'font-size:10.5px;color:#fca5a5;background:rgba(239,68,68,0.06);padding:4px 6px;';
+            tdErr.textContent = item.lastErrorSummary;
+            trErr.appendChild(tdErr);
+            tbody.appendChild(trErr);
+          }
         }
-        wrap.appendChild(card);
       });
+
+      tbl.appendChild(tbody);
+      tblWrap.appendChild(tbl);
+      wrap.appendChild(tblWrap);
     }
     $('poolProviderSelect').onchange = renderSavedPoolChips;
 
@@ -2574,17 +2758,22 @@ async def admin_page(request: Request):
       if (!tb) return;
       tb.innerHTML = '';
       if (!codes || !codes.length) {
-        tb.innerHTML = '<tr><td colspan="7" style="color:#64748b;text-align:center;padding:16px;">No Premium unlock codes generated yet.</td></tr>';
+        tb.innerHTML = '<tr><td colspan="5" style="color:#64748b;text-align:center;padding:12px;">No codes yet.</td></tr>';
         return;
       }
       codes.forEach(c => {
         const tr = document.createElement('tr');
+        const reds = c.redemptions || [];
+        const tip = [
+          c.label ? `Note: ${c.label}` : '',
+          c.locked_email ? `Locked: ${c.locked_email}` : '',
+          reds.length ? `Used by: ${reds.map(r => r.email).join(', ')}` : ''
+        ].filter(Boolean).join(' • ');
+        if (tip) tr.title = tip;
+
         const tdC = document.createElement('td');
         const codeEl = document.createElement('code'); codeEl.className = 'id-code'; codeEl.textContent = c.code;
         tdC.appendChild(codeEl);
-
-        const tdN = document.createElement('td');
-        tdN.textContent = c.label || (c.locked_email ? `Locked: ${c.locked_email}` : '—');
 
         const tdS = document.createElement('td');
         const stPill = document.createElement('span');
@@ -2594,39 +2783,41 @@ async def admin_page(request: Request):
         tdS.appendChild(stPill);
 
         const tdU = document.createElement('td');
-        tdU.textContent = `${c.used_count || 0} / ${c.max_uses || 1}`;
-
-        const tdR = document.createElement('td');
-        const reds = c.redemptions || [];
-        tdR.textContent = reds.length ? reds.map(r => `${r.email} (${(r.redeemed_at || '').slice(0, 16)})`).join(', ') : '—';
+        tdU.style.whiteSpace = 'nowrap';
+        tdU.textContent = `${c.used_count || 0}/${c.max_uses || 1}`;
 
         const tdV = document.createElement('td');
-        tdV.textContent = c.expires_at ? `${c.expires_at.slice(0, 10)} (${c.validity_days || 30}d)` : `${c.validity_days || 30}d`;
+        tdV.style.whiteSpace = 'nowrap';
+        tdV.textContent = `${c.validity_days || 30}d`;
 
         const tdA = document.createElement('td');
-        tdA.className = 'row';
+        const actRow = document.createElement('div');
+        actRow.className = 'row';
+        actRow.style.gap = '4px';
+        actRow.style.flexWrap = 'nowrap';
         const cp = document.createElement('button');
-        cp.type = 'button'; cp.className = 'btn sec sm'; cp.textContent = '📋 Copy';
+        cp.type = 'button'; cp.className = 'btn sec sm'; cp.textContent = '📋'; cp.title = 'Copy Code';
         cp.onclick = async () => {
           await navigator.clipboard.writeText(c.code);
-          showMsg(`Copied Premium Code: ${c.code}`, 'ok');
+          showMsg(`Copied: ${c.code}`, 'ok');
         };
         const rv = document.createElement('button');
-        rv.type = 'button'; rv.className = 'btn sm ' + (c.revoked ? 'green' : 'danger');
-        rv.textContent = c.revoked ? 'Activate' : 'Revoke';
+        rv.type = 'button'; rv.className = 'btn sm ' + (c.revoked ? 'green' : 'sec');
+        rv.textContent = c.revoked ? 'On' : 'Revoke';
         rv.onclick = async () => {
           await api(`/api/admin/premium-codes/${encodeURIComponent(c.code)}/revoke`, { method: 'POST' });
           await loadAll();
         };
         const dl = document.createElement('button');
-        dl.type = 'button'; dl.className = 'btn sec sm'; dl.textContent = '🗑';
+        dl.type = 'button'; dl.className = 'btn danger sm'; dl.textContent = '🗑'; dl.title = 'Delete Code';
         dl.onclick = async () => {
-          if (!confirm(`Delete Premium Code ${c.code}?`)) return;
+          if (!confirm(`Delete ${c.code}?`)) return;
           await api(`/api/admin/premium-codes/${encodeURIComponent(c.code)}`, { method: 'DELETE' });
           await loadAll();
         };
-        tdA.append(cp, rv, dl);
-        tr.append(tdC, tdN, tdS, tdU, tdR, tdV, tdA);
+        actRow.append(cp, rv, dl);
+        tdA.appendChild(actRow);
+        tr.append(tdC, tdS, tdU, tdV, tdA);
         tb.appendChild(tr);
       });
     }
@@ -2634,12 +2825,16 @@ async def admin_page(request: Request):
     function renderUsersAccordion(passes) {
       const list = $('passesAccordionList');
       if (!list) return;
+      const q = ($('userSearchInput')?.value || '').trim().toLowerCase();
+      const filtered = q
+        ? (passes || []).filter(p => `${p.name || ''} ${p.code || ''} ${p.bound_email || ''}`.toLowerCase().includes(q))
+        : (passes || []);
       list.innerHTML = '';
-      if (!passes.length) {
-        list.innerHTML = '<div style="color:#64748b;text-align:center;padding:24px;">No user passes have been generated yet.</div>';
+      if (!filtered.length) {
+        list.innerHTML = '<div style="color:#64748b;text-align:center;padding:16px;font-size:12px;">No matching user passes.</div>';
         return;
       }
-      passes.forEach(p => {
+      filtered.forEach(p => {
         const card = document.createElement('div');
         card.className = 'user-acc-card' + (expandedUsers.has(p.code) ? ' open' : '');
 
@@ -2824,19 +3019,65 @@ async def admin_page(request: Request):
       }
 
       syncVaultFromServer(data);
-      $('passCount').textContent = data.passes.length;
+      latestPassesList = data.passes || [];
+      $('passCount').textContent = latestPassesList.length;
       const pc = data.pool_counts || {};
       latestPoolsRecords = data.pool_key_records || data.pool_keys_masked || {};
       latestDiscoveredModels = data.discovered_models || {};
       renderSavedPoolChips();
-      const poolSummary = Object.entries(pc).filter(([,v]) => v > 0).map(([k,v]) => `${k.toUpperCase()}: ${v} key(s)`).join(' • ');
+      const poolSummary = Object.entries(pc).filter(([,v]) => v > 0).map(([k,v]) => `${k.toUpperCase()}: ${v}`).join(' • ');
       $('gemStatusMsg').textContent = poolSummary
-        ? `✓ Active Server Pool: ${poolSummary}`
-        : '⚠ No Server API Keys configured yet — add Gemini/Groq/OpenRouter keys below.';
-      $('gemStatusMsg').className = 'msg ' + (poolSummary ? 'ok' : 'err');
+        ? `Active Pool: ${poolSummary}`
+        : 'No Server API Keys configured';
+      $('gemStatusMsg').style.color = poolSummary ? '#86efac' : '#fca5a5';
 
-      renderPremiumCodes(data.premium_codes || []);
-      renderUsersAccordion(data.passes || []);
+      // Update Top KPI Strip & Quick Status
+      const freeCnt = latestPassesList.filter(p => (p.plan || 'free') !== 'premium').length;
+      const premCnt = latestPassesList.filter(p => (p.plan || 'free') === 'premium').length;
+      if ($('kpiPassesVal')) $('kpiPassesVal').textContent = `${latestPassesList.length} Passes`;
+      if ($('kpiPassesSub')) $('kpiPassesSub').textContent = `${freeCnt} Free • ${premCnt} Premium`;
+
+      let totalKeys = 0, activeKeys = 0, usedTodaySum = 0, capTodaySum = 0, errKeys = 0;
+      Object.values(latestPoolsRecords).forEach(arr => {
+        (arr || []).forEach(r => {
+          totalKeys++;
+          if ((r.status || '').toLowerCase() === 'active') activeKeys++;
+          else errKeys++;
+          usedTodaySum += Number(r.usedToday || 0);
+          capTodaySum += Number(r.dailyLimit || 1500);
+        });
+      });
+      if ($('kpiKeysVal')) $('kpiKeysVal').textContent = `${activeKeys} Active Keys`;
+      if ($('kpiKeysSub')) $('kpiKeysSub').textContent = poolSummary || `${totalKeys} total`;
+      if ($('kpiUsageVal')) $('kpiUsageVal').textContent = `${usedTodaySum} / ${capTodaySum} reqs`;
+      if ($('kpiUsageSub')) $('kpiUsageSub').textContent = `${errKeys} cooling/limited`;
+
+      const pCodes = data.premium_codes || [];
+      const actCodes = pCodes.filter(c => c.status === 'Active');
+      const usedUses = pCodes.reduce((a, c) => a + Number(c.used_count || 0), 0);
+      const maxUses = pCodes.reduce((a, c) => a + Number(c.max_uses || 1), 0);
+      if ($('kpiCodesVal')) $('kpiCodesVal').textContent = `${usedUses} / ${maxUses} Uses`;
+      if ($('kpiCodesSub')) $('kpiCodesSub').textContent = `${actCodes.length} Active Code(s)`;
+
+      if ($('quickHealthVal')) {
+        if (!totalKeys) {
+          $('quickHealthVal').textContent = 'No Keys';
+          $('quickHealthVal').style.color = '#fde68a';
+        } else if (activeKeys > 0) {
+          $('quickHealthVal').textContent = `${activeKeys}/${totalKeys} Keys Online`;
+          $('quickHealthVal').style.color = '#86efac';
+        } else {
+          $('quickHealthVal').textContent = 'All Keys Cooling';
+          $('quickHealthVal').style.color = '#fca5a5';
+        }
+      }
+
+      renderPremiumCodes(pCodes);
+      renderUsersAccordion(latestPassesList);
+    }
+
+    if ($('userSearchInput')) {
+      $('userSearchInput').oninput = () => renderUsersAccordion(latestPassesList);
     }
 
     $('newPlanSelect').onchange = () => {
@@ -2926,7 +3167,7 @@ async def admin_page(request: Request):
           showMsg('✕ Refresh failed: ' + e.message, 'err');
         } finally {
           $('refreshModelsBtn').disabled = false;
-          $('refreshModelsBtn').textContent = '🔄 Refresh Active Models';
+          $('refreshModelsBtn').textContent = '🔄 Refresh Models';
         }
       };
     }
