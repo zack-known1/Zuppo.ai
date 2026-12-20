@@ -2133,74 +2133,87 @@ async def admin_page(request: Request):
     .brand { display:flex; align-items:center; gap:10px; font-weight:800; font-size:15px; }
     .ver-pill { font-size:10.5px; font-weight:600; color:#94a3b8; background:#121828; border:1px solid rgba(148,163,184,0.2); padding:2px 8px; border-radius:99px; }
     .logo { width:32px; height:32px; border-radius:9px; background:linear-gradient(135deg,#f59e0b,#ea580c); display:grid; place-items:center; font-size:16px; }
-    .wrap { max-width:1380px; margin:16px auto; padding:0 16px 36px; display:flex; flex-direction:column; gap:14px; }
+    .wrap { max-width:1440px; margin:0 auto; padding:16px; display:flex; gap:16px; align-items:flex-start; }
+    .sidebar { width:228px; flex-shrink:0; background:#0d121f; border:1px solid rgba(255,255,255,0.09); border-radius:14px; padding:10px; display:flex; flex-direction:column; gap:4px; position:sticky; top:16px; }
+    .nav-btn { width:100%; background:transparent; border:1px solid transparent; color:#94a3b8; padding:10px 11px; border-radius:10px; font-size:13px; font-weight:700; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:8px; text-align:left; transition:all 0.14s ease; }
+    .nav-btn:hover { background:rgba(255,255,255,0.04); color:#f8fafc; }
+    .nav-btn.active { background:linear-gradient(135deg,rgba(245,158,11,0.16),rgba(37,99,235,0.14)); border-color:rgba(245,158,11,0.4); color:#f8fafc; }
+    .nav-cnt { font-size:10.5px; font-weight:700; background:#151d30; color:#cbd5e1; border:1px solid rgba(148,163,184,0.2); padding:1px 7px; border-radius:99px; }
+    .main-area { flex:1; min-width:0; display:flex; flex-direction:column; gap:14px; }
+    .tab-pane { display:none; flex-direction:column; gap:14px; }
+    .tab-pane.active { display:flex; }
     .kpi-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
-    .kpi-card { background:#0d121f; border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:12px 14px; display:flex; flex-direction:column; gap:4px; }
+    .kpi-card { background:#0d121f; border:1px solid rgba(255,255,255,0.1); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:4px; cursor:pointer; transition:border-color 0.15s ease; }
+    .kpi-card:hover { border-color:rgba(56,189,248,0.45); }
     .kpi-lbl { font-size:11px; color:#94a3b8; font-weight:600; display:flex; align-items:center; gap:6px; }
-    .kpi-val { font-size:14.5px; font-weight:800; color:#f8fafc; }
+    .kpi-val { font-size:15.5px; font-weight:800; color:#f8fafc; }
     .kpi-sub { font-size:11px; color:#64748b; }
-    .bento-grid { display:grid; grid-template-columns:320px minmax(430px,1fr) 320px; gap:14px; align-items:start; }
-    .col-stack { display:flex; flex-direction:column; gap:14px; min-width:0; }
-    @media (max-width:1120px) { .bento-grid { grid-template-columns:1fr; } .kpi-grid { grid-template-columns:repeat(2,1fr); } }
-    @media (max-width:600px) { .kpi-grid { grid-template-columns:1fr; } }
-    .card { background:#0e1320; border:1px solid rgba(255,255,255,0.1); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:10px; min-width:0; }
-    .card-hdr { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
-    h2 { margin:0; font-size:14px; font-weight:800; color:#f8fafc; display:flex; align-items:center; gap:6px; }
-    .fld-lbl { font-size:11px; color:#94a3b8; font-weight:600; margin-bottom:3px; display:block; }
-    .row { display:flex; gap:7px; flex-wrap:wrap; align-items:center; }
-    input, select, textarea { background:#090d18; border:1px solid rgba(148,163,184,0.24); color:#f8fafc; border-radius:8px; padding:7px 9px; font-size:12.5px; }
-    input { flex:1; min-width:110px; }
+    .overview-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+    @media (max-width:920px) {
+      .wrap { flex-direction:column; }
+      .sidebar { width:100%; position:static; flex-direction:row; overflow-x:auto; padding:8px; }
+      .nav-btn { width:auto; white-space:nowrap; }
+      .kpi-grid { grid-template-columns:repeat(2,1fr); }
+      .overview-grid { grid-template-columns:1fr; }
+    }
+    @media (max-width:560px) { .kpi-grid { grid-template-columns:1fr; } }
+    .card { background:#0e1320; border:1px solid rgba(255,255,255,0.1); border-radius:14px; padding:18px; display:flex; flex-direction:column; gap:12px; min-width:0; }
+    .card-hdr { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+    h2 { margin:0; font-size:15px; font-weight:800; color:#f8fafc; display:flex; align-items:center; gap:7px; }
+    .fld-lbl { font-size:11.5px; color:#94a3b8; font-weight:600; margin-bottom:4px; display:block; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+    input, select, textarea { background:#090d18; border:1px solid rgba(148,163,184,0.24); color:#f8fafc; border-radius:8px; padding:8px 10px; font-size:12.5px; }
+    input { flex:1; min-width:130px; }
     input:focus, select:focus, textarea:focus { outline:none; border-color:#38bdf8; }
-    .btn { background:#2563eb; border:none; color:#fff; font-size:12px; font-weight:700; padding:7px 12px; border-radius:8px; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:5px; white-space:nowrap; }
+    .btn { background:#2563eb; border:none; color:#fff; font-size:12px; font-weight:700; padding:8px 13px; border-radius:8px; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; }
     .btn:hover { filter:brightness(1.1); }
     .btn.sec { background:#182133; border:1px solid rgba(255,255,255,0.12); color:#e2e8f0; }
     .btn.amber { background:linear-gradient(135deg,#f59e0b,#ea580c); color:#090d16; font-weight:800; }
     .btn.green { background:#16a34a; color:#fff; }
     .btn.danger { background:#991b1b; color:#fff; }
-    .btn.sm { padding:4px 8px; font-size:11px; border-radius:6px; }
-    .msg { font-size:11.5px; padding:7px 10px; border-radius:8px; background:#090d18; border:1px solid rgba(255,255,255,0.1); color:#cbd5e1; }
-    .msg.ok { border-color:rgba(34,197,94,0.45); color:#86efac; }
-    .msg.err { border-color:rgba(239,68,68,0.45); color:#fca5a5; }
+    .btn.sm { padding:5px 9px; font-size:11.5px; border-radius:7px; }
+    .msg { font-size:12px; padding:9px 12px; border-radius:9px; background:#090d18; border:1px solid rgba(255,255,255,0.12); color:#cbd5e1; }
+    .msg.ok { border-color:rgba(34,197,94,0.45); color:#86efac; background:rgba(22,163,74,0.08); }
+    .msg.err { border-color:rgba(239,68,68,0.45); color:#fca5a5; background:rgba(239,68,68,0.08); }
     .hidden { display:none !important; }
     .table-wrap { overflow-x:auto; }
-    table { width:100%; border-collapse:collapse; font-size:12px; }
-    th, td { text-align:left; padding:7px 6px; border-bottom:1px solid rgba(255,255,255,0.07); vertical-align:middle; }
-    th { color:#64748b; font-size:10.5px; font-weight:700; white-space:nowrap; }
-    .pill { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:99px; font-size:10.5px; font-weight:700; white-space:nowrap; }
+    table { width:100%; border-collapse:collapse; font-size:12.5px; }
+    th, td { text-align:left; padding:9px 8px; border-bottom:1px solid rgba(255,255,255,0.07); vertical-align:middle; }
+    th { color:#64748b; font-size:11px; font-weight:700; white-space:nowrap; text-transform:uppercase; letter-spacing:0.03em; }
+    .pill { display:inline-flex; align-items:center; gap:4px; padding:2px 9px; border-radius:99px; font-size:11px; font-weight:700; white-space:nowrap; }
     .pill.unused { background:rgba(56,189,248,0.14); color:#7dd3fc; border:1px solid rgba(56,189,248,0.32); }
     .pill.locked { background:rgba(245,158,11,0.15); color:#fde68a; border:1px solid rgba(245,158,11,0.32); }
     .pill.revoked { background:rgba(239,68,68,0.15); color:#fca5a5; border:1px solid rgba(239,68,68,0.32); }
     .pill.ok { background:rgba(34,197,94,0.15); color:#86efac; border:1px solid rgba(34,197,94,0.35); }
     .pill.prem { background:linear-gradient(135deg,rgba(245,158,11,0.2),rgba(236,72,153,0.18)); color:#fde68a; border:1px solid rgba(245,158,11,0.4); }
-    code.id-code { background:#131a2b; border:1px solid rgba(148,163,184,0.22); padding:2px 6px; border-radius:5px; font-family:ui-monospace,monospace; font-size:11px; color:#fbbf24; }
-    /* Compact Dropdown Menu */
+    code.id-code { background:#131a2b; border:1px solid rgba(148,163,184,0.22); padding:3px 7px; border-radius:6px; font-family:ui-monospace,monospace; font-size:11.5px; color:#fbbf24; white-space:nowrap; }
     .menu-wrap { position:relative; display:inline-block; }
-    .menu-pop { position:absolute; right:0; top:calc(100% + 5px); z-index:40; min-width:165px; background:#0b101d; border:1px solid rgba(148,163,184,0.25); border-radius:10px; padding:5px; box-shadow:0 12px 30px rgba(0,0,0,0.65); display:flex; flex-direction:column; gap:3px; }
+    .menu-pop { position:absolute; right:0; top:calc(100% + 5px); z-index:40; min-width:170px; background:#0b101d; border:1px solid rgba(148,163,184,0.25); border-radius:10px; padding:5px; box-shadow:0 12px 30px rgba(0,0,0,0.65); display:flex; flex-direction:column; gap:3px; }
     .menu-item { width:100%; background:transparent; border:none; color:#e2e8f0; text-align:left; padding:7px 9px; border-radius:7px; font-size:12px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:7px; }
     .menu-item:hover { background:rgba(255,255,255,0.07); }
     .menu-item.danger { color:#fca5a5; }
-    /* Compact expandable drawers */
-    .drawer-box { background:#090d18; border:1px solid rgba(148,163,184,0.18); border-radius:9px; padding:9px; display:flex; flex-direction:column; gap:8px; }
-    .acc-list { display:flex; flex-direction:column; gap:6px; max-height:360px; overflow-y:auto; }
-    .user-acc-card { background:#090d18; border:1px solid rgba(148,163,184,0.16); border-radius:9px; overflow:hidden; }
-    .user-acc-hdr { width:100%; background:transparent; border:none; color:#f8fafc; padding:8px 10px; display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; text-align:left; }
+    .drawer-box { background:#090d18; border:1px solid rgba(148,163,184,0.18); border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:8px; }
+    .acc-list { display:flex; flex-direction:column; gap:8px; }
+    .user-acc-card { background:#090d18; border:1px solid rgba(148,163,184,0.16); border-radius:11px; overflow:hidden; }
+    .user-acc-hdr { width:100%; background:transparent; border:none; color:#f8fafc; padding:11px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; cursor:pointer; text-align:left; }
     .user-acc-hdr:hover { background:rgba(255,255,255,0.03); }
-    .user-acc-left { display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; }
-    .user-acc-right { display:flex; align-items:center; gap:6px; flex-shrink:0; font-size:11.5px; color:#94a3b8; }
-    .user-acc-chev { font-size:11px; color:#94a3b8; transition:transform 0.15s ease; }
+    .user-acc-left { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0; }
+    .user-acc-right { display:flex; align-items:center; gap:10px; flex-shrink:0; font-size:12px; color:#94a3b8; }
+    .user-acc-chev { font-size:12px; color:#94a3b8; transition:transform 0.15s ease; }
     .user-acc-card.open .user-acc-chev { transform:rotate(180deg); color:#38bdf8; }
-    .user-acc-body { display:none; padding:10px; border-top:1px solid rgba(148,163,184,0.12); background:#0b101d; flex-direction:column; gap:8px; }
+    .user-acc-body { display:none; padding:14px; border-top:1px solid rgba(148,163,184,0.12); background:#0b101d; flex-direction:column; gap:12px; }
     .user-acc-card.open .user-acc-body { display:flex; }
-    .acc-grid { display:grid; grid-template-columns:1fr; gap:6px; }
-    .acc-field { background:#090d18; border:1px solid rgba(148,163,184,0.14); border-radius:7px; padding:6px 8px; display:flex; flex-direction:column; gap:3px; }
-    .acc-lbl { font-size:10px; font-weight:700; color:#64748b; text-transform:uppercase; }
-    .acc-val { font-size:11.5px; font-weight:600; color:#e2e8f0; word-break:break-all; }
-    .key-card-list { max-height:310px; overflow-y:auto; }
-    .key-prog-track { width:44px; height:4px; background:#1e293b; border-radius:99px; overflow:hidden; display:inline-block; vertical-align:middle; margin-left:4px; }
+    .acc-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:10px; }
+    .acc-field { background:#090d18; border:1px solid rgba(148,163,184,0.14); border-radius:8px; padding:8px 10px; display:flex; flex-direction:column; gap:4px; }
+    .acc-lbl { font-size:10.5px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.03em; }
+    .acc-val { font-size:12px; font-weight:600; color:#e2e8f0; word-break:break-word; }
+    .key-card-list { width:100%; }
+    .key-prog-track { width:56px; height:5px; background:#1e293b; border-radius:99px; overflow:hidden; display:inline-block; vertical-align:middle; margin-left:6px; }
     .key-prog-fill { height:100%; background:linear-gradient(90deg,#38bdf8,#4ade80); }
     .key-prog-fill.warn { background:linear-gradient(90deg,#f59e0b,#ef4444); }
-    .quick-row { display:flex; align-items:center; justify-content:space-between; font-size:12px; color:#cbd5e1; padding:4px 0; }
-    .disc-toggle { width:100%; background:transparent; border:none; color:#cbd5e1; font-size:12px; font-weight:700; display:flex; align-items:center; justify-content:space-between; cursor:pointer; padding:0; }
+    .quick-row { display:flex; align-items:center; justify-content:space-between; font-size:12.5px; color:#cbd5e1; padding:6px 0; border-bottom:1px solid rgba(255,255,255,0.05); }
+    .quick-row:last-child { border-bottom:none; }
+    .disc-toggle { width:100%; background:transparent; border:none; color:#cbd5e1; font-size:12.5px; font-weight:700; display:flex; align-items:center; justify-content:space-between; cursor:pointer; padding:0; }
   </style>
 </head>
 <body>
@@ -2215,73 +2228,164 @@ async def admin_page(request: Request):
       <button class="btn danger sm" id="adminLogoutBtn" type="button">Sign Out</button>
     </div>
   </header>
-  <main class="wrap">
-    <section class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-lbl">🎫 Total Active Passes</div>
-        <div class="kpi-val" id="kpiPassesVal">0 Passes</div>
-        <div class="kpi-sub" id="kpiPassesSub">0 Free • 0 Premium</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-lbl">🔑 Key Pool Status</div>
-        <div class="kpi-val" id="kpiKeysVal">0 Active Keys</div>
-        <div class="kpi-sub" id="kpiKeysSub">No keys configured</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-lbl">📈 API Usage Today</div>
-        <div class="kpi-val" id="kpiUsageVal">0 / 0 requests</div>
-        <div class="kpi-sub" id="kpiUsageSub">Auto-reset daily</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-lbl">⚡ Active Codes</div>
-        <div class="kpi-val" id="kpiCodesVal">0 / 0 Uses</div>
-        <div class="kpi-sub" id="kpiCodesSub">0 Active Codes</div>
-      </div>
-    </section>
+  <div class="wrap">
+    <aside class="sidebar" id="adminSidebar">
+      <button class="nav-btn active" type="button" data-tab="overview"><span>📊 Overview</span></button>
+      <button class="nav-btn" type="button" data-tab="keys"><span>🔑 API Keys</span><span class="nav-cnt" id="navKeysCount">0</span></button>
+      <button class="nav-btn" type="button" data-tab="add-user"><span>🎫 Add User</span></button>
+      <button class="nav-btn" type="button" data-tab="users"><span>👥 Users</span><span class="nav-cnt" id="navUsersCount">0</span></button>
+      <button class="nav-btn" type="button" data-tab="codes"><span>💎 Codes</span><span class="nav-cnt" id="navCodesCount">0</span></button>
+    </aside>
 
-    <div class="bento-grid">
-      <!-- LEFT COLUMN -->
-      <div class="col-stack">
+    <main class="main-area">
+      <div class="msg hidden" id="createMsg"></div>
+
+      <!-- TAB: OVERVIEW -->
+      <div class="tab-pane active" id="tab-overview">
+        <section class="kpi-grid">
+          <div class="kpi-card" data-jump="users">
+            <div class="kpi-lbl">🎫 Total Active Passes</div>
+            <div class="kpi-val" id="kpiPassesVal">0 Passes</div>
+            <div class="kpi-sub" id="kpiPassesSub">0 Free • 0 Premium</div>
+          </div>
+          <div class="kpi-card" data-jump="keys">
+            <div class="kpi-lbl">🔑 Key Pool Status</div>
+            <div class="kpi-val" id="kpiKeysVal">0 Active Keys</div>
+            <div class="kpi-sub" id="kpiKeysSub">No keys configured</div>
+          </div>
+          <div class="kpi-card" data-jump="keys">
+            <div class="kpi-lbl">📈 API Usage Today</div>
+            <div class="kpi-val" id="kpiUsageVal">0 / 0 requests</div>
+            <div class="kpi-sub" id="kpiUsageSub">Auto-reset daily</div>
+          </div>
+          <div class="kpi-card" data-jump="codes">
+            <div class="kpi-lbl">⚡ Active Codes</div>
+            <div class="kpi-val" id="kpiCodesVal">0 / 0 Uses</div>
+            <div class="kpi-sub" id="kpiCodesSub">0 Active Codes</div>
+          </div>
+        </section>
+
+        <div class="overview-grid">
+          <section class="card">
+            <div class="card-hdr">
+              <h2>⚙ System Status</h2>
+            </div>
+            <div class="quick-row">
+              <span>⇄ Auto-Shift on 429 / Limit</span>
+              <span class="pill ok">ON</span>
+            </div>
+            <div class="quick-row">
+              <span>↻ Daily Auto-Reset &amp; Refresh</span>
+              <span class="pill ok">ACTIVE</span>
+            </div>
+            <div class="quick-row">
+              <span>● Provider Health</span>
+              <span id="quickHealthVal" style="font-size:12px;font-weight:700;color:#86efac;">Checking...</span>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-hdr">
+              <h2>⚡ Quick Actions</h2>
+            </div>
+            <div class="row">
+              <button class="btn green" type="button" data-jump="keys">🔑 Manage API Keys</button>
+              <button class="btn amber" type="button" data-jump="add-user">🎫 Add New User</button>
+              <button class="btn sec" type="button" data-jump="users">👥 View Users</button>
+              <button class="btn sec" type="button" data-jump="codes">💎 Generate Code</button>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- TAB: API KEYS -->
+      <div class="tab-pane" id="tab-keys">
         <section class="card">
+          <div class="card-hdr">
+            <div>
+              <h2>🔑 Multi-Provider Key Pool</h2>
+              <div id="gemStatusMsg" style="font-size:12px;color:#94a3b8;margin-top:2px;">Checking pool...</div>
+            </div>
+            <div class="row" style="gap:6px;">
+              <button class="btn sec sm" id="resetAllPoolStatsBtn" type="button">↻ Reset Stats</button>
+              <div class="menu-wrap">
+                <button class="btn sec sm" id="poolMenuBtn" type="button">⋮ Options ▾</button>
+                <div class="menu-pop hidden" id="poolMenuPop">
+                  <button class="menu-item danger" id="clearPoolKeyBtn" type="button">🗑 Clear Provider Keys</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="row">
+            <select id="poolProviderSelect" style="flex:1;min-width:220px;">
+              <option value="gemini">Google Gemini (Free Flash / Multimodal)</option>
+              <option value="groq">Groq — console.groq.com</option>
+              <option value="openrouter">OpenRouter — :free Models</option>
+              <option value="cerebras">Cerebras (Free Tier)</option>
+              <option value="mistral">Mistral (Free Tier)</option>
+              <option value="deepseek">DeepSeek (Paid)</option>
+              <option value="claude">Anthropic Claude (Paid)</option>
+            </select>
+            <button class="btn green" id="savePoolKeyBtn" type="button">+ Add Keys</button>
+            <label style="font-size:12px;color:#cbd5e1;display:inline-flex;align-items:center;gap:5px;">
+              <input type="checkbox" id="testModelsChk" checked style="min-width:auto;flex:0;" /> Test Model
+            </label>
+            <button class="btn sec" id="refreshModelsBtn" type="button">🔄 Refresh Models</button>
+          </div>
+
+          <textarea id="serverPoolInput" rows="2" placeholder="+ Paste API key(s) here (comma/line separated)..." style="width:100%;font-family:ui-monospace,monospace;font-size:12px;"></textarea>
+
+          <div id="savedPoolKeysWrap" class="key-card-list"></div>
+
+          <div id="discoveredModelsWrap" style="padding:10px 12px;background:#090d18;border:1px solid rgba(148,163,184,0.16);border-radius:10px;"></div>
+        </section>
+      </div>
+
+      <!-- TAB: ADD USER -->
+      <div class="tab-pane" id="tab-add-user">
+        <section class="card" style="max-width:680px;">
           <div class="card-hdr">
             <h2>🎫 Generate User Pass</h2>
           </div>
           <div>
-            <span class="fld-lbl">Name</span>
+            <span class="fld-lbl">Full Name</span>
             <input type="text" id="newUserName" placeholder="John Doe" style="width:100%;" />
           </div>
           <div>
-            <span class="fld-lbl">Unique ID</span>
+            <span class="fld-lbl">Unique Pass ID</span>
             <div class="row">
-              <input type="text" id="newUserCode" placeholder="Auto or custom ID" />
-              <button class="btn sec sm" id="genCodeBtn" type="button">🎲 Generate ID</button>
+              <input type="text" id="newUserCode" placeholder="Leave blank or click Generate ID" />
+              <button class="btn sec" id="genCodeBtn" type="button">🎲 Generate ID</button>
             </div>
           </div>
           <div class="row">
-            <div style="flex:1.4;min-width:120px;">
+            <div style="flex:1.5;min-width:170px;">
               <span class="fld-lbl">Plan</span>
               <select id="newPlanSelect" style="width:100%;">
-                <option value="free" selected>Free (2D • 5/day)</option>
-                <option value="premium">Premium (All • 10/day)</option>
+                <option value="free" selected>Free (2D Classic • 5/day)</option>
+                <option value="premium">Premium (All Styles • 10/day)</option>
               </select>
             </div>
-            <div style="flex:0.7;min-width:60px;">
-              <span class="fld-lbl">Limit</span>
+            <div style="flex:0.8;min-width:85px;">
+              <span class="fld-lbl">Downloads/Day</span>
               <input type="number" id="newDailyLimit" value="5" min="1" max="500" style="width:100%;min-width:0;" />
             </div>
-            <div style="flex:0.7;min-width:60px;">
-              <span class="fld-lbl">Days</span>
+            <div style="flex:0.8;min-width:85px;">
+              <span class="fld-lbl">Validity (Days)</span>
               <input type="number" id="newValidityDays" value="30" min="1" max="3650" style="width:100%;min-width:0;" />
             </div>
           </div>
-          <button class="btn amber" id="createPassBtn" type="button" style="width:100%;padding:9px;">+ Create Pass</button>
-          <div class="msg hidden" id="createMsg"></div>
+          <button class="btn amber" id="createPassBtn" type="button" style="padding:10px 16px;">+ Create Pass</button>
         </section>
+      </div>
 
+      <!-- TAB: ISSUED USERS -->
+      <div class="tab-pane" id="tab-users">
         <section class="card">
           <div class="card-hdr">
             <h2>👥 Issued User Passes (<span id="passCount">0</span>)</h2>
-            <div class="row" style="gap:5px;">
+            <div class="row" style="gap:6px;">
               <span class="pill unused" id="storageModePill">Auto-Vault</span>
               <div class="menu-wrap">
                 <button class="btn sec sm" id="passesMenuBtn" type="button">⋮ Tools ▾</button>
@@ -2294,68 +2398,24 @@ async def admin_page(request: Request):
               <input type="file" id="importVaultInput" accept=".json,application/json" style="display:none;" />
             </div>
           </div>
-          <input type="text" id="userSearchInput" placeholder="🔍 Search user passes..." style="width:100%;" />
+          <input type="text" id="userSearchInput" placeholder="🔍 Search by name, pass ID, or email..." style="width:100%;" />
           <div class="acc-list" id="passesAccordionList"></div>
         </section>
       </div>
 
-      <!-- CENTER COLUMN -->
-      <div class="col-stack">
+      <!-- TAB: PREMIUM CODES -->
+      <div class="tab-pane" id="tab-codes">
         <section class="card">
           <div class="card-hdr">
-            <div>
-              <h2>🔑 Multi-Provider Key Pool</h2>
-              <div id="gemStatusMsg" style="font-size:11.5px;color:#94a3b8;margin-top:2px;">Checking pool...</div>
-            </div>
-            <div class="row" style="gap:6px;">
-              <button class="btn sec sm" id="resetAllPoolStatsBtn" type="button">↻ Reset Stats</button>
-              <div class="menu-wrap">
-                <button class="btn sec sm" id="poolMenuBtn" type="button">⋮ ▾</button>
-                <div class="menu-pop hidden" id="poolMenuPop">
-                  <button class="menu-item danger" id="clearPoolKeyBtn" type="button">🗑 Clear Provider Keys</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="row">
-            <select id="poolProviderSelect" style="flex:1;min-width:190px;">
-              <option value="gemini">Google Gemini (Free Flash / Multimodal)</option>
-              <option value="groq">Groq — console.groq.com</option>
-              <option value="openrouter">OpenRouter — :free Models</option>
-              <option value="cerebras">Cerebras (Free Tier)</option>
-              <option value="mistral">Mistral (Free Tier)</option>
-              <option value="deepseek">DeepSeek (Paid)</option>
-              <option value="claude">Anthropic Claude (Paid)</option>
-            </select>
-            <button class="btn green" id="savePoolKeyBtn" type="button">+ Add Keys</button>
-            <label style="font-size:11.5px;color:#cbd5e1;display:inline-flex;align-items:center;gap:4px;">
-              <input type="checkbox" id="testModelsChk" checked style="min-width:auto;flex:0;" /> Test
-            </label>
-            <button class="btn sec" id="refreshModelsBtn" type="button">🔄 Refresh Models</button>
-          </div>
-
-          <textarea id="serverPoolInput" rows="2" placeholder="+ Paste API key(s) here (comma/line separated)..." style="width:100%;font-family:ui-monospace,monospace;font-size:11.5px;"></textarea>
-
-          <div id="savedPoolKeysWrap" class="key-card-list"></div>
-
-          <div id="discoveredModelsWrap" style="padding:9px 10px;background:#090d18;border:1px solid rgba(148,163,184,0.16);border-radius:9px;"></div>
-        </section>
-      </div>
-
-      <!-- RIGHT COLUMN -->
-      <div class="col-stack">
-        <section class="card">
-          <div class="card-hdr">
-            <h2>💎 Premium Codes (<span id="premCodeCount">0</span>)</h2>
-            <button class="btn sec sm" id="toggleCodeOptsBtn" type="button">⚙ Options ▾</button>
+            <h2>💎 Premium Unlock Codes (<span id="premCodeCount">0</span>)</h2>
+            <button class="btn sec sm" id="toggleCodeOptsBtn" type="button">⚙ Extra Options ▾</button>
           </div>
           <div class="row">
-            <div style="flex:0.8;min-width:65px;">
+            <div style="flex:0.8;min-width:85px;max-width:130px;">
               <span class="fld-lbl">Days</span>
               <input type="number" id="premCodeDays" value="30" min="1" max="3650" style="width:100%;min-width:0;" />
             </div>
-            <div style="flex:0.8;min-width:65px;">
+            <div style="flex:0.8;min-width:85px;max-width:130px;">
               <span class="fld-lbl">Max Uses</span>
               <input type="number" id="premCodeMaxUses" value="1" min="1" max="500" style="width:100%;min-width:0;" />
             </div>
@@ -2364,18 +2424,22 @@ async def admin_page(request: Request):
             </div>
           </div>
           <div id="premCodeOptsBox" class="drawer-box hidden">
-            <input type="text" id="premCodeLabel" placeholder="Note (e.g. For John)" style="width:100%;" />
-            <input type="text" id="premCodeLockedEmail" placeholder="Lock email (blank = any Free user)" style="width:100%;" />
-            <input type="text" id="premCodeCustom" placeholder="Custom Code/PIN (blank = auto PRM-...)" style="width:100%;" />
+            <div class="row">
+              <input type="text" id="premCodeLabel" placeholder="Note (e.g. For John)" />
+              <input type="text" id="premCodeLockedEmail" placeholder="Lock email (blank = any Free user)" />
+              <input type="text" id="premCodeCustom" placeholder="Custom Code/PIN (blank = auto PRM-...)" />
+            </div>
           </div>
-          <div class="table-wrap" style="max-height:290px;overflow-y:auto;">
+          <div class="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>Code / PIN</th>
+                  <th>Note</th>
                   <th>Status</th>
                   <th>Uses</th>
-                  <th>Valid</th>
+                  <th>Redeemed By</th>
+                  <th>Validity</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -2383,27 +2447,9 @@ async def admin_page(request: Request):
             </table>
           </div>
         </section>
-
-        <section class="card">
-          <div class="card-hdr">
-            <h2>⚙ Quick Status</h2>
-          </div>
-          <div class="quick-row">
-            <span>⇄ Auto-Shift on 429 / Limit</span>
-            <span class="pill ok">ON</span>
-          </div>
-          <div class="quick-row">
-            <span>↻ Daily Auto-Reset &amp; Refresh</span>
-            <span class="pill ok">ACTIVE</span>
-          </div>
-          <div class="quick-row">
-            <span>● Provider Health</span>
-            <span id="quickHealthVal" style="font-size:11.5px;font-weight:700;color:#86efac;">Checking...</span>
-          </div>
-        </section>
       </div>
-    </div>
-  </main>
+    </main>
+  </div>
   <script>
     const $ = id => document.getElementById(id);
     async function api(url, opts = {}) {
@@ -2420,12 +2466,35 @@ async def admin_page(request: Request):
     }
     $('genCodeBtn').onclick = () => { $('newUserCode').value = randCode(); };
 
+    function switchTab(tabId) {
+      document.querySelectorAll('.nav-btn[data-tab]').forEach(b => {
+        b.classList.toggle('active', b.dataset.tab === tabId);
+      });
+      document.querySelectorAll('.tab-pane').forEach(p => {
+        p.classList.toggle('active', p.id === `tab-${tabId}`);
+      });
+      try { localStorage.setItem('zuppo_admin_tab', tabId); } catch {}
+    }
+    document.querySelectorAll('.nav-btn[data-tab]').forEach(btn => {
+      btn.onclick = () => switchTab(btn.dataset.tab);
+    });
+    document.querySelectorAll('[data-jump]').forEach(el => {
+      el.onclick = () => switchTab(el.dataset.jump);
+    });
+    try {
+      const savedTab = localStorage.getItem('zuppo_admin_tab');
+      if (savedTab && document.getElementById(`tab-${savedTab}`)) switchTab(savedTab);
+    } catch {}
+
+    let msgTimer = null;
     function showMsg(txt, cls) {
       const el = $('createMsg');
       if (!el) return;
       el.textContent = txt;
       el.className = 'msg ' + (cls || '');
       el.classList.remove('hidden');
+      if (msgTimer) clearTimeout(msgTimer);
+      msgTimer = setTimeout(() => el.classList.add('hidden'), 8000);
     }
 
     document.addEventListener('click', (e) => {
@@ -2755,25 +2824,21 @@ async def admin_page(request: Request):
     function renderPremiumCodes(codes) {
       const tb = $('premCodesTbody');
       $('premCodeCount').textContent = String((codes || []).length);
+      if ($('navCodesCount')) $('navCodesCount').textContent = String((codes || []).length);
       if (!tb) return;
       tb.innerHTML = '';
       if (!codes || !codes.length) {
-        tb.innerHTML = '<tr><td colspan="5" style="color:#64748b;text-align:center;padding:12px;">No codes yet.</td></tr>';
+        tb.innerHTML = '<tr><td colspan="7" style="color:#64748b;text-align:center;padding:18px;">No Premium unlock codes generated yet.</td></tr>';
         return;
       }
       codes.forEach(c => {
         const tr = document.createElement('tr');
-        const reds = c.redemptions || [];
-        const tip = [
-          c.label ? `Note: ${c.label}` : '',
-          c.locked_email ? `Locked: ${c.locked_email}` : '',
-          reds.length ? `Used by: ${reds.map(r => r.email).join(', ')}` : ''
-        ].filter(Boolean).join(' • ');
-        if (tip) tr.title = tip;
-
         const tdC = document.createElement('td');
         const codeEl = document.createElement('code'); codeEl.className = 'id-code'; codeEl.textContent = c.code;
         tdC.appendChild(codeEl);
+
+        const tdN = document.createElement('td');
+        tdN.textContent = c.label || (c.locked_email ? `Locked: ${c.locked_email}` : '—');
 
         const tdS = document.createElement('td');
         const stPill = document.createElement('span');
@@ -2784,26 +2849,30 @@ async def admin_page(request: Request):
 
         const tdU = document.createElement('td');
         tdU.style.whiteSpace = 'nowrap';
-        tdU.textContent = `${c.used_count || 0}/${c.max_uses || 1}`;
+        tdU.textContent = `${c.used_count || 0} / ${c.max_uses || 1}`;
+
+        const tdR = document.createElement('td');
+        const reds = c.redemptions || [];
+        tdR.textContent = reds.length ? reds.map(r => `${r.email} (${(r.redeemed_at || '').slice(0, 16)})`).join(', ') : '—';
 
         const tdV = document.createElement('td');
         tdV.style.whiteSpace = 'nowrap';
-        tdV.textContent = `${c.validity_days || 30}d`;
+        tdV.textContent = c.expires_at ? `${c.expires_at.slice(0, 10)} (${c.validity_days || 30}d)` : `${c.validity_days || 30}d`;
 
         const tdA = document.createElement('td');
         const actRow = document.createElement('div');
         actRow.className = 'row';
-        actRow.style.gap = '4px';
+        actRow.style.gap = '5px';
         actRow.style.flexWrap = 'nowrap';
         const cp = document.createElement('button');
-        cp.type = 'button'; cp.className = 'btn sec sm'; cp.textContent = '📋'; cp.title = 'Copy Code';
+        cp.type = 'button'; cp.className = 'btn sec sm'; cp.textContent = '📋 Copy';
         cp.onclick = async () => {
           await navigator.clipboard.writeText(c.code);
           showMsg(`Copied: ${c.code}`, 'ok');
         };
         const rv = document.createElement('button');
         rv.type = 'button'; rv.className = 'btn sm ' + (c.revoked ? 'green' : 'sec');
-        rv.textContent = c.revoked ? 'On' : 'Revoke';
+        rv.textContent = c.revoked ? 'Activate' : 'Revoke';
         rv.onclick = async () => {
           await api(`/api/admin/premium-codes/${encodeURIComponent(c.code)}/revoke`, { method: 'POST' });
           await loadAll();
@@ -2817,7 +2886,7 @@ async def admin_page(request: Request):
         };
         actRow.append(cp, rv, dl);
         tdA.appendChild(actRow);
-        tr.append(tdC, tdS, tdU, tdV, tdA);
+        tr.append(tdC, tdN, tdS, tdU, tdR, tdV, tdA);
         tb.appendChild(tr);
       });
     }
@@ -3049,6 +3118,8 @@ async def admin_page(request: Request):
       });
       if ($('kpiKeysVal')) $('kpiKeysVal').textContent = `${activeKeys} Active Keys`;
       if ($('kpiKeysSub')) $('kpiKeysSub').textContent = poolSummary || `${totalKeys} total`;
+      if ($('navKeysCount')) $('navKeysCount').textContent = String(totalKeys);
+      if ($('navUsersCount')) $('navUsersCount').textContent = String(latestPassesList.length);
       if ($('kpiUsageVal')) $('kpiUsageVal').textContent = `${usedTodaySum} / ${capTodaySum} reqs`;
       if ($('kpiUsageSub')) $('kpiUsageSub').textContent = `${errKeys} cooling/limited`;
 
