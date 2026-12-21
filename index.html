@@ -11,53 +11,72 @@
        VIEW 1: HOME PAGE (REAL GOOGLE OAUTH LOGIN ONLY)
        ===================================================================== -->
   <section class="home-auth-view" id="homeAuthView">
-    <div class="auth-hero-card">
-      <div class="hero-logo">🎬</div>
-      <div class="hero-badge">Verified Google Sign-In • AI Video Studio</div>
-      <h1>Sign in with Google</h1>
-      <p>
-        Connect with your verified Google account. After signing in and verifying your access credentials, you can generate, preview, and download 1080p/4K story videos directly from prompts.
-      </p>
+    <div class="home-auth-grid">
+      <div class="auth-hero-card">
+        <div class="hero-logo">🎬</div>
+        <div class="hero-badge">Verified Google Sign-In • AI Video Studio</div>
+        <h1>Sign in with Google</h1>
+        <p>
+          Connect with your verified Google account. After signing in and verifying your access credentials, you can generate, preview, and download 1080p/4K story videos directly from prompts.
+        </p>
 
-      <div class="auth-err-box hidden" id="homeAuthError"></div>
+        <div class="auth-err-box hidden" id="homeAuthError"></div>
 
-      <button class="google-signin-btn" id="googleLoginBtn">
-        <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
-          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
-          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
-          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
-          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
-        </svg>
-        <span>Continue with Google</span>
-      </button>
+        <button class="google-signin-btn" id="googleLoginBtn">
+          <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+            <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+          </svg>
+          <span>Continue with Google</span>
+        </button>
 
-      <div class="wa-login-box">
-        <a
-          class="whatsapp-connect-btn"
-          id="loginWhatsappBtn"
-          href="https://wa.me/918700822791?text=Hello%20Admin%2C%20I%20want%20to%20purchase%20a%20Zuppo%20AI%20Video%20Studio%20account%20(Unique%20ID%20%2F%20Premium%20Plan).%20Please%20share%20details."
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <span class="wa-ico" aria-hidden="true">💬</span>
-          <span>Account Purchase / Connect on WhatsApp</span>
-          <span class="wa-num-pill">8700822791</span>
-        </a>
-        <div class="wa-login-hint">
-          Naya account ya Unique ID kharidne ke liye direct Admin se WhatsApp chat karein.
+        <div class="wa-login-box">
+          <a
+            class="whatsapp-connect-btn"
+            id="loginWhatsappBtn"
+            href="https://wa.me/918700822791?text=Hello%20Admin%2C%20I%20want%20to%20purchase%20a%20Zuppo%20AI%20Video%20Studio%20account%20(Unique%20ID%20%2F%20Premium%20Plan).%20Please%20share%20details."
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <span class="wa-ico" aria-hidden="true">💬</span>
+            <span>Purchase Account / Connect on WhatsApp</span>
+            <span class="wa-num-pill">8700822791</span>
+          </a>
+          <div class="wa-login-hint">
+            Chat directly with Admin on WhatsApp to purchase a new account or Unique Access ID.
+          </div>
+        </div>
+
+        <div class="feature-pills">
+          <span>Real Google Verification</span>
+          <span>Gemini • Groq • OpenRouter (:free) • BYOK</span>
+          <span>Live Preview &amp; MP4 Only</span>
+        </div>
+        <div style="font-size:11.5px; color:#94a3b8; margin-top:4px;">
+          <a href="/privacy" style="color:#7dd3fc; text-decoration:none;">Privacy Policy</a>
+          &nbsp;•&nbsp;
+          <a href="/terms" style="color:#7dd3fc; text-decoration:none;">Terms of Service</a>
         </div>
       </div>
 
-      <div class="feature-pills">
-        <span>Real Google Verification</span>
-        <span>Gemini • Groq • OpenRouter (:free) • BYOK</span>
-        <span>Live Preview &amp; MP4 Only</span>
-      </div>
-      <div style="font-size:11.5px; color:#94a3b8; margin-top:4px;">
-        <a href="/privacy" style="color:#7dd3fc; text-decoration:none;">Privacy Policy</a>
-        &nbsp;•&nbsp;
-        <a href="/terms" style="color:#7dd3fc; text-decoration:none;">Terms of Service</a>
-      </div>
+      <!-- SIDE PANEL: CREATOR SOCIAL MEDIA SHOWCASE (VISIBLE TO ALL VISITORS) -->
+      <aside class="creator-showcase-card" aria-label="Creator Social Media Channels">
+        <div class="showcase-glow-bar"></div>
+        <div class="showcase-badge" id="homeShowcaseBadge">Official Creator Channels</div>
+        <h2 class="showcase-title" id="homeShowcaseTitle">Watch Our AI Videos &amp; Creations</h2>
+        <p class="showcase-sub" id="homeShowcaseSubtitle">
+          Explore our official social media channels to watch viral AI story animations, reels, and sample videos created with Zuppo AI Studio.
+        </p>
+
+        <div class="showcase-links-list" id="homeShowcaseLinks"></div>
+
+        <div class="showcase-footer-pill">
+          <span>✨</span>
+          <span>100% Crafted &amp; Exported in 1080p / 4K with Zuppo AI Studio</span>
+        </div>
+      </aside>
     </div>
   </section>
 
@@ -157,7 +176,7 @@
     <div class="modal-backdrop hidden" id="firstTimePremiumModal">
       <div class="modal-card" style="max-width:470px;">
         <div class="modal-hdr">
-          <h2>💎 Zuppo Premium Offer — 10 Videos / Day</h2>
+          <h2>💎 Zuppo Premium — Download 10 Videos / Day</h2>
           <button class="icon-btn" id="closeFirstTimePremBtn" type="button" title="Close">✕</button>
         </div>
         <div class="onboard-hero-box">
@@ -176,7 +195,7 @@
             </div>
           </div>
           <p class="onboard-note">
-            Premium lene par aap rozana <strong>10 videos download</strong> kar sakte hain! Purchase bilkul optional hai — aap chahe to abhi upgrade karein, ya <strong>Continue Free</strong> par click karke aage badhein.
+            Upgrade to Premium to download <strong>10 videos per day</strong> and unlock Premium Full-Body Characters. Upgrading is completely optional — you can purchase anytime or click <strong>Continue Free</strong> to proceed.
           </p>
         </div>
         <a
@@ -198,11 +217,11 @@
     <div class="modal-backdrop hidden" id="firstTimeApiKeyModal">
       <div class="modal-card" style="max-width:480px;">
         <div class="modal-hdr">
-          <h2>🔑 Apni API Key Add Karein (Optional)</h2>
+          <h2>🔑 Add Your Own API Key (Optional)</h2>
           <button class="icon-btn" id="closeFirstTimeApiBtn" type="button" title="Close">✕</button>
         </div>
         <p class="modal-sub" style="margin:0;color:#cbd5e1;font-size:13px;line-height:1.5;">
-          Yahan aap apni khud ki API key daal sakte hain. Agar aap apni API key <strong>nahi daalte</strong> ya baad me <strong>Remove My Key</strong> karke hata dete hain, to aap automatically <strong>Admin ki API key</strong> use kar sakte hain!
+          You can add your own API key to use your personal quota. If you skip this step or click <strong>Remove My Key</strong> later, the studio will automatically use <strong>Admin's API key</strong>.
         </p>
         <div class="api-source-banner" id="quickApiSourceBanner">Checking current API source...</div>
         <div class="field">
@@ -228,18 +247,18 @@
       </div>
     </div>
 
-    <!-- LIMIT KHATAM (DAILY LIMIT REACHED) POPUP -->
+    <!-- DAILY LIMIT REACHED POPUP -->
     <div class="modal-backdrop hidden" id="limitReachedModal">
       <div class="modal-card" style="max-width:450px;">
         <div class="modal-hdr">
-          <h2>🚫 Daily Limit Khatam Ho Gayi Hai!</h2>
+          <h2>🚫 Daily Download Limit Reached</h2>
           <button class="icon-btn" id="closeLimitModalBtn" type="button" title="Close">✕</button>
         </div>
         <div class="limit-summary-box" id="limitReachedSummary">
-          Aaj ki daily download limit poori ho chuki hai.
+          You have reached today's daily video download limit.
         </div>
         <p class="modal-sub" id="limitReachedDetail" style="margin:0;color:#cbd5e1;font-size:13px;line-height:1.5;">
-          Aap abhi bhi naye videos generate aur edit kar sakte hain, aur kal limit reset hone par download kar payenge. Zyada downloads (10 videos/day) ke liye Premium lein.
+          You can still generate and edit new videos anytime, and download again tomorrow when your quota resets. Upgrade to Premium for 10 video downloads per day.
         </p>
         <a
           class="whatsapp-connect-btn whatsapp-compact"
@@ -257,15 +276,15 @@
       </div>
     </div>
 
-    <!-- ERROR KYU AAYA (DETAILED ERROR EXPLANATION) POPUP -->
+    <!-- DETAILED ERROR EXPLANATION POPUP -->
     <div class="modal-backdrop hidden" id="errorReasonModal">
       <div class="modal-card" style="max-width:520px;">
         <div class="modal-hdr">
-          <h2 id="errorReasonTitle">⚠ Error Kyu Aaya?</h2>
+          <h2 id="errorReasonTitle">⚠ Why Did This Error Occur?</h2>
           <button class="icon-btn" id="closeErrorReasonBtn" type="button" title="Close">✕</button>
         </div>
         <div class="err-explain-box">
-          <div class="err-explain-lbl">Wajah (Why this error happened):</div>
+          <div class="err-explain-lbl">Reason (Why this happened):</div>
           <p id="errorReasonExplain" style="margin:0;font-size:13px;line-height:1.5;color:#f8fafc;"></p>
         </div>
         <div class="err-tech-box">
@@ -291,6 +310,27 @@
       </div>
     </div>
 
+    <!-- CREATOR SOCIAL MEDIA SHOWCASE SIDE DRAWER MODAL (FOR LOGGED-IN USERS) -->
+    <div class="modal-backdrop showcase-drawer-backdrop hidden" id="socialShowcaseModal">
+      <div class="showcase-drawer-panel">
+        <div class="modal-hdr">
+          <div>
+            <div class="showcase-badge" id="studioShowcaseBadge">Official Creator Channels</div>
+            <h2 id="studioShowcaseTitle" style="margin-top:6px;">Watch Our AI Videos &amp; Creations</h2>
+          </div>
+          <button class="icon-btn" id="closeSocialShowcaseBtn" type="button" title="Close">✕</button>
+        </div>
+        <p class="showcase-sub" id="studioShowcaseSubtitle">
+          Visit our official social media channels to watch sample AI story animations, viral shorts, and tutorials created with this studio.
+        </p>
+        <div class="showcase-links-list" id="studioShowcaseLinks"></div>
+        <div class="showcase-footer-pill" style="margin-top:auto;">
+          <span>🎬</span>
+          <span>Follow for daily AI stories &amp; studio updates</span>
+        </div>
+      </div>
+    </div>
+
     <!-- PROFILE HUB MODAL (COMPLETE HOW TO USE TOOL + ADMIN & USER QUICK SITES) -->
     <div class="modal-backdrop hidden" id="profileHubModal">
       <div class="modal-card modal-wide profile-hub-card">
@@ -308,6 +348,7 @@
           </div>
           <div class="row-actions">
             <span class="profile-plan-pill" id="profileHubPlanPill">Free Plan • 5/day</span>
+            <button class="btn secondary sm" id="profileOpenSocialsBtn" type="button">🌟 Creator Socials</button>
             <button class="btn secondary sm" id="profileOpenApiBtn" type="button">🔑 API Key Setup</button>
           </div>
         </div>
@@ -320,72 +361,72 @@
         <!-- PROFILE TAB 1: COMPLETE HOW TO USE TOOL -->
         <div class="profile-tab-pane" id="profilePaneGuide">
           <div class="guide-intro">
-            Zuppo AI Video Studio ke har ek option ka complete guide niche diya gaya hai:
+            Complete guide covering every tool, button, and option in Zuppo AI Video Studio:
           </div>
           <div class="guide-grid">
             <div class="guide-card">
               <div class="guide-card-hdr"><span>✨</span><span>New Video</span></div>
-              <p>Bilkul naya story video banane ke liye left sidebar me <strong>New Video</strong> click karein. Story Paste Area me kahani daalein, Ratio/Time/Handle set karein aur neeche blue <strong>→</strong> button dabaye.</p>
+              <p>Select <strong>New Video</strong> on the left rail to create a brand-new story video. Paste your story, set Ratio, Duration, and Channel Handle, then click the blue <strong>→</strong> button.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>🎯</span><span>Clone Video</span></div>
-              <p>Kisi existing Reel, video ya screenshot jaisa video banane ke liye <strong>Clone Video</strong> select karein. <strong>+</strong> button se reference video/image attach karein (ya Ctrl+V paste karein) aur prompt likh kar generate karein.</p>
+              <p>Select <strong>Clone Video</strong> to recreate the style, pacing, or scene structure of an existing Reel, video, or screenshot. Attach your media using <strong>+</strong> (or paste with Ctrl+V), add instructions, and generate.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>🛠</span><span>Edit Current</span></div>
-              <p>Abhi preview me chal rahe video me scene, background, character ya subtitle badalne ke liye <strong>Edit Current</strong> click karein aur Prompt Area me edit likhein (e.g. "Scene 2 me rain add karo"). Upar <strong>↶ Undo / ↷ Redo</strong> bhi hai.</p>
+              <p>Click <strong>Edit Current</strong> to modify the currently loaded preview video (e.g., "Change Scene 2 background to a sunny park" or "Fix subtitle text"). Use <strong>↶ Undo / ↷ Redo</strong> in the top bar to switch versions.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>👤</span><span>Select Character</span></div>
-              <p><strong>Select Character</strong> se aap story ke characters choose kar sakte hain ya <strong>My Custom</strong> me apna character design kar sakte hain. <strong>Auto-Match</strong> ON hone par AI story ke hisab se cast khud pick karta hai.</p>
+              <p>Open <strong>Select Character</strong> to pick preset characters or design your own in <strong>My Custom</strong>. When <strong>Auto-Match</strong> is enabled, AI automatically selects fitting characters from your story.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>🆓</span><span>Free vs 💎 Premium</span></div>
-              <p><strong>2D Classic (FREE)</strong> me 2D cartoon characters aur <strong>5 video downloads/day</strong> milte hain. <strong>Premium (PRO)</strong> me Premium Full-Body Characters aur <strong>10 video downloads/day</strong> milte hain (Admin se code lekar unlock karein).</p>
+              <p><strong>2D Classic (FREE)</strong> includes 2D cartoon characters and <strong>5 video downloads/day</strong>. <strong>Premium (PRO)</strong> unlocks Premium Full-Body Characters and <strong>10 video downloads/day</strong> via an Admin Premium Code.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>📖</span><span>Story Paste Area</span></div>
-              <p>Yahan apni poori story ya script paste karein (Optional • Max 1 min). Story plot yahi se banta hai. Upar <strong>Samples</strong> dropdown se ready-made demo stories bhi try kar sakte hain aur <strong>History</strong> se purane videos khol sakte hain.</p>
+              <p>Paste your full story or script here (Optional • Max 1 min). This drives the narrative and scene flow. Use the <strong>Samples</strong> dropdown above for demo stories, or <strong>History</strong> to reopen previous videos.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>✨</span><span>Prompt / Instructions Area</span></div>
-              <p>Yahan visual style, camera mood, clone instructions ya scene edit request likhein (jaise "funny village vibe", "Scene 1 me night lighting"). Story aur Prompt dono saath use kar sakte hain.</p>
+              <p>Write visual style directions, scene moods, clone notes, or edit requests (e.g., "cinematic night lighting" or "add rain in Scene 2"). Works together with the Story Area.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>📐</span><span>Ratio &amp; 🌐 Language</span></div>
-              <p><strong>Ratio</strong> se video size chunein: <code>9:16</code> (Shorts/Reels), <code>16:9</code> (YouTube), <code>1:1</code> (Square), <code>4:5</code> (Insta). Bagal ke dropdown se <strong>English</strong>, <strong>Hinglish</strong> ya <strong>Hindi</strong> subtitles chunein.</p>
+              <p>Choose your video aspect <strong>Ratio</strong>: <code>9:16</code> (Shorts/Reels), <code>16:9</code> (YouTube), <code>1:1</code> (Square), or <code>4:5</code> (Instagram). Select <strong>English</strong>, <strong>Hinglish</strong>, or <strong>Hindi</strong> for subtitles.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>⏱</span><span>Time (Duration)</span></div>
-              <p>Video ki duration set karein (<code>15 sec</code>, <code>30 sec</code>, <code>45 sec</code>, <code>1 min</code> — Max 1 min). Khali chhodne par <strong>Auto (≤1m)</strong> story ke hisab se perfect time set karta hai.</p>
+              <p>Set your target duration (<code>15 sec</code>, <code>30 sec</code>, <code>45 sec</code>, or <code>1 min</code> — Max 1 min). Leave blank for <strong>Auto (≤1m)</strong> to match your story length automatically.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>🏷</span><span>Channel Title (e.g. @zuppo.ai4)</span></div>
-              <p>Ratio/Time ke bagal wale box me apna Channel Title ya Watermark handle likhein (jaise <code>@zuppo.ai4</code> ya aapka channel name). Yeh video par watermark ke roop me dikhega.</p>
+              <p>Enter your channel handle or brand watermark (such as <code>@zuppo.ai4</code>) in the handle box next to Duration. It appears cleanly as a watermark on your rendered video.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>📊</span><span>Limit (Daily Quota)</span></div>
-              <p>Video <strong>generate aur edit</strong> unlimited hai! Aapki daily limit sirf <strong>MP4 Download</strong> par count hoti hai (Free: 5/day, Premium: 10/day). Top bar me bachi hui daily limit aur validity dikhti hai.</p>
+              <p>Video <strong>generation and editing are unlimited</strong>. Your daily quota only counts when you <strong>download an MP4</strong> (Free: 5/day, Premium: 10/day). Remaining downloads appear in the top quota pill.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>⬇</span><span>Download (1080p / 4K)</span></div>
-              <p>Upar right me <strong>⚡ Tools &amp; Download</strong> click karke <strong>Download 1080p MP4</strong>, <strong>Download 4K MP4</strong>, ya <strong>Export Standalone .user.js</strong> file download karein.</p>
+              <p>Click <strong>⚡ Tools &amp; Download</strong> in the top-right header to export <strong>1080p MP4</strong>, <strong>4K MP4</strong>, or a standalone <strong>.user.js</strong> file.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>✂</span><span>Edit Panel &amp; Import Script</span></div>
-              <p><strong>⚡ Tools &amp; Download → Edit Video Panel</strong> se timeline, scene text, audio volume, background music, SFX aur <code>.SRT</code> subtitles directly edit karein. <strong>Import Script (.user.js)</strong> se saved script load karein.</p>
+              <p>Use <strong>⚡ Tools &amp; Download → Edit Video Panel</strong> to edit timeline clips, subtitles, voiceover volume, background music, SFX, and <code>.SRT</code> files. Use <strong>Import Script (.user.js)</strong> to load saved scripts.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>🔗</span><span>URL Option (YT / Reel Extractor)</span></div>
-              <p><strong>⚡ Tools &amp; Download → URL Extractor</strong> me YouTube Shorts ya Instagram Reel link daalein — Video, MP3/WAV Audio aur Story Text alag-alag extract hokar 1 click me Story Area me aa jaata hai.</p>
+              <p>Open <strong>⚡ Tools &amp; Download → URL Extractor</strong> and paste any YouTube Shorts or Instagram Reel link to extract Video, MP3/WAV Audio, and transcribed Story text in one click.</p>
             </div>
             <div class="guide-card">
               <div class="guide-card-hdr"><span>📎</span><span>Upload Video, Image &amp; 🎵 Audio</span></div>
-              <p>Bottom bar ke <strong>+</strong> icon se (ya drag-drop / Ctrl+V se) reference <strong>Video</strong> ya <strong>Image/Screenshot</strong> upload karein. <strong>🎵</strong> button se apni voiceover/audio file attach karein.</p>
+              <p>Click <strong>+</strong> (or drag-and-drop / Ctrl+V paste) in the bottom bar to attach a reference <strong>Video</strong> or <strong>Image/Screenshot</strong>. Click <strong>🎵</strong> to attach your own voiceover or audio track.</p>
             </div>
             <div class="guide-card">
-              <div class="guide-card-hdr"><span>🔑</span><span>API Key (Khud ki vs Admin Key)</span></div>
-              <p>Aap Profile se apni khud ki API key add kar sakte hain. Agar aap apni key nahi daalte ya hata dete hain, to <strong>Admin ki API key</strong> automatically use hoti hai.</p>
+              <div class="guide-card-hdr"><span>🔑</span><span>API Key (Own Key vs Admin API)</span></div>
+              <p>Add your own Gemini, Groq, or OpenRouter API key in Profile anytime. If you do not add a key or remove your saved key, the studio automatically falls back to <strong>Admin's API key</strong>.</p>
             </div>
           </div>
         </div>
@@ -394,7 +435,7 @@
         <div class="profile-tab-pane hidden" id="profilePaneLinks">
           <div class="links-section-box">
             <div class="links-section-hdr">
-              <span>🌐 Admin Sites (Sabhi Users Ke Liye — Left Sidebar Me Bhi Pinned)</span>
+              <span>🌐 Admin Sites (Visible to All Users — Pinned in Left Sidebar)</span>
               <span class="links-badge-pub">Public</span>
             </div>
             <div id="profileAdminLinksList" class="links-list"></div>
@@ -402,7 +443,7 @@
 
           <div class="links-section-box">
             <div class="links-section-hdr">
-              <span>🔒 My Personal Sites (Sirf Aapko Dikhengi)</span>
+              <span>🔒 My Personal Sites (Private — Only You Can See)</span>
               <span class="links-badge-priv">Private</span>
             </div>
             <div class="user-link-add-form">
@@ -629,6 +670,9 @@
           <button class="hist-btn" id="redoEditBtn" type="button" title="Redo edit" disabled>↷ Redo</button>
         </div>
         <div class="quota-pill hidden" id="userQuotaPill" title="Daily generations remaining and account validity"></div>
+        <button class="social-trigger-btn" id="openSocialShowcaseBtn" type="button" title="Visit Creator Social Media &amp; Watch Sample Videos">
+          <span>🌟 Creator Socials</span>
+        </button>
         <button class="actions-trigger-btn" id="studioActionsBtn" type="button" title="URL, Edit &amp; Download Options">
           <span>⚡ Tools &amp; Download</span>
           <span style="font-size:10px; opacity:0.8;">▾</span>

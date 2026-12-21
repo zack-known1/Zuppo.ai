@@ -325,6 +325,29 @@ def load_config() -> dict[str, Any]:
                     data.setdefault("key_pool_meta", {})
                     data.setdefault("admin_links", [])
                     data.setdefault("user_links", {})
+                    data.setdefault("creator_showcase", {
+                        "badge": "Official Creator Channels",
+                        "title": "Watch Our AI Videos & Creations",
+                        "subtitle": "Explore our official social media channels to watch viral AI story animations, reels, and sample videos created with Zuppo AI Studio."
+                    })
+                    data.setdefault("social_links", [
+                        {
+                            "id": "soc_youtube_default",
+                            "platform": "youtube",
+                            "name": "YouTube Channel",
+                            "handle": "@zuppo.ai4",
+                            "url": "https://www.youtube.com/@zuppo.ai4",
+                            "tagline": "Watch 4K AI Story Shorts & Animations"
+                        },
+                        {
+                            "id": "soc_instagram_default",
+                            "platform": "instagram",
+                            "name": "Instagram Reels",
+                            "handle": "@zuppo.ai4",
+                            "url": "https://www.instagram.com/zuppo.ai4/",
+                            "tagline": "Daily Viral AI Story Reels & Behind-the-Scenes"
+                        }
+                    ])
                     return data
             except Exception:
                 continue
@@ -336,6 +359,29 @@ def load_config() -> dict[str, Any]:
             "key_pool_meta": {},
             "admin_links": [],
             "user_links": {},
+            "creator_showcase": {
+                "badge": "Official Creator Channels",
+                "title": "Watch Our AI Videos & Creations",
+                "subtitle": "Explore our official social media channels to watch viral AI story animations, reels, and sample videos created with Zuppo AI Studio."
+            },
+            "social_links": [
+                {
+                    "id": "soc_youtube_default",
+                    "platform": "youtube",
+                    "name": "YouTube Channel",
+                    "handle": "@zuppo.ai4",
+                    "url": "https://www.youtube.com/@zuppo.ai4",
+                    "tagline": "Watch 4K AI Story Shorts & Animations"
+                },
+                {
+                    "id": "soc_instagram_default",
+                    "platform": "instagram",
+                    "name": "Instagram Reels",
+                    "handle": "@zuppo.ai4",
+                    "url": "https://www.instagram.com/zuppo.ai4/",
+                    "tagline": "Daily Viral AI Story Reels & Behind-the-Scenes"
+                }
+            ],
         }
 
 
@@ -1493,15 +1539,29 @@ class AdminKeyPoolsReq(BaseModel):
     openrouter: str = Field("", max_length=8000)
     cerebras: str = Field("", max_length=8000)
     mistral: str = Field("", max_length=8000)
+    deepseek: str = Field("", max_length=8000)
+    claude: str = Field("", max_length=8000)
+    arena: str = Field("", max_length=8000)
 
 
 class CustomLinkReq(BaseModel):
     title: str = Field(..., min_length=1, max_length=40)
     url: str = Field(..., min_length=3, max_length=600)
     icon: str = Field("", max_length=12)
-    deepseek: str = Field("", max_length=8000)
-    claude: str = Field("", max_length=8000)
-    arena: str = Field("", max_length=8000)
+
+
+class SocialLinkReq(BaseModel):
+    platform: str = Field("youtube", max_length=32)
+    name: str = Field(..., min_length=1, max_length=40)
+    handle: str = Field("", max_length=40)
+    url: str = Field(..., min_length=3, max_length=600)
+    tagline: str = Field("", max_length=90)
+
+
+class CreatorShowcaseMetaReq(BaseModel):
+    badge: str = Field("Official Creator Channels", min_length=1, max_length=50)
+    title: str = Field("Watch Our AI Videos & Creations", min_length=1, max_length=80)
+    subtitle: str = Field("", max_length=240)
 
 
 class AdminRefreshModelsReq(BaseModel):
@@ -2254,6 +2314,7 @@ async def admin_page(request: Request):
       <button class="nav-btn" type="button" data-tab="users"><span>👥 Users</span><span class="nav-cnt" id="navUsersCount">0</span></button>
       <button class="nav-btn" type="button" data-tab="codes"><span>💎 Codes</span><span class="nav-cnt" id="navCodesCount">0</span></button>
       <button class="nav-btn" type="button" data-tab="links"><span>🌐 Sidebar Links</span><span class="nav-cnt" id="navLinksCount">0</span></button>
+      <button class="nav-btn" type="button" data-tab="socials"><span>🌟 Social Showcase</span><span class="nav-cnt" id="navSocialsCount">0</span></button>
     </aside>
 
     <main class="main-area">
@@ -2474,7 +2535,7 @@ async def admin_page(request: Request):
           <div class="card-hdr">
             <div>
               <h2>🌐 Global Sidebar Links (Visible to All Users)</h2>
-              <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Jo bhi URL Admin yahan add karega, uska icon sabhi users ke left sidebar bar aur Profile Quick Links me dikhega.</div>
+              <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Any URL added by Admin here appears as a quick-access icon in the left sidebar for all users and in their Profile Quick Sites.</div>
             </div>
           </div>
           <div class="row">
@@ -2516,6 +2577,86 @@ async def admin_page(request: Request):
                 </tr>
               </thead>
               <tbody id="adminLinksTbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- TAB: CREATOR SOCIAL MEDIA SHOWCASE -->
+      <div class="tab-pane" id="tab-socials">
+        <section class="card">
+          <div class="card-hdr">
+            <div>
+              <h2>🌟 Creator Social Media Showcase (Public &amp; Studio)</h2>
+              <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Showcase your official YouTube, Instagram, Telegram, or other channels on the Sign-In page and inside the Studio so every user can watch your videos and follow you.</div>
+            </div>
+          </div>
+          <div class="row">
+            <div style="flex:1;min-width:160px;">
+              <span class="fld-lbl">Showcase Badge</span>
+              <input type="text" id="socMetaBadge" maxlength="50" placeholder="Official Creator Channels" style="width:100%;" />
+            </div>
+            <div style="flex:1.4;min-width:200px;">
+              <span class="fld-lbl">Showcase Title</span>
+              <input type="text" id="socMetaTitle" maxlength="80" placeholder="Watch Our AI Videos & Creations" style="width:100%;" />
+            </div>
+          </div>
+          <div>
+            <span class="fld-lbl">Showcase Subtitle</span>
+            <div class="row">
+              <input type="text" id="socMetaSubtitle" maxlength="240" placeholder="Explore our official channels to watch AI story videos and sample creations." style="width:100%;" />
+              <button class="btn sec" id="saveSocialMetaBtn" type="button">💾 Save Header</button>
+            </div>
+          </div>
+
+          <hr style="border:none;border-top:1px solid rgba(255,255,255,0.08);margin:4px 0;" />
+
+          <div class="row">
+            <div style="flex:0.9;min-width:140px;">
+              <span class="fld-lbl">Platform</span>
+              <select id="socPlatformSelect" style="width:100%;">
+                <option value="youtube">YouTube</option>
+                <option value="instagram">Instagram</option>
+                <option value="telegram">Telegram</option>
+                <option value="facebook">Facebook</option>
+                <option value="x">X (Twitter)</option>
+                <option value="tiktok">TikTok</option>
+                <option value="website">Website / Portfolio</option>
+              </select>
+            </div>
+            <div style="flex:1;min-width:140px;">
+              <span class="fld-lbl">Channel Name</span>
+              <input type="text" id="socNameInput" maxlength="40" placeholder="e.g. YouTube Channel" style="width:100%;" />
+            </div>
+            <div style="flex:0.9;min-width:130px;">
+              <span class="fld-lbl">Handle</span>
+              <input type="text" id="socHandleInput" maxlength="40" placeholder="e.g. @zuppo.ai4" style="width:100%;" />
+            </div>
+          </div>
+          <div class="row">
+            <div style="flex:1.4;min-width:210px;">
+              <span class="fld-lbl">Profile / Channel URL</span>
+              <input type="text" id="socUrlInput" placeholder="https://www.youtube.com/@yourchannel" style="width:100%;" />
+            </div>
+            <div style="flex:1.3;min-width:180px;">
+              <span class="fld-lbl">Short Video Description</span>
+              <input type="text" id="socTaglineInput" maxlength="90" placeholder="Watch 4K AI Story Shorts & Animations" style="width:100%;" />
+            </div>
+            <div style="align-self:flex-end;">
+              <button class="btn amber" id="addSocialLinkBtn" type="button">+ Add Social Channel</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Platform</th>
+                  <th>Channel &amp; Handle</th>
+                  <th>URL</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adminSocialsTbody"></tbody>
             </table>
           </div>
         </section>
@@ -2598,8 +2739,62 @@ async def admin_page(request: Request):
     let latestDiscoveredModels = {};
     let latestPassesList = [];
     let latestAdminLinks = [];
+    let latestSocialLinks = [];
     let modelsExpanded = false;
     const expandedKeyCaps = new Set();
+
+    function renderAdminSocialsTable(links, meta) {
+      latestSocialLinks = Array.isArray(links) ? links : [];
+      if ($('navSocialsCount')) $('navSocialsCount').textContent = String(latestSocialLinks.length);
+      if (meta && typeof meta === 'object') {
+        if ($('socMetaBadge') && meta.badge) $('socMetaBadge').value = meta.badge;
+        if ($('socMetaTitle') && meta.title) $('socMetaTitle').value = meta.title;
+        if ($('socMetaSubtitle') && meta.subtitle !== undefined) $('socMetaSubtitle').value = meta.subtitle;
+      }
+      const tb = $('adminSocialsTbody');
+      if (!tb) return;
+      tb.innerHTML = '';
+      if (!latestSocialLinks.length) {
+        tb.innerHTML = '<tr><td colspan="4" style="color:#94a3b8;text-align:center;padding:16px;">No social media channels added yet.</td></tr>';
+        return;
+      }
+      latestSocialLinks.forEach(item => {
+        const tr = document.createElement('tr');
+        const tdPlat = document.createElement('td');
+        tdPlat.innerHTML = `<span class="pill ok">${String(item.platform || 'social').toUpperCase()}</span>`;
+        const tdName = document.createElement('td');
+        tdName.innerHTML = `<div style="font-weight:700;"></div><div style="font-size:11px;color:#94a3b8;"></div>`;
+        tdName.children[0].textContent = `${item.name || ''} ${item.handle ? '(' + item.handle + ')' : ''}`;
+        tdName.children[1].textContent = item.tagline || '';
+        const tdUrl = document.createElement('td');
+        const a = document.createElement('a');
+        a.href = item.url || '#';
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = item.url || '';
+        a.style.color = '#7dd3fc';
+        a.style.wordBreak = 'break-all';
+        tdUrl.appendChild(a);
+        const tdAct = document.createElement('td');
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn danger sm';
+        delBtn.textContent = '🗑 Delete';
+        delBtn.onclick = async () => {
+          if (!confirm(`Remove "${item.name}" from Social Showcase?`)) return;
+          try {
+            await api(`/api/admin/socials/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+            showMsg(`✓ Removed "${item.name}" from Social Showcase.`, 'ok');
+            await loadAll();
+          } catch (e) {
+            showMsg(e.message, 'err');
+          }
+        };
+        tdAct.appendChild(delBtn);
+        tr.append(tdPlat, tdName, tdUrl, tdAct);
+        tb.appendChild(tr);
+      });
+    }
 
     function renderAdminLinksTable(links) {
       latestAdminLinks = Array.isArray(links) ? links : [];
@@ -3267,6 +3462,7 @@ async def admin_page(request: Request):
       renderPremiumCodes(pCodes);
       renderUsersAccordion(latestPassesList);
       renderAdminLinksTable(data.admin_links || []);
+      renderAdminSocialsTable(data.social_links || [], data.creator_showcase || {});
     }
 
     if ($('userSearchInput')) {
@@ -3444,6 +3640,51 @@ async def admin_page(request: Request):
           if ($('adminLinkTitle')) $('adminLinkTitle').value = '';
           if ($('adminLinkUrl')) $('adminLinkUrl').value = '';
           showMsg(`✓ Added global sidebar link: ${res.link.icon} ${res.link.title}`, 'ok');
+          await loadAll();
+        } catch (e) {
+          showMsg(e.message, 'err');
+        }
+      };
+    }
+
+    if ($('saveSocialMetaBtn')) {
+      $('saveSocialMetaBtn').onclick = async () => {
+        try {
+          await api('/api/admin/socials/meta', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              badge: ($('socMetaBadge')?.value || 'Official Creator Channels').trim(),
+              title: ($('socMetaTitle')?.value || 'Watch Our AI Videos & Creations').trim(),
+              subtitle: ($('socMetaSubtitle')?.value || '').trim()
+            })
+          });
+          showMsg('✓ Updated Social Showcase header.', 'ok');
+          await loadAll();
+        } catch (e) {
+          showMsg(e.message, 'err');
+        }
+      };
+    }
+    if ($('addSocialLinkBtn')) {
+      $('addSocialLinkBtn').onclick = async () => {
+        const platform = ($('socPlatformSelect')?.value || 'youtube').trim();
+        const name = ($('socNameInput')?.value || '').trim();
+        const handle = ($('socHandleInput')?.value || '').trim();
+        const url = ($('socUrlInput')?.value || '').trim();
+        const tagline = ($('socTaglineInput')?.value || '').trim();
+        if (!name || !url) return showMsg('Please enter Channel Name and URL.', 'err');
+        try {
+          await api('/api/admin/socials', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ platform, name, handle, url, tagline })
+          });
+          if ($('socNameInput')) $('socNameInput').value = '';
+          if ($('socHandleInput')) $('socHandleInput').value = '';
+          if ($('socUrlInput')) $('socUrlInput').value = '';
+          if ($('socTaglineInput')) $('socTaglineInput').value = '';
+          showMsg(`✓ Added "${name}" to Creator Social Showcase.`, 'ok');
           await loadAll();
         } catch (e) {
           showMsg(e.message, 'err');
@@ -3658,6 +3899,8 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
         "gemini_env_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GEMINI_API_KEYS", "").strip()),
         "gemini_admin_configured": pool_counts.get("gemini", 0) > 0,
         "admin_links": cfg.get("admin_links") or [],
+        "creator_showcase": cfg.get("creator_showcase") or {},
+        "social_links": cfg.get("social_links") or [],
     }
 
 
@@ -4272,6 +4515,74 @@ async def api_admin_delete_link(link_id: str, _admin: dict = Depends(require_adm
     cfg["admin_links"] = new_list
     save_config(cfg)
     return {"ok": True, "admin_links": new_list}
+
+
+@app.get("/api/public/socials")
+async def api_public_socials():
+    cfg = load_config()
+    return {
+        "creator_showcase": cfg.get("creator_showcase") or {
+            "badge": "Official Creator Channels",
+            "title": "Watch Our AI Videos & Creations",
+            "subtitle": "Explore our official social media channels to watch viral AI story animations, reels, and sample videos created with Zuppo AI Studio.",
+        },
+        "social_links": cfg.get("social_links") or [],
+    }
+
+
+@app.get("/api/admin/socials")
+async def api_admin_get_socials(_admin: dict = Depends(require_admin)):
+    cfg = load_config()
+    return {
+        "creator_showcase": cfg.get("creator_showcase") or {},
+        "social_links": cfg.get("social_links") or [],
+    }
+
+
+@app.post("/api/admin/socials/meta")
+async def api_admin_update_socials_meta(req: CreatorShowcaseMetaReq, _admin: dict = Depends(require_admin)):
+    cfg = load_config()
+    cfg["creator_showcase"] = {
+        "badge": req.badge.strip(),
+        "title": req.title.strip(),
+        "subtitle": req.subtitle.strip(),
+    }
+    save_config(cfg)
+    return {"ok": True, "creator_showcase": cfg["creator_showcase"]}
+
+
+@app.post("/api/admin/socials")
+async def api_admin_add_social(req: SocialLinkReq, _admin: dict = Depends(require_admin)):
+    sanitized = _sanitize_custom_link(req.name, req.url, "🌟")
+    plat = re.sub(r"[^a-z0-9_-]", "", (req.platform or "website").strip().lower()) or "website"
+    cfg = load_config()
+    s_list = cfg.setdefault("social_links", [])
+    if len(s_list) >= 12:
+        raise HTTPException(status_code=400, detail="Maximum 12 social channels allowed.")
+    item = {
+        "id": f"soc_{uuid.uuid4().hex[:10]}",
+        "platform": plat,
+        "name": sanitized["title"],
+        "handle": re.sub(r"\s+", " ", (req.handle or "").strip())[:40],
+        "url": sanitized["url"],
+        "tagline": re.sub(r"\s+", " ", (req.tagline or "").strip())[:90],
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    s_list.append(item)
+    save_config(cfg)
+    return {"ok": True, "social": item, "social_links": s_list}
+
+
+@app.delete("/api/admin/socials/{social_id}")
+async def api_admin_delete_social(social_id: str, _admin: dict = Depends(require_admin)):
+    cfg = load_config()
+    s_list = cfg.get("social_links") or []
+    new_list = [x for x in s_list if str(x.get("id") or "") != social_id]
+    if len(new_list) == len(s_list):
+        raise HTTPException(status_code=404, detail="Social channel not found.")
+    cfg["social_links"] = new_list
+    save_config(cfg)
+    return {"ok": True, "social_links": new_list}
 
 
 @app.post("/api/admin/gemini-key")

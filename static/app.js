@@ -617,10 +617,10 @@
   }
 
   // =========================================================================
-  // 1B. POPUPS: LIMIT KHATAM, ERROR KYU AAYA, FIRST-TIME PREMIUM & API KEY
+  // 1B. POPUPS: DAILY LIMIT REACHED, ERROR DETAILS, FIRST-TIME PREMIUM & API KEY
   // =========================================================================
   function isDailyLimitErrorMessage(msg) {
-    return /daily download limit reached|download limit reached|limit khatam/i.test(String(msg || ''));
+    return /daily download limit reached|download limit reached|daily limit/i.test(String(msg || ''));
   }
 
   function showLimitReachedPopup(rawMessage = '') {
@@ -630,12 +630,12 @@
     const used = Number(q.daily_used ?? lim);
     if ($('limitReachedSummary')) {
       $('limitReachedSummary').textContent = rawMessage ||
-        `Aapne aaj ki ${used}/${lim} video download limit poori use kar li hai (${isPrem ? 'Premium Plan' : 'Free Plan'}).`;
+        `You have used ${used}/${lim} video downloads allowed today (${isPrem ? 'Premium Plan' : 'Free Plan'}).`;
     }
     if ($('limitReachedDetail')) {
       $('limitReachedDetail').textContent = isPrem
-        ? 'Aap abhi bhi naye videos generate aur edit kar sakte hain. Aapki daily download limit kal automatic reset ho jayegi.'
-        : 'Aap abhi bhi naye videos generate aur edit kar sakte hain, aur kal limit reset hone par download kar payenge. Rozana 10 downloads ke liye Premium upgrade karein!';
+        ? 'You can still generate and edit new videos anytime. Your daily download limit will automatically reset tomorrow.'
+        : 'You can still generate and edit new videos, and download again tomorrow once your quota resets. Upgrade to Premium for 10 downloads per day!';
     }
     if ($('limitWhatsappBtn')) $('limitWhatsappBtn').classList.toggle('hidden', isPrem);
     if ($('limitEnterCodeBtn')) $('limitEnterCodeBtn').classList.toggle('hidden', isPrem);
@@ -663,49 +663,49 @@
 
     if (status === 429 || /429|quota|rate limit|resource_exhausted|too many requests|exhausted/i.test(low)) {
       return {
-        title: '⚠ Error Kyu Aaya? — API Limit / Rate Limit',
-        explain: 'Selected AI model ya aapki API key ki request limit abhi poori ho chuki hai. Agar aap apni personal API key use kar rahe hain to "Check / Remove API Key" par click karke use hata dein (taaki Admin API chale), ya dusra model select karke retry karein.'
+        title: '⚠ Why Did This Error Occur? — API / Rate Limit',
+        explain: 'The selected AI model or API key has temporarily reached its request limit. If you are using your own API key, click "Check / Remove API Key" to remove it and switch back to Admin API, or select another model and retry.'
       };
     }
     if (status === 401 || status === 403 || /api[ _-]?key|unauthorized|forbidden|invalid.*key|permission|authentication|access locked|blocked|expired/i.test(low)) {
       if (/premium|2d classic|access locked|expired|unique id|blocked by the administrator/i.test(low)) {
         return {
-          title: '⚠ Error Kyu Aaya? — Plan / Access Restriction',
-          explain: 'Yeh feature aapke current plan ya account access ke bahar hai (e.g. Premium Characters sirf Premium plan me chalte hain, ya aapka pass expire/lock hai). 2D Classic use karein ya Admin se WhatsApp par connect karein.'
+          title: '⚠ Why Did This Error Occur? — Plan / Access Restriction',
+          explain: 'This feature is outside your current plan or account access (for example, Premium Characters require a Premium plan, or your pass has expired/been locked). Switch to 2D Classic or contact Admin on WhatsApp.'
         };
       }
       return {
-        title: '⚠ Error Kyu Aaya? — API Key / Auth Issue',
-        explain: 'Daali gayi API key galat hai, expire ho gayi hai, ya us par model access enabled nahi hai. "Check / Remove API Key" khol kar sahi key daalein ya apni key remove karke Admin API use karein.'
+        title: '⚠ Why Did This Error Occur? — API Key / Authentication Issue',
+        explain: 'The configured API key is invalid, expired, or lacks permission for the selected model. Open "Check / Remove API Key" to enter a valid key or remove your key to fall back to Admin API.'
       };
     }
     if (/network|failed to fetch|timeout|timed out|stream ended|econnreset|502|503|504/i.test(low)) {
       return {
-        title: '⚠ Error Kyu Aaya? — Network / Server Timeout',
-        explain: 'Internet connection beech me break hua ya AI server ne time par response nahi diya. Neeche "Retry" button se dobara try karein.'
+        title: '⚠ Why Did This Error Occur? — Network / Server Timeout',
+        explain: 'Your internet connection was interrupted or the AI server timed out before completing the response. Please click Retry below to try again.'
       };
     }
     if (/story|prompt|instruction|character|vision|attached media|1 min|duration/i.test(low)) {
       return {
-        title: '⚠ Error Kyu Aaya? — Input / Media Requirement',
-        explain: 'Video banane ke liye zaroori story/prompt missing hai, ya attached media (Clone) ke liye Gemini/Vision model select karna zaroori hai.'
+        title: '⚠ Why Did This Error Occur? — Input / Media Requirement',
+        explain: 'Required story or prompt instructions are missing, or cloning attached media requires a Gemini/Vision-capable model to be selected.'
       };
     }
     if (ctx === 'extract' || /youtube|instagram|reel|yt-dlp|transcrib/i.test(low)) {
       return {
-        title: '⚠ Error Kyu Aaya? — URL Extract Problem',
-        explain: 'Diye gaye YouTube ya Instagram Reel URL se video download nahi ho paya. Link private, deleted, age-restricted ho sakta hai ya platform ne block kiya hai. Koi aur public Reel/Shorts link try karein.'
+        title: '⚠ Why Did This Error Occur? — URL Extraction Failed',
+        explain: 'Could not extract media from the provided YouTube or Instagram Reel URL. The link may be private, deleted, age-restricted, or blocked by the platform. Try a different public Reel or Shorts link.'
       };
     }
     if (ctx === 'export' || /webcodecs|mediarecorder|encoding|mp4|export/i.test(low)) {
       return {
-        title: '⚠ Error Kyu Aaya? — Video Export Problem',
-        explain: 'Browser me video MP4 encode karte waqt error aaya (low memory ya tab background me jaane se ho sakta hai). Video tab open rakh kar 1080p quality me dobara export karein.'
+        title: '⚠ Why Did This Error Occur? — Video Export Issue',
+        explain: 'An error occurred while encoding the MP4 video in your browser (this can happen due to low memory or switching tabs during export). Keep this tab open and try exporting in 1080p.'
       };
     }
     return {
-      title: '⚠ Error Kyu Aaya? — Technical Error',
-      explain: 'Video process karte waqt unexpected problem aayi hai. Neeche technical detail dekhein, Retry karein, ya zaroorat ho to API key check karein / WhatsApp par Admin ko error bhejein.'
+      title: '⚠ Why Did This Error Occur? — Technical Error',
+      explain: 'An unexpected issue occurred while processing your request. Review the technical detail below, click Retry, check your API key, or contact Admin on WhatsApp for help.'
     };
   }
 
@@ -760,11 +760,11 @@
     if (banner) {
       banner.classList.toggle('is-user', isSavedUserKey);
       if (isSavedUserKey) {
-        banner.textContent = `✓ Abhi aapki khud ki ${p.name} API key active hai (${p.key_hint || 'Saved'}). Hataane par Admin API chalegi.`;
+        banner.textContent = `✓ Currently using your own ${p.name} API key (${p.key_hint || 'Saved'}). Removing it switches back to Admin API.`;
       } else if (p && p.connected) {
-        banner.textContent = `⚡ Abhi Admin API Pool (${p.name}) active hai. Aap chahein to neeche apni khud ki API key daal sakte hain.`;
+        banner.textContent = `⚡ Currently using Admin API Pool (${p.name}). You can optionally add your own API key below.`;
       } else {
-        banner.textContent = `ℹ Abhi ${p ? p.name : pid} par koi key set nahi hai — apni API key daalein ya Admin API wala model use karein.`;
+        banner.textContent = `ℹ No API key is set for ${p ? p.name : pid} yet — add your key or use a model powered by Admin API.`;
       }
     }
     if (rmBtn) rmBtn.classList.toggle('hidden', !isSavedUserKey);
@@ -802,7 +802,7 @@
       const api_key = ($('quickApiKeyInput')?.value || '').trim();
       const stEl = $('quickApiStatusLog');
       if (!api_key) {
-        setStatusLog(stEl, 'Please paste your API key first, ya "Use Admin API →" par click karein.', 'error');
+        setStatusLog(stEl, 'Please paste your API key first, or click "Use Admin API →".', 'error');
         return;
       }
       $('quickSaveApiKeyBtn').disabled = true;
@@ -828,7 +828,7 @@
   if ($('quickRemoveApiKeyBtn')) {
     $('quickRemoveApiKeyBtn').onclick = async () => {
       const pid = $('quickApiProviderSelect')?.value || 'gemini';
-      if (!confirm(`Apni saved ${pid.toUpperCase()} API key hata dein? Hataane ke baad Admin ki API key use hogi.`)) return;
+      if (!confirm(`Remove your saved ${pid.toUpperCase()} API key? Admin's API key will be used automatically instead.`)) return;
       $('quickRemoveApiKeyBtn').disabled = true;
       try {
         await apiJson('/api/models/disconnect', {
@@ -838,7 +838,7 @@
         });
         await loadModelCatalog();
         syncQuickApiModalUI();
-        setStatusLog($('quickApiStatusLog'), '✓ Aapki API key hata di gayi hai — ab Admin ki API key use hogi!', 'ok');
+        setStatusLog($('quickApiStatusLog'), '✓ Your API key was removed — Admin API is now active!', 'ok');
       } catch (err) {
         setStatusLog($('quickApiStatusLog'), `Error: ${err.message}`, 'error');
       } finally {
@@ -992,7 +992,7 @@
       if (!state.adminLinks.length) {
         const emp = document.createElement('div');
         emp.style.cssText = 'font-size:12px;color:#94a3b8;padding:4px 2px;';
-        emp.textContent = 'Abhi Admin ne koi global site add nahi ki hai.';
+        emp.textContent = 'No global Admin sites have been added yet.';
         admBox.appendChild(emp);
       } else {
         state.adminLinks.forEach(item => admBox.appendChild(buildProfileSiteRow(item, false)));
@@ -1003,7 +1003,7 @@
       if (!state.userLinks.length) {
         const emp = document.createElement('div');
         emp.style.cssText = 'font-size:12px;color:#94a3b8;padding:4px 2px;';
-        emp.textContent = 'Aapne abhi apni koi personal site add nahi ki hai. Upar form se kisi bhi website ka URL add karein!';
+        emp.textContent = 'You have not added any personal sites yet. Add any website URL above for quick access!';
         usrBox.appendChild(emp);
       } else {
         state.userLinks.forEach(item => usrBox.appendChild(buildProfileSiteRow(item, true)));
@@ -1046,6 +1046,112 @@
       $('profileHubModal')?.classList.add('hidden');
       openQuickApiKeyModal();
     };
+  }
+  if ($('profileOpenSocialsBtn')) {
+    $('profileOpenSocialsBtn').onclick = () => {
+      $('profileHubModal')?.classList.add('hidden');
+      $('socialShowcaseModal')?.classList.remove('hidden');
+    };
+  }
+  if ($('openSocialShowcaseBtn')) {
+    $('openSocialShowcaseBtn').onclick = () => {
+      loadPublicSocialShowcase();
+      $('socialShowcaseModal')?.classList.remove('hidden');
+    };
+  }
+  if ($('closeSocialShowcaseBtn')) {
+    $('closeSocialShowcaseBtn').onclick = () => $('socialShowcaseModal')?.classList.add('hidden');
+  }
+  if ($('socialShowcaseModal')) {
+    $('socialShowcaseModal').addEventListener('click', e => {
+      if (e.target === $('socialShowcaseModal')) $('socialShowcaseModal').classList.add('hidden');
+    });
+  }
+
+  // =========================================================================
+  // 1D. CREATOR SOCIAL MEDIA SHOWCASE (SIGN-IN SIDE PANEL & STUDIO DRAWER)
+  // =========================================================================
+  const SOCIAL_PLATFORM_META = {
+    youtube: { label: 'YouTube', icon: '▶', cls: 'soc-yt', cta: 'Watch Videos ↗' },
+    instagram: { label: 'Instagram', icon: '📸', cls: 'soc-ig', cta: 'View Reels ↗' },
+    telegram: { label: 'Telegram', icon: '✈', cls: 'soc-tg', cta: 'Join Channel ↗' },
+    facebook: { label: 'Facebook', icon: '📘', cls: 'soc-fb', cta: 'Visit Page ↗' },
+    x: { label: 'X / Twitter', icon: '𝕏', cls: 'soc-x', cta: 'Follow ↗' },
+    tiktok: { label: 'TikTok', icon: '🎵', cls: 'soc-tt', cta: 'Watch Clips ↗' },
+    website: { label: 'Website', icon: '🌐', cls: 'soc-web', cta: 'Visit Site ↗' }
+  };
+
+  function renderSocialShowcase(meta, links) {
+    const badgeTxt = meta?.badge || 'Official Creator Channels';
+    const titleTxt = meta?.title || 'Watch Our AI Videos & Creations';
+    const subTxt = meta?.subtitle || 'Explore our official social media channels to watch viral AI story animations, reels, and sample videos.';
+
+    if ($('homeShowcaseBadge')) $('homeShowcaseBadge').textContent = badgeTxt;
+    if ($('homeShowcaseTitle')) $('homeShowcaseTitle').textContent = titleTxt;
+    if ($('homeShowcaseSubtitle')) $('homeShowcaseSubtitle').textContent = subTxt;
+    if ($('studioShowcaseBadge')) $('studioShowcaseBadge').textContent = badgeTxt;
+    if ($('studioShowcaseTitle')) $('studioShowcaseTitle').textContent = titleTxt;
+    if ($('studioShowcaseSubtitle')) $('studioShowcaseSubtitle').textContent = subTxt;
+
+    const validLinks = (Array.isArray(links) ? links : []).filter(item => isSafeExternalUrl(item?.url));
+    ['homeShowcaseLinks', 'studioShowcaseLinks'].forEach(containerId => {
+      const box = $(containerId);
+      if (!box) return;
+      box.innerHTML = '';
+      if (!validLinks.length) {
+        const emp = document.createElement('div');
+        emp.style.cssText = 'font-size:12.5px;color:#94a3b8;padding:12px;border:1px dashed rgba(148,163,184,0.24);border-radius:12px;text-align:center;';
+        emp.textContent = 'Social media channels can be added from the Admin Panel.';
+        box.appendChild(emp);
+        return;
+      }
+      validLinks.forEach(item => {
+        const plat = SOCIAL_PLATFORM_META[String(item.platform || 'website').toLowerCase()] || SOCIAL_PLATFORM_META.website;
+        const card = document.createElement('a');
+        card.className = `showcase-social-card ${plat.cls}`;
+        card.href = item.url;
+        card.target = '_blank';
+        card.rel = 'noopener noreferrer';
+
+        const left = document.createElement('div');
+        left.className = 'showcase-soc-left';
+
+        const ico = document.createElement('div');
+        ico.className = 'showcase-soc-ico';
+        ico.textContent = plat.icon;
+
+        const txt = document.createElement('div');
+        txt.className = 'showcase-soc-txt';
+        const topRow = document.createElement('div');
+        topRow.className = 'showcase-soc-name';
+        topRow.textContent = item.name || plat.label;
+        if (item.handle) {
+          const hSpan = document.createElement('span');
+          hSpan.className = 'showcase-soc-handle';
+          hSpan.textContent = item.handle;
+          topRow.appendChild(hSpan);
+        }
+        const tagEl = document.createElement('div');
+        tagEl.className = 'showcase-soc-tag';
+        tagEl.textContent = item.tagline || `Visit ${plat.label} channel`;
+        txt.append(topRow, tagEl);
+        left.append(ico, txt);
+
+        const cta = document.createElement('span');
+        cta.className = 'showcase-soc-cta';
+        cta.textContent = plat.cta;
+
+        card.append(left, cta);
+        box.appendChild(card);
+      });
+    });
+  }
+
+  async function loadPublicSocialShowcase() {
+    try {
+      const res = await apiJson('/api/public/socials');
+      renderSocialShowcase(res.creator_showcase || {}, res.social_links || []);
+    } catch {}
   }
   if ($('openGuideFromMenuBtn')) {
     $('openGuideFromMenuBtn').onclick = () => {
@@ -1254,7 +1360,7 @@
       }
     });
     autoResizePrompt();
-    await Promise.all([loadModelCatalog(), loadRunsHistory(), loadQuickLinks()]);
+    await Promise.all([loadModelCatalog(), loadRunsHistory(), loadQuickLinks(), loadPublicSocialShowcase()]);
     maybeRunFirstTimeOnboarding(user);
   }
 
@@ -3220,5 +3326,6 @@
     }
   };
 
+  loadPublicSocialShowcase();
   checkAuthAndBoot();
 })();
