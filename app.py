@@ -326,6 +326,7 @@ def load_config() -> dict[str, Any]:
                     data.setdefault("server_key_pools", {})
                     data.setdefault("key_pool_meta", {})
                     data.setdefault("admin_links", [])
+                    data.setdefault("deleted_admin_links", [])
                     data.setdefault("user_links", {})
                     data.setdefault("creator_showcase", {
                         "badge": "Official Creator Channels",
@@ -350,7 +351,9 @@ def load_config() -> dict[str, Any]:
                             "tagline": "Daily Viral AI Story Reels & Behind-the-Scenes"
                         }
                     ])
+                    data.setdefault("deleted_social_links", [])
                     data.setdefault("featured_videos", [])
+                    data.setdefault("deleted_featured_videos", [])
                     return data
             except Exception:
                 continue
@@ -361,6 +364,7 @@ def load_config() -> dict[str, Any]:
             "server_key_pools": {},
             "key_pool_meta": {},
             "admin_links": [],
+            "deleted_admin_links": [],
             "user_links": {},
             "creator_showcase": {
                 "badge": "Official Creator Channels",
@@ -385,7 +389,9 @@ def load_config() -> dict[str, Any]:
                     "tagline": "Daily Viral AI Story Reels & Behind-the-Scenes"
                 }
             ],
+            "deleted_social_links": [],
             "featured_videos": [],
+            "deleted_featured_videos": [],
         }
 
 
@@ -3250,6 +3256,13 @@ async def admin_page(request: Request):
         premium_codes: nextPcodes,
         server_key_pools: data.raw_pools || prev.server_key_pools || {},
         key_pool_meta: data.key_pool_meta || prev.key_pool_meta || {},
+        admin_links: Array.isArray(data.admin_links) ? data.admin_links : (prev.admin_links || []),
+        deleted_admin_links: Array.isArray(data.deleted_admin_links) ? data.deleted_admin_links : (prev.deleted_admin_links || []),
+        creator_showcase: data.creator_showcase || prev.creator_showcase || {},
+        social_links: Array.isArray(data.social_links) ? data.social_links : (prev.social_links || []),
+        deleted_social_links: Array.isArray(data.deleted_social_links) ? data.deleted_social_links : (prev.deleted_social_links || []),
+        featured_videos: Array.isArray(data.featured_videos) ? data.featured_videos : (prev.featured_videos || []),
+        deleted_featured_videos: Array.isArray(data.deleted_featured_videos) ? data.deleted_featured_videos : (prev.deleted_featured_videos || []),
         updated_at: new Date().toISOString()
       };
       writeAdminVault(vault);
@@ -3495,12 +3508,32 @@ async def admin_page(request: Request):
       const localVault = readAdminVault();
       const srvPassCount = (data.passes || []).length;
       const srvPoolCount = Object.values(data.pool_counts || {}).reduce((a, b) => a + Number(b || 0), 0);
+      const srvLinksCount = (data.admin_links || []).length;
+      const srvVidsCount = (data.featured_videos || []).length;
+      const srvSocCount = (data.social_links || []).length;
+
       const localPassCount = localVault && localVault.passes ? Object.keys(localVault.passes).length : 0;
       const localPoolCount = localVault && localVault.server_key_pools
         ? Object.values(localVault.server_key_pools).reduce((a, arr) => a + (Array.isArray(arr) ? arr.length : 0), 0)
         : 0;
+      const localLinksCount = localVault && Array.isArray(localVault.admin_links) ? localVault.admin_links.length : 0;
+      const localVidsCount = localVault && Array.isArray(localVault.featured_videos) ? localVault.featured_videos.length : 0;
+      const localSocIds = new Set((localVault && Array.isArray(localVault.social_links) ? localVault.social_links : []).map(x => x && x.id).filter(Boolean));
+      const srvSocIds = new Set((data.social_links || []).map(x => x && x.id).filter(Boolean));
+      const hasMissingLocalSocial = Array.from(localSocIds).some(id => !srvSocIds.has(id));
+      const hasPendingDeletedSocial = Boolean(
+        localVault && Array.isArray(localVault.deleted_social_links) && localVault.deleted_social_links.some(id => srvSocIds.has(id))
+      );
 
-      if (!vaultAutoRestoredOnce && localVault && ((srvPassCount === 0 && localPassCount > 0) || (srvPoolCount === 0 && localPoolCount > 0))) {
+      if (!vaultAutoRestoredOnce && localVault && (
+        (srvPassCount === 0 && localPassCount > 0) ||
+        (srvPoolCount === 0 && localPoolCount > 0) ||
+        (srvLinksCount === 0 && localLinksCount > 0) ||
+        (srvVidsCount === 0 && localVidsCount > 0) ||
+        hasMissingLocalSocial ||
+        hasPendingDeletedSocial ||
+        (srvSocCount === 0 && localSocIds.size > 0)
+      )) {
         vaultAutoRestoredOnce = true;
         try {
           const restored = await api('/api/admin/restore-vault', {
@@ -3508,8 +3541,8 @@ async def admin_page(request: Request):
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(localVault)
           });
-          if (restored && (restored.restored_passes > 0 || restored.restored_keys > 0)) {
-            showMsg(`♻ Auto-restored ${restored.restored_passes} account(s) and ${restored.restored_keys} API key(s) after server restart.`, 'ok');
+          if (restored && (restored.restored_passes > 0 || restored.restored_keys > 0 || restored.restored_links > 0 || restored.restored_videos > 0 || restored.restored_socials > 0)) {
+            showMsg(`♻ Auto-restored ${restored.restored_passes} pass(es), ${restored.restored_keys} API key(s), ${restored.restored_links || 0} link(s), and ${restored.restored_videos || 0} video(s).`, 'ok');
             data = await api('/api/admin/passes');
           }
         } catch {}
@@ -3714,7 +3747,14 @@ async def admin_page(request: Request):
         email_to_code: data.email_to_code || {},
         premium_codes: Object.fromEntries((data.premium_codes || []).map(c => [c.code, c])),
         server_key_pools: data.raw_pools || {},
-        key_pool_meta: data.key_pool_meta || {}
+        key_pool_meta: data.key_pool_meta || {},
+        admin_links: data.admin_links || [],
+        deleted_admin_links: data.deleted_admin_links || [],
+        creator_showcase: data.creator_showcase || {},
+        social_links: data.social_links || [],
+        deleted_social_links: data.deleted_social_links || [],
+        featured_videos: data.featured_videos || [],
+        deleted_featured_videos: data.deleted_featured_videos || []
       }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -4064,9 +4104,12 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
         "gemini_env_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GEMINI_API_KEYS", "").strip()),
         "gemini_admin_configured": pool_counts.get("gemini", 0) > 0,
         "admin_links": cfg.get("admin_links") or [],
+        "deleted_admin_links": cfg.get("deleted_admin_links") or [],
         "creator_showcase": cfg.get("creator_showcase") or {},
         "social_links": cfg.get("social_links") or [],
+        "deleted_social_links": cfg.get("deleted_social_links") or [],
         "featured_videos": cfg.get("featured_videos") or [],
+        "deleted_featured_videos": cfg.get("deleted_featured_videos") or [],
     }
 
 
@@ -4145,7 +4188,100 @@ async def api_admin_restore_vault(request: Request, _admin: dict = Depends(requi
     if restored_keys or cfg_changed:
         save_config(cfg)
 
-    return {"ok": True, "restored_passes": restored_passes, "restored_codes": restored_pcodes, "restored_keys": restored_keys}
+    restored_links = 0
+    restored_socials = 0
+    restored_videos = 0
+
+    in_del_links = {str(x) for x in (body.get("deleted_admin_links") or []) if x}
+    if in_del_links:
+        cur_del_l = set(str(x) for x in (cfg.get("deleted_admin_links") or []))
+        if not in_del_links.issubset(cur_del_l):
+            cfg["deleted_admin_links"] = list(cur_del_l | in_del_links)
+            cfg_changed = True
+    del_links_set = set(str(x) for x in (cfg.get("deleted_admin_links") or []))
+    in_links = body.get("admin_links") or []
+    if isinstance(in_links, list) and in_links:
+        dst_links = cfg.setdefault("admin_links", [])
+        have_l_ids = {str(x.get("id") or "") for x in dst_links if isinstance(x, dict)}
+        for item in in_links:
+            if not isinstance(item, dict):
+                continue
+            lid = str(item.get("id") or "")
+            if not lid or lid in del_links_set or lid in have_l_ids:
+                continue
+            dst_links.append(item)
+            have_l_ids.add(lid)
+            restored_links += 1
+            cfg_changed = True
+
+    in_meta = body.get("creator_showcase")
+    if isinstance(in_meta, dict) and in_meta.get("title"):
+        cfg["creator_showcase"] = in_meta
+        cfg_changed = True
+
+    in_del_soc = {str(x) for x in (body.get("deleted_social_links") or []) if x}
+    if in_del_soc:
+        cur_del_s = set(str(x) for x in (cfg.get("deleted_social_links") or []))
+        if not in_del_soc.issubset(cur_del_s):
+            cfg["deleted_social_links"] = list(cur_del_s | in_del_soc)
+            cfg_changed = True
+    del_soc_set = set(str(x) for x in (cfg.get("deleted_social_links") or []))
+    if del_soc_set:
+        cur_soc = cfg.get("social_links") or []
+        filtered_soc = [x for x in cur_soc if str(x.get("id") or "") not in del_soc_set]
+        if len(filtered_soc) != len(cur_soc):
+            cfg["social_links"] = filtered_soc
+            cfg_changed = True
+    in_socials = body.get("social_links") or []
+    if isinstance(in_socials, list) and in_socials:
+        dst_soc = cfg.setdefault("social_links", [])
+        have_s_ids = {str(x.get("id") or "") for x in dst_soc if isinstance(x, dict)}
+        for item in in_socials:
+            if not isinstance(item, dict):
+                continue
+            sid = str(item.get("id") or "")
+            if not sid or sid in del_soc_set or sid in have_s_ids:
+                continue
+            dst_soc.append(item)
+            have_s_ids.add(sid)
+            restored_socials += 1
+            cfg_changed = True
+
+    in_del_vid = {str(x) for x in (body.get("deleted_featured_videos") or []) if x}
+    if in_del_vid:
+        cur_del_v = set(str(x) for x in (cfg.get("deleted_featured_videos") or []))
+        if not in_del_vid.issubset(cur_del_v):
+            cfg["deleted_featured_videos"] = list(cur_del_v | in_del_vid)
+            cfg_changed = True
+    del_vid_set = set(str(x) for x in (cfg.get("deleted_featured_videos") or []))
+    in_videos = body.get("featured_videos") or []
+    if isinstance(in_videos, list) and in_videos:
+        dst_vids = cfg.setdefault("featured_videos", [])
+        have_v_ids = {str(x.get("id") or "") for x in dst_vids if isinstance(x, dict)}
+        for item in in_videos:
+            if not isinstance(item, dict):
+                continue
+            vid = str(item.get("id") or "")
+            if not vid or vid in del_vid_set or vid in have_v_ids:
+                continue
+            dst_vids.append(item)
+            have_v_ids.add(vid)
+            restored_videos += 1
+            cfg_changed = True
+
+    if cfg_changed or restored_links or restored_socials or restored_videos:
+        save_config(cfg)
+        _invalidate_social_video_cache()
+
+    return {
+        "ok": True,
+        "restored_passes": restored_passes,
+        "restored_codes": restored_pcodes,
+        "restored_keys": restored_keys,
+        "restored_links": restored_links,
+        "restored_socials": restored_socials,
+        "restored_videos": restored_videos,
+    }
 
 
 @app.post("/api/admin/premium-codes")
@@ -4679,6 +4815,9 @@ async def api_admin_delete_link(link_id: str, _admin: dict = Depends(require_adm
     if len(new_list) == len(a_list):
         raise HTTPException(status_code=404, detail="Global link not found.")
     cfg["admin_links"] = new_list
+    del_l = cfg.setdefault("deleted_admin_links", [])
+    if link_id not in del_l:
+        del_l.append(link_id)
     save_config(cfg)
     return {"ok": True, "admin_links": new_list}
 
@@ -5200,6 +5339,9 @@ async def api_admin_delete_social(social_id: str, _admin: dict = Depends(require
     if len(new_list) == len(s_list):
         raise HTTPException(status_code=404, detail="Social channel not found.")
     cfg["social_links"] = new_list
+    del_s = cfg.setdefault("deleted_social_links", [])
+    if social_id not in del_s:
+        del_s.append(social_id)
     save_config(cfg)
     _invalidate_social_video_cache()
     return {"ok": True, "social_links": new_list}
@@ -5249,6 +5391,9 @@ async def api_admin_delete_social_video(video_id: str, _admin: dict = Depends(re
     if len(new_list) == len(v_list):
         raise HTTPException(status_code=404, detail="Featured video not found.")
     cfg["featured_videos"] = new_list
+    del_v = cfg.setdefault("deleted_featured_videos", [])
+    if video_id not in del_v:
+        del_v.append(video_id)
     save_config(cfg)
     _invalidate_social_video_cache()
     return {"ok": True, "featured_videos": new_list}

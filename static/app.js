@@ -973,6 +973,7 @@
         try {
           const res = await apiJson(`/api/links/user/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
           state.userLinks = res.user_links || [];
+          saveUserLinksVault(state.userLinks);
           renderProfileLinks();
         } catch (err) {
           setStatusLog($('userLinksStatusLog'), err.message || 'Delete failed.', 'error', 4000);
@@ -1011,11 +1012,49 @@
     }
   }
 
+  function userLinksVaultKey() {
+    const email = (state.user?.email || 'default').trim().toLowerCase();
+    return `zuppo_user_links_v1_${email}`;
+  }
+
+  function saveUserLinksVault(links) {
+    try {
+      localStorage.setItem(userLinksVaultKey(), JSON.stringify(Array.isArray(links) ? links : []));
+    } catch {}
+  }
+
+  function readUserLinksVault() {
+    try {
+      const raw = localStorage.getItem(userLinksVaultKey());
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
   async function loadQuickLinks() {
     try {
       const res = await apiJson('/api/links');
       state.adminLinks = Array.isArray(res.admin_links) ? res.admin_links : [];
-      state.userLinks = Array.isArray(res.user_links) ? res.user_links : [];
+      let srvUserLinks = Array.isArray(res.user_links) ? res.user_links : [];
+      const localUserLinks = readUserLinksVault();
+      if (srvUserLinks.length === 0 && localUserLinks.length > 0) {
+        const restored = [];
+        for (const item of localUserLinks) {
+          if (!item || !item.title || !item.url) continue;
+          try {
+            const addRes = await apiJson('/api/links/user', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ title: item.title, url: item.url, icon: item.icon || '🔗' })
+            });
+            if (Array.isArray(addRes.user_links)) srvUserLinks = addRes.user_links;
+          } catch {}
+        }
+      }
+      state.userLinks = srvUserLinks;
+      saveUserLinksVault(state.userLinks);
       renderAdminRailLinks();
       renderProfileLinks();
     } catch {}
@@ -1372,6 +1411,7 @@
         body: JSON.stringify({ title, url, icon })
       });
       state.userLinks = res.user_links || [];
+      saveUserLinksVault(state.userLinks);
       if ($('userLinkTitleInput')) $('userLinkTitleInput').value = '';
       if ($('userLinkUrlInput')) $('userLinkUrlInput').value = '';
       renderProfileLinks();
