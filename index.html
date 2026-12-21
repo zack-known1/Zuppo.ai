@@ -95,30 +95,19 @@
     </div>
   </div>
 
-  <!-- CENTERED CREATOR SOCIAL SHOWCASE & VIDEO PREVIEWS POPUP (ACCESSIBLE FROM HOME & STUDIO) -->
+  <!-- CENTERED CREATOR SOCIAL SHOWCASE & 3-VIDEO LOOP POPUP (ACCESSIBLE FROM HOME & STUDIO) -->
   <div class="modal-backdrop hidden" id="socialShowcaseModal">
     <div class="modal-card modal-wide showcase-center-card">
       <div class="showcase-glow-bar"></div>
-      <div class="modal-hdr">
-        <div>
-          <div class="showcase-badge" id="studioShowcaseBadge">Official Creator Channels</div>
-          <h2 id="studioShowcaseTitle" style="margin-top:6px;">Watch Our AI Videos &amp; Creations</h2>
-        </div>
+      <div class="showcase-top-bar">
+        <div class="showcase-platform-bar" id="studioShowcaseLinks"></div>
         <button class="icon-btn" id="closeSocialShowcaseBtn" type="button" title="Close">✕</button>
       </div>
-      <p class="showcase-sub" id="studioShowcaseSubtitle">
-        Preview sample reels crafted with Zuppo AI Video Studio — click any preview to watch on Instagram, or follow our official social channels below.
-      </p>
 
-      <div class="showcase-sec-lbl">🎬 Featured Video Previews (Plays on Instagram)</div>
-      <div class="showcase-videos-grid" id="showcaseVideosGrid"></div>
-
-      <div class="showcase-sec-lbl">🌟 Official Social Media Accounts</div>
-      <div class="showcase-links-list showcase-links-grid" id="studioShowcaseLinks"></div>
-
-      <div class="showcase-footer-pill">
-        <span>✨</span>
-        <span>100% Crafted &amp; Exported in 1080p / 4K with Zuppo AI Studio</span>
+      <div class="showcase-loop-stage">
+        <button type="button" class="showcase-loop-nav" id="showcasePrevLoopBtn" title="Previous 3 Videos">‹</button>
+        <div class="showcase-videos-grid" id="showcaseVideosGrid"></div>
+        <button type="button" class="showcase-loop-nav" id="showcaseNextLoopBtn" title="Next 3 Videos">›</button>
       </div>
     </div>
   </div>

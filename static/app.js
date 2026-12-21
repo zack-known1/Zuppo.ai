@@ -1075,147 +1075,216 @@
   }
 
   // =========================================================================
-  // 1D. CREATOR SOCIAL MEDIA SHOWCASE (CENTERED POPUP + INSTAGRAM VIDEO PREVIEWS)
+  // 1D. CREATOR SOCIAL MEDIA SHOWCASE (TOP YOUTUBE/IG SWITCHER + 3-VIDEO LOOP)
   // =========================================================================
-  const SOCIAL_PLATFORM_META = {
-    youtube: { label: 'YouTube', icon: '▶', cls: 'soc-yt', cta: 'Watch Videos ↗' },
-    instagram: { label: 'Instagram', icon: '📸', cls: 'soc-ig', cta: 'View Reels ↗' },
-    telegram: { label: 'Telegram', icon: '✈', cls: 'soc-tg', cta: 'Join Channel ↗' },
-    facebook: { label: 'Facebook', icon: '📘', cls: 'soc-fb', cta: 'Visit Page ↗' },
-    x: { label: 'X / Twitter', icon: '𝕏', cls: 'soc-x', cta: 'Follow ↗' },
-    tiktok: { label: 'TikTok', icon: '🎵', cls: 'soc-tt', cta: 'Watch Clips ↗' },
-    website: { label: 'Website', icon: '🌐', cls: 'soc-web', cta: 'Visit Site ↗' }
+  let showcaseState = {
+    platform: 'youtube',
+    offset: 0,
+    links: [],
+    videos: []
   };
 
-  function renderShowcaseVideos(videos) {
+  function getSocialBrandSvg(platform) {
+    const p = String(platform || '').toLowerCase();
+    if (p === 'youtube') {
+      return '<svg viewBox="0 0 28 20" width="28" height="20" aria-hidden="true"><rect width="28" height="20" rx="5" fill="#FF0000"/><polygon points="11.2,5.5 19.6,10 11.2,14.5" fill="#FFFFFF"/></svg>';
+    }
+    if (p === 'instagram') {
+      return '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><defs><linearGradient id="igBrandGrad" x1="0%" y1="100%" x2="100%" y2="0%"><stop offset="0%" stop-color="#feda75"/><stop offset="25%" stop-color="#fa7e1e"/><stop offset="50%" stop-color="#d62976"/><stop offset="75%" stop-color="#962fbf"/><stop offset="100%" stop-color="#4f5bd5"/></linearGradient></defs><rect width="24" height="24" rx="6" fill="url(#igBrandGrad)"/><rect x="4.5" y="4.5" width="15" height="15" rx="4.2" fill="none" stroke="#FFFFFF" stroke-width="1.8"/><circle cx="12" cy="12" r="3.4" fill="none" stroke="#FFFFFF" stroke-width="1.8"/><circle cx="16.6" cy="7.4" r="1.1" fill="#FFFFFF"/></svg>';
+    }
+    if (p === 'telegram') {
+      return '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#26A5E4"/><path d="M17.2 7.4L6.3 11.6c-.7.3-.7.7-.1.9l2.8.9 6.5-4.1c.3-.2.6-.1.4.1l-5.3 4.8-.2 2.9c.3 0 .5-.1.7-.3l1.4-1.3 2.8 2.1c.5.3.9.1 1-.5l1.9-8.9c.2-.7-.3-1-.9-.8z" fill="#fff"/></svg>';
+    }
+    return '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#0284c7"/><path d="M12 2a14 14 0 0 0 0 20M12 2a14 14 0 0 1 0 20M2 12h20" stroke="#fff" stroke-width="1.5" fill="none"/></svg>';
+  }
+
+  function extractYouTubeId(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || '').trim());
+      const host = u.hostname.replace(/^www\./, '').toLowerCase();
+      if (host === 'youtu.be') return u.pathname.split('/').filter(Boolean)[0] || '';
+      if (host.includes('youtube.com')) {
+        if (u.searchParams.get('v')) return u.searchParams.get('v');
+        const parts = u.pathname.split('/').filter(Boolean);
+        if ((parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live') && parts[1]) return parts[1];
+      }
+    } catch {}
+    return '';
+  }
+
+  function buildSharpFallbackSvgThumb(idx) {
+    const scenes = [
+      '<svg viewBox="0 0 320 420" preserveAspectRatio="xMidYMid slice" width="100%" height="100%" aria-hidden="true"><defs><linearGradient id="sc1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8"/><stop offset="65%" stop-color="#0ea5e9"/><stop offset="66%" stop-color="#16a34a"/><stop offset="100%" stop-color="#14532d"/></linearGradient></defs><rect width="320" height="420" fill="url(#sc1)"/><circle cx="255" cy="70" r="34" fill="#fde047"/><path d="M0 280 Q80 220 170 275 T320 265 L320 420 L0 420 Z" fill="#15803d"/><rect x="135" y="175" width="44" height="86" rx="14" fill="#f97316"/><circle cx="157" cy="145" r="24" fill="#fed7aa"/><path d="M133 142 Q157 115 181 142 Z" fill="#1e293b"/><rect x="182" y="160" width="8" height="72" rx="4" fill="#78350f"/><polygon points="186,154 214,162 210,180 186,174" fill="#facc15"/></svg>',
+      '<svg viewBox="0 0 320 420" preserveAspectRatio="xMidYMid slice" width="100%" height="100%" aria-hidden="true"><defs><linearGradient id="sc2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f97316"/><stop offset="60%" stop-color="#fbbf24"/><stop offset="61%" stop-color="#451a03"/><stop offset="100%" stop-color="#1c1917"/></linearGradient></defs><rect width="320" height="420" fill="url(#sc2)"/><rect x="35" y="95" width="250" height="28" rx="6" fill="#dc2626"/><rect x="52" y="123" width="12" height="175" fill="#78350f"/><rect x="256" y="123" width="12" height="175" fill="#78350f"/><circle cx="115" cy="195" r="22" fill="#fed7aa"/><rect x="93" y="220" width="44" height="72" rx="12" fill="#2563eb"/><circle cx="205" cy="195" r="22" fill="#fdba74"/><rect x="183" y="220" width="44" height="72" rx="12" fill="#16a34a"/><rect x="142" y="255" width="36" height="32" rx="6" fill="#f8fafc"/></svg>',
+      '<svg viewBox="0 0 320 420" preserveAspectRatio="xMidYMid slice" width="100%" height="100%" aria-hidden="true"><defs><linearGradient id="sc3" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#6366f1"/><stop offset="55%" stop-color="#3b82f6"/><stop offset="56%" stop-color="#065f46"/><stop offset="100%" stop-color="#064e3b"/></linearGradient></defs><rect width="320" height="420" fill="url(#sc3)"/><circle cx="72" cy="76" r="26" fill="#fef08a"/><polygon points="220,90 175,245 265,245" fill="#047857"/><rect x="212" y="245" width="16" height="42" fill="#78350f"/><circle cx="112" cy="210" r="22" fill="#fed7aa"/><rect x="92" y="234" width="40" height="68" rx="12" fill="#ef4444"/><ellipse cx="215" cy="295" rx="44" ry="26" fill="#78350f"/><circle cx="182" cy="285" r="18" fill="#78350f"/></svg>'
+    ];
+    return scenes[idx % scenes.length];
+  }
+
+  function renderShowcaseVideosLoop() {
     const grid = $('showcaseVideosGrid');
     if (!grid) return;
     grid.innerHTML = '';
-    const valid = (Array.isArray(videos) ? videos : []).filter(v => isSafeExternalUrl(v?.instagram_url));
-    if (!valid.length) {
+
+    const plat = showcaseState.platform || 'youtube';
+    const allValid = showcaseState.videos.filter(v => isSafeExternalUrl(v?.instagram_url));
+    const filtered = allValid.filter(v => String(v.platform || 'instagram').toLowerCase() === plat);
+    const pool = filtered.length ? filtered : allValid;
+
+    const prevBtn = $('showcasePrevLoopBtn');
+    const nextBtn = $('showcaseNextLoopBtn');
+    if (prevBtn) prevBtn.disabled = pool.length === 0;
+    if (nextBtn) nextBtn.disabled = pool.length === 0;
+
+    if (!pool.length) {
       const emp = document.createElement('div');
-      emp.style.cssText = 'grid-column:1/-1;font-size:12.5px;color:#94a3b8;padding:12px;border:1px dashed rgba(148,163,184,0.24);border-radius:12px;text-align:center;';
-      emp.textContent = 'No featured video previews configured yet.';
+      emp.style.cssText = 'grid-column:1/-1;font-size:12.5px;color:#94a3b8;padding:18px;border:1px dashed rgba(148,163,184,0.24);border-radius:12px;text-align:center;';
+      emp.textContent = `No ${plat.toUpperCase()} videos added yet.`;
       grid.appendChild(emp);
       return;
     }
-    valid.slice(0, 3).forEach((vid, idx) => {
+
+    const showCount = Math.min(3, pool.length);
+    const startIdx = ((showcaseState.offset % pool.length) + pool.length) % pool.length;
+    for (let i = 0; i < showCount; i++) {
+      const itemIdx = (startIdx + i) % pool.length;
+      const vid = pool[itemIdx];
+      const vPlat = String(vid.platform || plat).toLowerCase();
+      const targetUrl = vid.instagram_url;
+      const ytId = vPlat === 'youtube' ? extractYouTubeId(targetUrl) : '';
+      const resolvedThumb = (vid.thumb_url && isSafeExternalUrl(vid.thumb_url))
+        ? vid.thumb_url
+        : (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : '');
+
       const card = document.createElement('a');
-      card.className = `showcase-vid-card vid-theme-${(idx % 3) + 1}`;
-      card.href = vid.instagram_url;
+      card.className = 'showcase-vid-card';
+      card.href = targetUrl;
       card.target = '_blank';
       card.rel = 'noopener noreferrer';
-      card.title = `Watch "${vid.title}" on Instagram`;
+      card.title = `Watch "${vid.title}" on ${vPlat === 'youtube' ? 'YouTube' : 'Instagram'}`;
 
-      if (vid.thumb_url && isSafeExternalUrl(vid.thumb_url)) {
+      const mediaWrap = document.createElement('div');
+      mediaWrap.className = 'showcase-vid-media-wrap';
+      if (vid.preview_video_url && isSafeExternalUrl(vid.preview_video_url)) {
+        const videoEl = document.createElement('video');
+        videoEl.className = 'showcase-vid-media';
+        videoEl.src = vid.preview_video_url;
+        videoEl.autoplay = true;
+        videoEl.loop = true;
+        videoEl.muted = true;
+        videoEl.playsInline = true;
+        mediaWrap.appendChild(videoEl);
+      } else if (resolvedThumb) {
         const img = document.createElement('img');
-        img.className = 'showcase-vid-thumb';
-        img.src = vid.thumb_url;
-        img.alt = vid.title || 'Video preview';
+        img.className = 'showcase-vid-media';
+        img.src = resolvedThumb;
+        img.alt = vid.title || 'Video thumbnail';
         img.loading = 'lazy';
-        card.appendChild(img);
+        mediaWrap.appendChild(img);
+      } else {
+        mediaWrap.innerHTML = buildSharpFallbackSvgThumb(itemIdx);
       }
+      card.appendChild(mediaWrap);
 
-      const overlay = document.createElement('div');
-      overlay.className = 'showcase-vid-overlay';
+      const playBadge = document.createElement('div');
+      playBadge.className = `showcase-vid-play-btn ${vPlat === 'youtube' ? 'is-yt' : 'is-ig'}`;
+      playBadge.textContent = '▶';
+      card.appendChild(playBadge);
 
-      const topRow = document.createElement('div');
-      topRow.className = 'showcase-vid-top';
-      const tagPill = document.createElement('span');
-      tagPill.className = 'showcase-vid-tag';
-      tagPill.textContent = vid.tag || 'Instagram Reel';
-      const igBadge = document.createElement('span');
-      igBadge.className = 'showcase-vid-ig-pill';
-      igBadge.textContent = '📸 IG Reel';
-      topRow.append(tagPill, igBadge);
-
-      const centerPlay = document.createElement('div');
-      centerPlay.className = 'showcase-vid-play-wrap';
-      const playCircle = document.createElement('div');
-      playCircle.className = 'showcase-vid-play-btn';
-      playCircle.textContent = '▶';
-      const playLbl = document.createElement('span');
-      playLbl.className = 'showcase-vid-play-lbl';
-      playLbl.textContent = 'Play on Instagram';
-      centerPlay.append(playCircle, playLbl);
-
-      const bottomRow = document.createElement('div');
-      bottomRow.className = 'showcase-vid-bottom';
+      const bottomBar = document.createElement('div');
+      bottomBar.className = 'showcase-vid-bottom-bar';
       const titleEl = document.createElement('div');
       titleEl.className = 'showcase-vid-title';
       titleEl.textContent = vid.title || 'Sample AI Video';
-      const durEl = document.createElement('div');
-      durEl.className = 'showcase-vid-dur';
-      durEl.textContent = vid.duration || '0:30 • 4K';
-      bottomRow.append(titleEl, durEl);
+      const metaEl = document.createElement('div');
+      metaEl.className = 'showcase-vid-dur';
+      metaEl.textContent = `${vid.duration || '0:30 • 4K'} • ${vPlat === 'youtube' ? 'Play on YouTube' : 'Play on Instagram'}`;
+      bottomBar.append(titleEl, metaEl);
+      card.appendChild(bottomBar);
 
-      overlay.append(topRow, centerPlay, bottomRow);
-      card.appendChild(overlay);
       grid.appendChild(card);
-    });
+    }
   }
 
-  function renderSocialShowcase(meta, links, featuredVideos = []) {
-    const badgeTxt = meta?.badge || 'Official Creator Channels';
-    const titleTxt = meta?.title || 'Watch Our AI Videos & Creations';
-    const subTxt = meta?.subtitle || 'Explore our official social media channels to watch viral AI story animations, reels, and sample videos.';
-
-    if ($('studioShowcaseBadge')) $('studioShowcaseBadge').textContent = badgeTxt;
-    if ($('studioShowcaseTitle')) $('studioShowcaseTitle').textContent = titleTxt;
-    if ($('studioShowcaseSubtitle')) $('studioShowcaseSubtitle').textContent = subTxt;
-
-    renderShowcaseVideos(featuredVideos);
-
-    const validLinks = (Array.isArray(links) ? links : []).filter(item => isSafeExternalUrl(item?.url));
+  function renderShowcasePlatformTabs() {
     const box = $('studioShowcaseLinks');
     if (!box) return;
     box.innerHTML = '';
-    if (!validLinks.length) {
-      const emp = document.createElement('div');
-      emp.style.cssText = 'grid-column:1/-1;font-size:12.5px;color:#94a3b8;padding:12px;border:1px dashed rgba(148,163,184,0.24);border-radius:12px;text-align:center;';
-      emp.textContent = 'Social media channels can be added from the Admin Panel.';
-      box.appendChild(emp);
-      return;
-    }
-    validLinks.forEach(item => {
-      const plat = SOCIAL_PLATFORM_META[String(item.platform || 'website').toLowerCase()] || SOCIAL_PLATFORM_META.website;
-      const card = document.createElement('a');
-      card.className = `showcase-social-card ${plat.cls}`;
-      card.href = item.url;
-      card.target = '_blank';
-      card.rel = 'noopener noreferrer';
+
+    const validLinks = showcaseState.links.filter(item => isSafeExternalUrl(item?.url));
+    const displayList = validLinks.length
+      ? validLinks
+      : [
+          { platform: 'youtube', name: 'YouTube', handle: '@zuppo.ai4', url: 'https://www.youtube.com/@zuppo.ai4' },
+          { platform: 'instagram', name: 'Instagram', handle: '@zuppo.ai4', url: 'https://www.instagram.com/zuppo.ai4/' }
+        ];
+
+    displayList.forEach(item => {
+      const pKey = String(item.platform || 'youtube').toLowerCase();
+      const isSelected = showcaseState.platform === pKey;
+
+      const card = document.createElement('div');
+      card.className = `showcase-plat-tab ${isSelected ? 'active' : ''} ${pKey === 'youtube' ? 'is-yt' : (pKey === 'instagram' ? 'is-ig' : '')}`;
+      card.role = 'button';
+      card.tabIndex = 0;
+      card.onclick = () => {
+        showcaseState.platform = pKey === 'youtube' || pKey === 'instagram' ? pKey : showcaseState.platform;
+        showcaseState.offset = 0;
+        renderShowcasePlatformTabs();
+        renderShowcaseVideosLoop();
+      };
 
       const left = document.createElement('div');
       left.className = 'showcase-soc-left';
-
       const ico = document.createElement('div');
-      ico.className = 'showcase-soc-ico';
-      ico.textContent = plat.icon;
+      ico.className = 'showcase-brand-svg';
+      ico.innerHTML = getSocialBrandSvg(pKey);
 
       const txt = document.createElement('div');
       txt.className = 'showcase-soc-txt';
-      const topRow = document.createElement('div');
-      topRow.className = 'showcase-soc-name';
-      topRow.textContent = item.name || plat.label;
+      const nameEl = document.createElement('div');
+      nameEl.className = 'showcase-soc-name';
+      nameEl.textContent = item.name || (pKey === 'youtube' ? 'YouTube' : 'Instagram');
       if (item.handle) {
         const hSpan = document.createElement('span');
         hSpan.className = 'showcase-soc-handle';
         hSpan.textContent = item.handle;
-        topRow.appendChild(hSpan);
+        nameEl.appendChild(hSpan);
       }
-      const tagEl = document.createElement('div');
-      tagEl.className = 'showcase-soc-tag';
-      tagEl.textContent = item.tagline || `Visit ${plat.label} channel`;
-      txt.append(topRow, tagEl);
+      txt.appendChild(nameEl);
       left.append(ico, txt);
 
-      const cta = document.createElement('span');
-      cta.className = 'showcase-soc-cta';
-      cta.textContent = plat.cta;
+      const visitA = document.createElement('a');
+      visitA.className = 'showcase-soc-cta';
+      visitA.href = item.url;
+      visitA.target = '_blank';
+      visitA.rel = 'noopener noreferrer';
+      visitA.textContent = pKey === 'youtube' ? 'Open YT ↗' : (pKey === 'instagram' ? 'Open IG ↗' : 'Visit ↗');
+      visitA.onclick = ev => ev.stopPropagation();
 
-      card.append(left, cta);
+      card.append(left, visitA);
       box.appendChild(card);
     });
+  }
+
+  function stepShowcaseLoop(delta) {
+    const plat = showcaseState.platform || 'youtube';
+    const allValid = showcaseState.videos.filter(v => isSafeExternalUrl(v?.instagram_url));
+    const filtered = allValid.filter(v => String(v.platform || 'instagram').toLowerCase() === plat);
+    const pool = filtered.length ? filtered : allValid;
+    if (!pool.length) return;
+    showcaseState.offset = ((showcaseState.offset + delta) % pool.length + pool.length) % pool.length;
+    renderShowcaseVideosLoop();
+  }
+
+  if ($('showcasePrevLoopBtn')) $('showcasePrevLoopBtn').onclick = () => stepShowcaseLoop(-3);
+  if ($('showcaseNextLoopBtn')) $('showcaseNextLoopBtn').onclick = () => stepShowcaseLoop(3);
+
+  function renderSocialShowcase(meta, links, featuredVideos = []) {
+    showcaseState.links = Array.isArray(links) ? links : [];
+    showcaseState.videos = Array.isArray(featuredVideos) ? featuredVideos : [];
+    renderShowcasePlatformTabs();
+    renderShowcaseVideosLoop();
   }
 
   async function loadPublicSocialShowcase() {

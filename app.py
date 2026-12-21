@@ -350,26 +350,62 @@ def load_config() -> dict[str, Any]:
                     ])
                     data.setdefault("featured_videos", [
                         {
+                            "id": "vid_yt_1",
+                            "platform": "youtube",
+                            "title": "Honest Woodcutter AI Story",
+                            "instagram_url": "https://www.youtube.com/@zuppo.ai4/shorts",
+                            "thumb_url": "",
+                            "preview_video_url": "",
+                            "duration": "0:32 • 4K",
+                            "tag": "YouTube Short"
+                        },
+                        {
+                            "id": "vid_yt_2",
+                            "platform": "youtube",
+                            "title": "Tea Stall Comedy Animation",
+                            "instagram_url": "https://www.youtube.com/@zuppo.ai4/shorts",
+                            "thumb_url": "",
+                            "preview_video_url": "",
+                            "duration": "0:45 • 4K",
+                            "tag": "Comedy AI"
+                        },
+                        {
+                            "id": "vid_yt_3",
+                            "platform": "youtube",
+                            "title": "Two Friends & Bear Cartoon",
+                            "instagram_url": "https://www.youtube.com/@zuppo.ai4/shorts",
+                            "thumb_url": "",
+                            "preview_video_url": "",
+                            "duration": "0:55 • 4K",
+                            "tag": "2D Classic"
+                        },
+                        {
                             "id": "vid_ig_1",
+                            "platform": "instagram",
                             "title": "Honest Woodcutter AI Story",
                             "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
                             "thumb_url": "",
+                            "preview_video_url": "",
                             "duration": "0:32 • 1080p",
                             "tag": "Story Reel"
                         },
                         {
                             "id": "vid_ig_2",
+                            "platform": "instagram",
                             "title": "Tea Stall Comedy Animation",
                             "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
                             "thumb_url": "",
+                            "preview_video_url": "",
                             "duration": "0:45 • 4K",
                             "tag": "Comedy AI"
                         },
                         {
                             "id": "vid_ig_3",
+                            "platform": "instagram",
                             "title": "Two Friends & Bear Cartoon",
                             "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
                             "thumb_url": "",
+                            "preview_video_url": "",
                             "duration": "0:55 • 4K",
                             "tag": "2D Classic"
                         }
@@ -410,26 +446,62 @@ def load_config() -> dict[str, Any]:
             ],
             "featured_videos": [
                 {
+                    "id": "vid_yt_1",
+                    "platform": "youtube",
+                    "title": "Honest Woodcutter AI Story",
+                    "instagram_url": "https://www.youtube.com/@zuppo.ai4/shorts",
+                    "thumb_url": "",
+                    "preview_video_url": "",
+                    "duration": "0:32 • 4K",
+                    "tag": "YouTube Short"
+                },
+                {
+                    "id": "vid_yt_2",
+                    "platform": "youtube",
+                    "title": "Tea Stall Comedy Animation",
+                    "instagram_url": "https://www.youtube.com/@zuppo.ai4/shorts",
+                    "thumb_url": "",
+                    "preview_video_url": "",
+                    "duration": "0:45 • 4K",
+                    "tag": "Comedy AI"
+                },
+                {
+                    "id": "vid_yt_3",
+                    "platform": "youtube",
+                    "title": "Two Friends & Bear Cartoon",
+                    "instagram_url": "https://www.youtube.com/@zuppo.ai4/shorts",
+                    "thumb_url": "",
+                    "preview_video_url": "",
+                    "duration": "0:55 • 4K",
+                    "tag": "2D Classic"
+                },
+                {
                     "id": "vid_ig_1",
+                    "platform": "instagram",
                     "title": "Honest Woodcutter AI Story",
                     "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
                     "thumb_url": "",
+                    "preview_video_url": "",
                     "duration": "0:32 • 1080p",
                     "tag": "Story Reel"
                 },
                 {
                     "id": "vid_ig_2",
+                    "platform": "instagram",
                     "title": "Tea Stall Comedy Animation",
                     "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
                     "thumb_url": "",
+                    "preview_video_url": "",
                     "duration": "0:45 • 4K",
                     "tag": "Comedy AI"
                 },
                 {
                     "id": "vid_ig_3",
+                    "platform": "instagram",
                     "title": "Two Friends & Bear Cartoon",
                     "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
                     "thumb_url": "",
+                    "preview_video_url": "",
                     "duration": "0:55 • 4K",
                     "tag": "2D Classic"
                 }
@@ -1617,11 +1689,13 @@ class CreatorShowcaseMetaReq(BaseModel):
 
 
 class FeaturedVideoReq(BaseModel):
+    platform: str = Field("instagram", max_length=24)
     title: str = Field(..., min_length=1, max_length=60)
     instagram_url: str = Field(..., min_length=3, max_length=600)
     thumb_url: str = Field("", max_length=600)
+    preview_video_url: str = Field("", max_length=600)
     duration: str = Field("0:30 • 4K", max_length=30)
-    tag: str = Field("Instagram Reel", max_length=30)
+    tag: str = Field("Reel", max_length=30)
 
 
 class AdminRefreshModelsReq(BaseModel):
@@ -2724,31 +2798,42 @@ async def admin_page(request: Request):
 
           <div class="card-hdr">
             <div>
-              <h2>🎬 Featured Video Previews (Plays on Instagram)</h2>
-              <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Add 2–3 video previews shown inside the centered Social Showcase popup. Clicking any preview redirects the user to play the Reel on Instagram.</div>
+              <h2>🎬 Featured Video Previews (YouTube &amp; Instagram 3-Video Loop)</h2>
+              <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Add YouTube or Instagram videos shown 3-at-a-time in a loop inside the centered Social Showcase popup. YouTube thumbnails auto-load from YouTube URLs, or paste any sharp Thumbnail Image / MP4 Preview URL.</div>
             </div>
           </div>
           <div class="row">
-            <div style="flex:1.2;min-width:160px;">
+            <div style="flex:0.7;min-width:130px;">
+              <span class="fld-lbl">Platform</span>
+              <select id="featVidPlatform" style="width:100%;">
+                <option value="youtube">YouTube</option>
+                <option value="instagram" selected>Instagram</option>
+              </select>
+            </div>
+            <div style="flex:1.1;min-width:150px;">
               <span class="fld-lbl">Video Title</span>
               <input type="text" id="featVidTitle" maxlength="60" placeholder="e.g. Viral AI Story Reel" style="width:100%;" />
             </div>
             <div style="flex:1.6;min-width:200px;">
-              <span class="fld-lbl">Instagram Reel / Video URL</span>
-              <input type="text" id="featVidUrl" placeholder="https://www.instagram.com/reel/..." style="width:100%;" />
+              <span class="fld-lbl">Watch URL (YouTube or Instagram)</span>
+              <input type="text" id="featVidUrl" placeholder="https://www.youtube.com/shorts/... or https://www.instagram.com/reel/..." style="width:100%;" />
             </div>
           </div>
           <div class="row">
-            <div style="flex:1.4;min-width:180px;">
-              <span class="fld-lbl">Optional Thumbnail Image URL</span>
-              <input type="text" id="featVidThumb" placeholder="https://... (leave blank for gradient card)" style="width:100%;" />
+            <div style="flex:1.2;min-width:160px;">
+              <span class="fld-lbl">Thumbnail Image URL (auto for YouTube)</span>
+              <input type="text" id="featVidThumb" placeholder="https://... (sharp JPG/PNG thumbnail)" style="width:100%;" />
             </div>
-            <div style="flex:0.7;min-width:110px;">
+            <div style="flex:1.2;min-width:160px;">
+              <span class="fld-lbl">Optional Preview MP4 URL</span>
+              <input type="text" id="featVidPreviewMp4" placeholder="https://.../sample.mp4 (optional looping clip)" style="width:100%;" />
+            </div>
+            <div style="flex:0.65;min-width:100px;">
               <span class="fld-lbl">Tag</span>
-              <input type="text" id="featVidTag" maxlength="30" value="Instagram Reel" style="width:100%;" />
+              <input type="text" id="featVidTag" maxlength="30" value="AI Reel" style="width:100%;" />
             </div>
-            <div style="flex:0.7;min-width:110px;">
-              <span class="fld-lbl">Duration Badge</span>
+            <div style="flex:0.65;min-width:100px;">
+              <span class="fld-lbl">Duration</span>
               <input type="text" id="featVidDur" maxlength="30" value="0:30 • 4K" style="width:100%;" />
             </div>
             <div style="align-self:flex-end;">
@@ -2759,8 +2844,8 @@ async def admin_page(request: Request):
             <table>
               <thead>
                 <tr>
-                  <th>Title &amp; Tag</th>
-                  <th>Instagram URL</th>
+                  <th>Platform &amp; Title</th>
+                  <th>Watch URL</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -2917,7 +3002,7 @@ async def admin_page(request: Request):
         const tr = document.createElement('tr');
         const tdT = document.createElement('td');
         tdT.innerHTML = `<div style="font-weight:700;"></div><div style="font-size:11px;color:#94a3b8;"></div>`;
-        tdT.children[0].textContent = item.title || '';
+        tdT.children[0].textContent = `[${String(item.platform || 'instagram').toUpperCase()}] ${item.title || ''}`;
         tdT.children[1].textContent = `${item.tag || 'Reel'} • ${item.duration || ''}`;
         const tdU = document.createElement('td');
         const a = document.createElement('a');
@@ -3848,22 +3933,25 @@ async def admin_page(request: Request):
 
     if ($('addFeaturedVidBtn')) {
       $('addFeaturedVidBtn').onclick = async () => {
+        const platform = ($('featVidPlatform')?.value || 'instagram').trim();
         const title = ($('featVidTitle')?.value || '').trim();
         const instagram_url = ($('featVidUrl')?.value || '').trim();
         const thumb_url = ($('featVidThumb')?.value || '').trim();
-        const tag = ($('featVidTag')?.value || 'Instagram Reel').trim();
+        const preview_video_url = ($('featVidPreviewMp4')?.value || '').trim();
+        const tag = ($('featVidTag')?.value || 'AI Reel').trim();
         const duration = ($('featVidDur')?.value || '0:30 • 4K').trim();
-        if (!title || !instagram_url) return showMsg('Please enter Video Title and Instagram URL.', 'err');
+        if (!title || !instagram_url) return showMsg('Please enter Video Title and Watch URL.', 'err');
         try {
           await api('/api/admin/social-videos', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ title, instagram_url, thumb_url, tag, duration })
+            body: JSON.stringify({ platform, title, instagram_url, thumb_url, preview_video_url, tag, duration })
           });
           if ($('featVidTitle')) $('featVidTitle').value = '';
           if ($('featVidUrl')) $('featVidUrl').value = '';
           if ($('featVidThumb')) $('featVidThumb').value = '';
-          showMsg(`✓ Added featured video preview "${title}".`, 'ok');
+          if ($('featVidPreviewMp4')) $('featVidPreviewMp4').value = '';
+          showMsg(`✓ Added ${platform.toUpperCase()} video preview "${title}".`, 'ok');
           await loadAll();
         } catch (e) {
           showMsg(e.message, 'err');
@@ -4769,21 +4857,27 @@ async def api_admin_delete_social(social_id: str, _admin: dict = Depends(require
 
 @app.post("/api/admin/social-videos")
 async def api_admin_add_social_video(req: FeaturedVideoReq, _admin: dict = Depends(require_admin)):
+    plat = "youtube" if str(req.platform or "").strip().lower() == "youtube" else "instagram"
     sanitized = _sanitize_custom_link(req.title, req.instagram_url, "🎬")
     thumb = ""
     if (req.thumb_url or "").strip():
         thumb = _sanitize_custom_link("thumb", req.thumb_url, "🖼")["url"]
+    prev_mp4 = ""
+    if (req.preview_video_url or "").strip():
+        prev_mp4 = _sanitize_custom_link("preview", req.preview_video_url, "🎬")["url"]
     cfg = load_config()
     v_list = cfg.setdefault("featured_videos", [])
-    if len(v_list) >= 6:
-        raise HTTPException(status_code=400, detail="Maximum 6 featured video previews allowed.")
+    if len(v_list) >= 18:
+        raise HTTPException(status_code=400, detail="Maximum 18 featured video previews allowed.")
     item = {
         "id": f"vid_{uuid.uuid4().hex[:10]}",
+        "platform": plat,
         "title": sanitized["title"],
         "instagram_url": sanitized["url"],
         "thumb_url": thumb,
+        "preview_video_url": prev_mp4,
         "duration": re.sub(r"\s+", " ", (req.duration or "0:30 • 4K").strip())[:30],
-        "tag": re.sub(r"\s+", " ", (req.tag or "Instagram Reel").strip())[:30],
+        "tag": re.sub(r"\s+", " ", (req.tag or "AI Reel").strip())[:30],
         "created_at": datetime.now().isoformat(timespec="seconds"),
     }
     v_list.append(item)
