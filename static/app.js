@@ -1122,6 +1122,14 @@
     return '';
   }
 
+  function isSafeMediaUrl(rawUrl) {
+    const s = String(rawUrl || '').trim();
+    if (!s) return false;
+    if (s.startsWith('/api/public/social-thumb/')) return true;
+    return isSafeExternalUrl(s);
+  }
+
+  let socialThumbRetryTimer = null;
   function renderShowcaseVideosLoop() {
     const grid = $('showcaseVideosGrid');
     if (!grid) return;
@@ -1144,7 +1152,7 @@
       const emp = document.createElement('div');
       emp.className = 'showcase-empty-channel';
       const msg = document.createElement('div');
-      msg.textContent = `No channel videos fetched automatically for ${plat === 'youtube' ? 'YouTube' : 'Instagram'} yet.`;
+      msg.textContent = `Loading or no videos synced for ${plat === 'youtube' ? 'YouTube' : 'Instagram'} yet.`;
       const btn = document.createElement('a');
       btn.className = 'btn accent sm';
       btn.href = chUrl;
@@ -1156,6 +1164,7 @@
       return;
     }
 
+    let missingThumbCount = 0;
     const showCount = Math.min(3, pool.length);
     const startIdx = ((showcaseState.offset % pool.length) + pool.length) % pool.length;
     for (let i = 0; i < showCount; i++) {
@@ -1164,8 +1173,7 @@
       const vPlat = String(vid.platform || plat).toLowerCase();
       const targetUrl = vid.instagram_url;
       const ytId = vPlat === 'youtube' ? extractYouTubeId(targetUrl) : '';
-      const igCode = vPlat === 'instagram' ? extractInstagramShortcode(targetUrl) : '';
-      const resolvedThumb = (vid.thumb_url && isSafeExternalUrl(vid.thumb_url))
+      const resolvedThumb = (vid.thumb_url && isSafeMediaUrl(vid.thumb_url))
         ? vid.thumb_url
         : (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : '');
 
@@ -1178,7 +1186,7 @@
 
       const mediaWrap = document.createElement('div');
       mediaWrap.className = 'showcase-vid-media-wrap';
-      if (vid.preview_video_url && isSafeExternalUrl(vid.preview_video_url)) {
+      if (vid.preview_video_url && isSafeMediaUrl(vid.preview_video_url)) {
         const videoEl = document.createElement('video');
         videoEl.className = 'showcase-vid-media';
         videoEl.src = vid.preview_video_url;
@@ -1192,15 +1200,14 @@
         img.className = 'showcase-vid-media';
         img.src = resolvedThumb;
         img.alt = vid.title || 'Channel video thumbnail';
-        img.loading = 'lazy';
+        img.referrerPolicy = 'no-referrer';
+        img.loading = 'eager';
         mediaWrap.appendChild(img);
-      } else if (igCode) {
-        const ifr = document.createElement('iframe');
-        ifr.className = 'showcase-vid-media showcase-ig-embed';
-        ifr.src = `https://www.instagram.com/reel/${encodeURIComponent(igCode)}/embed/`;
-        ifr.setAttribute('loading', 'lazy');
-        ifr.setAttribute('frameborder', '0');
-        mediaWrap.appendChild(ifr);
+      } else {
+        missingThumbCount++;
+        const cleanPlaceholder = document.createElement('div');
+        cleanPlaceholder.className = `showcase-vid-clean-bg ${vPlat === 'youtube' ? 'is-yt' : 'is-ig'}`;
+        mediaWrap.appendChild(cleanPlaceholder);
       }
       card.appendChild(mediaWrap);
 
@@ -1221,6 +1228,17 @@
       card.appendChild(bottomBar);
 
       grid.appendChild(card);
+    }
+
+    // If background server fetch is still caching thumbnails/live videos, refresh once cleanly
+    const modalOpen = $('socialShowcaseModal') && !$('socialShowcaseModal').classList.contains('hidden');
+    if (modalOpen && missingThumbCount > 0 && !socialThumbRetryTimer) {
+      socialThumbRetryTimer = setTimeout(() => {
+        socialThumbRetryTimer = null;
+        if ($('socialShowcaseModal') && !$('socialShowcaseModal').classList.contains('hidden')) {
+          loadPublicSocialShowcase();
+        }
+      }, 2500);
     }
   }
 

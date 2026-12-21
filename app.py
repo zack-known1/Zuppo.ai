@@ -86,6 +86,7 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = _resolve_data_dir()
 STATIC_DIR = BASE_DIR / "static"
 PROJECTS_DIR = DATA_DIR / "projects"
+SOCIAL_THUMBS_DIR = DATA_DIR / "social_thumbs"
 SECRET_FILE = DATA_DIR / ".studio_secret"
 CONFIG_FILE = DATA_DIR / ".studio_config.json"
 TOKENS_FILE = DATA_DIR / ".studio_tokens.json"
@@ -93,6 +94,7 @@ ACCESS_FILE = DATA_DIR / ".studio_access.json"
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+SOCIAL_THUMBS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def _load_dotenv_file() -> None:
@@ -4905,40 +4907,174 @@ async def _fetch_instagram_channel_videos(profile_url: str) -> list[dict[str, st
     return videos
 
 
-async def _fetch_og_image_for_url(url: str) -> str:
-    """Best-effort fetch of og:image thumbnail for a pasted YouTube/Instagram link."""
+_SOCIAL_BG_REFRESH_RUNNING = False
+
+
+def _social_thumb_file(vid_id: str) -> Optional[Path]:
+    clean_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(vid_id or ""))
+    if not clean_id:
+        return None
+    for ext in ("jpg", "jpeg", "png", "webp"):
+        p = SOCIAL_THUMBS_DIR / f"{clean_id}.{ext}"
+        if p.exists() and p.stat().st_size > 200:
+            return p
+    return None
+
+
+async def _download_and_save_social_thumb(vid_id: str, img_url: str, client: httpx.AsyncClient) -> str:
+    clean_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(vid_id or ""))
+    if not clean_id or not img_url:
+        return ""
     try:
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        }
-        async with httpx.AsyncClient(timeout=6.0, follow_redirects=True, headers=headers) as client:
-            r = await client.get(url)
-            if r.status_code == 200 and r.text:
-                m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', r.text, flags=re.IGNORECASE)
-                if not m:
-                    m = re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']', r.text, flags=re.IGNORECASE)
-                if m:
-                    return m.group(1).replace("&amp;", "&").strip()
+        r = await client.get(img_url)
+        ctype = str(r.headers.get("content-type") or "").lower()
+        if r.status_code == 200 and r.content and len(r.content) > 500 and ("image/" in ctype or img_url.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))):
+            ext = "png" if "png" in ctype else ("webp" if "webp" in ctype else "jpg")
+            out_p = SOCIAL_THUMBS_DIR / f"{clean_id}.{ext}"
+            out_p.write_bytes(r.content)
+            return f"/api/public/social-thumb/{clean_id}"
     except Exception:
         pass
     return ""
 
 
+async def _fetch_og_image_for_url(url: str, vid_id: str = "") -> str:
+    """Fetch & locally cache crisp thumbnail for an Instagram Reel or YouTube URL."""
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    ig_m = re.search(r"instagram\.com/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)", str(url or ""), flags=re.IGNORECASE)
+    ig_code = ig_m.group(1) if ig_m else ""
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True, headers=headers) as client:
+            if ig_code:
+                # 1. Try Instagram /media/?size=l endpoint
+                saved = await _download_and_save_social_thumb(vid_id, f"https://www.instagram.com/p/{ig_code}/media/?size=l", client)
+                if saved:
+                    return saved
+                # 2. Try Instagram /embed/captioned/ and /embed/ HTML
+                for emb_path in (f"https://www.instagram.com/reel/{ig_code}/embed/captioned/", f"https://www.instagram.com/reel/{ig_code}/embed/"):
+                    try:
+                        r = await client.get(emb_path)
+                        if r.status_code == 200 and r.text:
+                            m = (
+                                re.search(r'<img[^>]+class="[^"]*EmbeddedMediaImage[^"]*"[^>]+src="([^"]+)"', r.text, flags=re.IGNORECASE)
+                                or re.search(r'<img[^>]+src="([^"]+)"[^>]+class="[^"]*EmbeddedMediaImage[^"]*"', r.text, flags=re.IGNORECASE)
+                                or re.search(r'"thumbnail_url"\s*:\s*"([^"]+)"', r.text)
+                                or re.search(r'"display_url"\s*:\s*"([^"]+)"', r.text)
+                            )
+                            if m:
+                                cand = m.group(1).replace("\\u0026", "&").replace("\\/", "/").replace("&amp;", "&").strip()
+                                if vid_id:
+                                    saved = await _download_and_save_social_thumb(vid_id, cand, client)
+                                    if saved:
+                                        return saved
+                                return cand
+                    except Exception:
+                        continue
+            # 3. Direct page og:image fallback
+            r = await client.get(url)
+            if r.status_code == 200 and r.text:
+                m = (
+                    re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', r.text, flags=re.IGNORECASE)
+                    or re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']', r.text, flags=re.IGNORECASE)
+                )
+                if m:
+                    cand = m.group(1).replace("&amp;", "&").strip()
+                    if vid_id:
+                        saved = await _download_and_save_social_thumb(vid_id, cand, client)
+                        if saved:
+                            return saved
+                    return cand
+    except Exception:
+        pass
+
+    # 4. yt-dlp metadata thumbnail fallback
+    ytdlp = _find_ytdlp_cmd()
+    if ytdlp:
+        try:
+            res = await asyncio.to_thread(_run_subprocess, [*ytdlp, "--skip-download", "--dump-single-json", url], 12)
+            if res.returncode == 0 and res.stdout:
+                info = json.loads(res.stdout)
+                cand = str(info.get("thumbnail") or "").strip()
+                if cand:
+                    if vid_id:
+                        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True, headers=headers) as client:
+                            saved = await _download_and_save_social_thumb(vid_id, cand, client)
+                            if saved:
+                                return saved
+                    return cand
+        except Exception:
+            pass
+    return ""
+
+
+async def _bg_refresh_social_videos_and_thumbs() -> None:
+    global _SOCIAL_BG_REFRESH_RUNNING
+    if _SOCIAL_BG_REFRESH_RUNNING:
+        return
+    _SOCIAL_BG_REFRESH_RUNNING = True
+    try:
+        cfg = load_config()
+        await _get_live_channel_videos_cached(cfg, force_refresh=True)
+        # Also populate missing thumbnails for Admin-added Instagram videos
+        v_list = cfg.get("featured_videos") or []
+        changed = False
+        for item in v_list:
+            if not isinstance(item, dict):
+                continue
+            vid_id = str(item.get("id") or "")
+            u = str(item.get("instagram_url") or "")
+            if vid_id and u and not _social_thumb_file(vid_id):
+                if str(item.get("thumb_url") or "").strip() and str(item.get("thumb_url")).startswith("http"):
+                    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                        loc = await _download_and_save_social_thumb(vid_id, str(item["thumb_url"]), client)
+                        if loc:
+                            item["thumb_url"] = loc
+                            changed = True
+                elif str(item.get("platform") or "").lower() == "instagram":
+                    loc = await _fetch_og_image_for_url(u, vid_id=vid_id)
+                    if loc:
+                        item["thumb_url"] = loc
+                        changed = True
+        if changed:
+            save_config(cfg)
+    except Exception:
+        pass
+    finally:
+        _SOCIAL_BG_REFRESH_RUNNING = False
+
+
+def _merge_social_videos_fast(cfg: dict[str, Any]) -> list[dict[str, Any]]:
+    manual_videos = [dict(v) for v in (cfg.get("featured_videos") or []) if isinstance(v, dict)]
+    live_list = [dict(v) for v in (_SOCIAL_VIDEO_CACHE.get("videos") or []) if isinstance(v, dict)]
+    merged: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for item in [*manual_videos, *live_list]:
+        u = str(item.get("instagram_url") or "").strip()
+        if not u or u in seen_urls:
+            continue
+        vid_id = str(item.get("id") or "")
+        if vid_id and _social_thumb_file(vid_id):
+            item["thumb_url"] = f"/api/public/social-thumb/{vid_id}"
+        seen_urls.add(u)
+        merged.append(item)
+    return merged
+
+
 async def _get_live_channel_videos_cached(cfg: dict[str, Any], force_refresh: bool = False) -> list[dict[str, Any]]:
     social_links = cfg.get("social_links") or []
-    manual_videos = [v for v in (cfg.get("featured_videos") or []) if isinstance(v, dict)]
     sig = json.dumps(
         [{"p": s.get("platform"), "u": s.get("url")} for s in social_links if isinstance(s, dict)],
         sort_keys=True,
     )
     now = time.time()
     if (
-        not force_refresh
-        and _SOCIAL_VIDEO_CACHE["sig"] == sig
-        and (now - float(_SOCIAL_VIDEO_CACHE["ts"] or 0.0)) < _SOCIAL_CACHE_TTL_SEC
+        force_refresh
+        or _SOCIAL_VIDEO_CACHE["sig"] != sig
+        or (now - float(_SOCIAL_VIDEO_CACHE["ts"] or 0.0)) >= _SOCIAL_CACHE_TTL_SEC
     ):
-        live_list = list(_SOCIAL_VIDEO_CACHE["videos"])
-    else:
         tasks = []
         for s in social_links:
             if not isinstance(s, dict):
@@ -4957,30 +5093,47 @@ async def _get_live_channel_videos_cached(cfg: dict[str, Any], force_refresh: bo
         _SOCIAL_VIDEO_CACHE["sig"] = sig
         _SOCIAL_VIDEO_CACHE["ts"] = now
         _SOCIAL_VIDEO_CACHE["videos"] = live_list
+    return _merge_social_videos_fast(cfg)
 
-    # Merge Admin-curated real videos first, then live-fetched channel videos (deduped by URL)
-    merged: list[dict[str, Any]] = []
-    seen_urls: set[str] = set()
-    for item in [*manual_videos, *live_list]:
-        u = str(item.get("instagram_url") or "").strip()
-        if not u or u in seen_urls:
-            continue
-        seen_urls.add(u)
-        merged.append(item)
-    return merged
+
+@app.get("/api/public/social-thumb/{vid_id}")
+async def api_public_social_thumb(vid_id: str):
+    p = _social_thumb_file(vid_id)
+    if not p:
+        raise HTTPException(status_code=404, detail="Thumbnail not found.")
+    media_type = "image/png" if p.suffix.lower() == ".png" else ("image/webp" if p.suffix.lower() == ".webp" else "image/jpeg")
+    return FileResponse(str(p), media_type=media_type, headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/api/public/socials")
 async def api_public_socials():
     cfg = load_config()
-    merged_videos = await _get_live_channel_videos_cached(cfg, force_refresh=False)
+    social_links = cfg.get("social_links") or []
+    sig = json.dumps(
+        [{"p": s.get("platform"), "u": s.get("url")} for s in social_links if isinstance(s, dict)],
+        sort_keys=True,
+    )
+    stale = (
+        _SOCIAL_VIDEO_CACHE["sig"] != sig
+        or (time.time() - float(_SOCIAL_VIDEO_CACHE["ts"] or 0.0)) >= _SOCIAL_CACHE_TTL_SEC
+    )
+    needs_thumb = any(
+        isinstance(v, dict)
+        and str(v.get("platform") or "").lower() == "instagram"
+        and not _social_thumb_file(str(v.get("id") or ""))
+        for v in (cfg.get("featured_videos") or [])
+    )
+    if (stale or needs_thumb) and not _SOCIAL_BG_REFRESH_RUNNING:
+        asyncio.create_task(_bg_refresh_social_videos_and_thumbs())
+
+    merged_videos = _merge_social_videos_fast(cfg)
     return {
         "creator_showcase": cfg.get("creator_showcase") or {
             "badge": "Official Creator Channels",
             "title": "Follow on Social Media",
             "subtitle": "Watch our latest AI videos & reels directly from our official channels.",
         },
-        "social_links": cfg.get("social_links") or [],
+        "social_links": social_links,
         "featured_videos": merged_videos,
     }
 
@@ -4988,7 +5141,9 @@ async def api_public_socials():
 @app.post("/api/admin/socials/sync")
 async def api_admin_sync_social_videos(_admin: dict = Depends(require_admin)):
     cfg = load_config()
-    merged = await _get_live_channel_videos_cached(cfg, force_refresh=True)
+    await _bg_refresh_social_videos_and_thumbs()
+    cfg = load_config()
+    merged = _merge_social_videos_fast(cfg)
     return {"ok": True, "synced_count": len(merged), "featured_videos": merged}
 
 
@@ -5054,11 +5209,14 @@ async def api_admin_delete_social(social_id: str, _admin: dict = Depends(require
 async def api_admin_add_social_video(req: FeaturedVideoReq, _admin: dict = Depends(require_admin)):
     plat = "youtube" if str(req.platform or "").strip().lower() == "youtube" else "instagram"
     sanitized = _sanitize_custom_link(req.title, req.instagram_url, "🎬")
+    vid_id = f"vid_{uuid.uuid4().hex[:10]}"
     thumb = ""
     if (req.thumb_url or "").strip():
-        thumb = _sanitize_custom_link("thumb", req.thumb_url, "🖼")["url"]
+        cand = _sanitize_custom_link("thumb", req.thumb_url, "🖼")["url"]
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            thumb = await _download_and_save_social_thumb(vid_id, cand, client) or cand
     elif plat == "instagram":
-        thumb = await _fetch_og_image_for_url(sanitized["url"])
+        thumb = await _fetch_og_image_for_url(sanitized["url"], vid_id=vid_id)
     prev_mp4 = ""
     if (req.preview_video_url or "").strip():
         prev_mp4 = _sanitize_custom_link("preview", req.preview_video_url, "🎬")["url"]
@@ -5067,7 +5225,7 @@ async def api_admin_add_social_video(req: FeaturedVideoReq, _admin: dict = Depen
     if len(v_list) >= 18:
         raise HTTPException(status_code=400, detail="Maximum 18 featured video previews allowed.")
     item = {
-        "id": f"vid_{uuid.uuid4().hex[:10]}",
+        "id": vid_id,
         "platform": plat,
         "title": sanitized["title"],
         "instagram_url": sanitized["url"],

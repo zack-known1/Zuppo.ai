@@ -2844,13 +2844,14 @@ iframe#previewFrame {
 .showcase-videos-grid {
   flex: 1;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(175px, 205px));
+  justify-content: center;
   gap: 12px;
 }
 
 @media (max-width: 680px) {
   .showcase-videos-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(145px, 185px));
   }
 }
 
@@ -2858,7 +2859,7 @@ iframe#previewFrame {
   position: relative;
   aspect-ratio: 9 / 16;
   width: 100%;
-  max-height: 360px;
+  max-height: 365px;
   border-radius: 14px;
   overflow: hidden;
   text-decoration: none;
@@ -2890,9 +2891,17 @@ iframe#previewFrame {
   filter: none;
 }
 
-.showcase-ig-embed {
-  pointer-events: none;
-  border: none;
+.showcase-vid-clean-bg {
+  width: 100%;
+  height: 100%;
+}
+
+.showcase-vid-clean-bg.is-yt {
+  background: linear-gradient(155deg, #2b0f17, #0b1020);
+}
+
+.showcase-vid-clean-bg.is-ig {
+  background: linear-gradient(155deg, #2b1230, #0b1020);
 }
 
 .showcase-empty-channel {
