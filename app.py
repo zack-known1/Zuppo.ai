@@ -348,6 +348,32 @@ def load_config() -> dict[str, Any]:
                             "tagline": "Daily Viral AI Story Reels & Behind-the-Scenes"
                         }
                     ])
+                    data.setdefault("featured_videos", [
+                        {
+                            "id": "vid_ig_1",
+                            "title": "Honest Woodcutter AI Story",
+                            "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
+                            "thumb_url": "",
+                            "duration": "0:32 • 1080p",
+                            "tag": "Story Reel"
+                        },
+                        {
+                            "id": "vid_ig_2",
+                            "title": "Tea Stall Comedy Animation",
+                            "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
+                            "thumb_url": "",
+                            "duration": "0:45 • 4K",
+                            "tag": "Comedy AI"
+                        },
+                        {
+                            "id": "vid_ig_3",
+                            "title": "Two Friends & Bear Cartoon",
+                            "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
+                            "thumb_url": "",
+                            "duration": "0:55 • 4K",
+                            "tag": "2D Classic"
+                        }
+                    ])
                     return data
             except Exception:
                 continue
@@ -380,6 +406,32 @@ def load_config() -> dict[str, Any]:
                     "handle": "@zuppo.ai4",
                     "url": "https://www.instagram.com/zuppo.ai4/",
                     "tagline": "Daily Viral AI Story Reels & Behind-the-Scenes"
+                }
+            ],
+            "featured_videos": [
+                {
+                    "id": "vid_ig_1",
+                    "title": "Honest Woodcutter AI Story",
+                    "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
+                    "thumb_url": "",
+                    "duration": "0:32 • 1080p",
+                    "tag": "Story Reel"
+                },
+                {
+                    "id": "vid_ig_2",
+                    "title": "Tea Stall Comedy Animation",
+                    "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
+                    "thumb_url": "",
+                    "duration": "0:45 • 4K",
+                    "tag": "Comedy AI"
+                },
+                {
+                    "id": "vid_ig_3",
+                    "title": "Two Friends & Bear Cartoon",
+                    "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
+                    "thumb_url": "",
+                    "duration": "0:55 • 4K",
+                    "tag": "2D Classic"
                 }
             ],
         }
@@ -1564,6 +1616,14 @@ class CreatorShowcaseMetaReq(BaseModel):
     subtitle: str = Field("", max_length=240)
 
 
+class FeaturedVideoReq(BaseModel):
+    title: str = Field(..., min_length=1, max_length=60)
+    instagram_url: str = Field(..., min_length=3, max_length=600)
+    thumb_url: str = Field("", max_length=600)
+    duration: str = Field("0:30 • 4K", max_length=30)
+    tag: str = Field("Instagram Reel", max_length=30)
+
+
 class AdminRefreshModelsReq(BaseModel):
     provider: Optional[str] = None
     test_models: bool = True
@@ -2659,6 +2719,54 @@ async def admin_page(request: Request):
               <tbody id="adminSocialsTbody"></tbody>
             </table>
           </div>
+
+          <hr style="border:none;border-top:1px solid rgba(255,255,255,0.08);margin:8px 0;" />
+
+          <div class="card-hdr">
+            <div>
+              <h2>🎬 Featured Video Previews (Plays on Instagram)</h2>
+              <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Add 2–3 video previews shown inside the centered Social Showcase popup. Clicking any preview redirects the user to play the Reel on Instagram.</div>
+            </div>
+          </div>
+          <div class="row">
+            <div style="flex:1.2;min-width:160px;">
+              <span class="fld-lbl">Video Title</span>
+              <input type="text" id="featVidTitle" maxlength="60" placeholder="e.g. Viral AI Story Reel" style="width:100%;" />
+            </div>
+            <div style="flex:1.6;min-width:200px;">
+              <span class="fld-lbl">Instagram Reel / Video URL</span>
+              <input type="text" id="featVidUrl" placeholder="https://www.instagram.com/reel/..." style="width:100%;" />
+            </div>
+          </div>
+          <div class="row">
+            <div style="flex:1.4;min-width:180px;">
+              <span class="fld-lbl">Optional Thumbnail Image URL</span>
+              <input type="text" id="featVidThumb" placeholder="https://... (leave blank for gradient card)" style="width:100%;" />
+            </div>
+            <div style="flex:0.7;min-width:110px;">
+              <span class="fld-lbl">Tag</span>
+              <input type="text" id="featVidTag" maxlength="30" value="Instagram Reel" style="width:100%;" />
+            </div>
+            <div style="flex:0.7;min-width:110px;">
+              <span class="fld-lbl">Duration Badge</span>
+              <input type="text" id="featVidDur" maxlength="30" value="0:30 • 4K" style="width:100%;" />
+            </div>
+            <div style="align-self:flex-end;">
+              <button class="btn amber" id="addFeaturedVidBtn" type="button">+ Add Video Preview</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Title &amp; Tag</th>
+                  <th>Instagram URL</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adminFeaturedVidsTbody"></tbody>
+            </table>
+          </div>
         </section>
       </div>
     </main>
@@ -2792,6 +2900,51 @@ async def admin_page(request: Request):
         };
         tdAct.appendChild(delBtn);
         tr.append(tdPlat, tdName, tdUrl, tdAct);
+        tb.appendChild(tr);
+      });
+    }
+
+    function renderAdminFeaturedVideosTable(vids) {
+      const list = Array.isArray(vids) ? vids : [];
+      const tb = $('adminFeaturedVidsTbody');
+      if (!tb) return;
+      tb.innerHTML = '';
+      if (!list.length) {
+        tb.innerHTML = '<tr><td colspan="3" style="color:#94a3b8;text-align:center;padding:14px;">No featured video previews added yet.</td></tr>';
+        return;
+      }
+      list.forEach(item => {
+        const tr = document.createElement('tr');
+        const tdT = document.createElement('td');
+        tdT.innerHTML = `<div style="font-weight:700;"></div><div style="font-size:11px;color:#94a3b8;"></div>`;
+        tdT.children[0].textContent = item.title || '';
+        tdT.children[1].textContent = `${item.tag || 'Reel'} • ${item.duration || ''}`;
+        const tdU = document.createElement('td');
+        const a = document.createElement('a');
+        a.href = item.instagram_url || '#';
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = item.instagram_url || '';
+        a.style.color = '#7dd3fc';
+        a.style.wordBreak = 'break-all';
+        tdU.appendChild(a);
+        const tdA = document.createElement('td');
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn danger sm';
+        delBtn.textContent = '🗑 Delete';
+        delBtn.onclick = async () => {
+          if (!confirm(`Remove "${item.title}" preview?`)) return;
+          try {
+            await api(`/api/admin/social-videos/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+            showMsg(`✓ Removed video preview "${item.title}".`, 'ok');
+            await loadAll();
+          } catch (e) {
+            showMsg(e.message, 'err');
+          }
+        };
+        tdA.appendChild(delBtn);
+        tr.append(tdT, tdU, tdA);
         tb.appendChild(tr);
       });
     }
@@ -3463,6 +3616,7 @@ async def admin_page(request: Request):
       renderUsersAccordion(latestPassesList);
       renderAdminLinksTable(data.admin_links || []);
       renderAdminSocialsTable(data.social_links || [], data.creator_showcase || {});
+      renderAdminFeaturedVideosTable(data.featured_videos || []);
     }
 
     if ($('userSearchInput')) {
@@ -3692,6 +3846,31 @@ async def admin_page(request: Request):
       };
     }
 
+    if ($('addFeaturedVidBtn')) {
+      $('addFeaturedVidBtn').onclick = async () => {
+        const title = ($('featVidTitle')?.value || '').trim();
+        const instagram_url = ($('featVidUrl')?.value || '').trim();
+        const thumb_url = ($('featVidThumb')?.value || '').trim();
+        const tag = ($('featVidTag')?.value || 'Instagram Reel').trim();
+        const duration = ($('featVidDur')?.value || '0:30 • 4K').trim();
+        if (!title || !instagram_url) return showMsg('Please enter Video Title and Instagram URL.', 'err');
+        try {
+          await api('/api/admin/social-videos', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title, instagram_url, thumb_url, tag, duration })
+          });
+          if ($('featVidTitle')) $('featVidTitle').value = '';
+          if ($('featVidUrl')) $('featVidUrl').value = '';
+          if ($('featVidThumb')) $('featVidThumb').value = '';
+          showMsg(`✓ Added featured video preview "${title}".`, 'ok');
+          await loadAll();
+        } catch (e) {
+          showMsg(e.message, 'err');
+        }
+      };
+    }
+
     $('refreshBtn').onclick = loadAll;
     loadAll();
   </script>
@@ -3901,6 +4080,7 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
         "admin_links": cfg.get("admin_links") or [],
         "creator_showcase": cfg.get("creator_showcase") or {},
         "social_links": cfg.get("social_links") or [],
+        "featured_videos": cfg.get("featured_videos") or [],
     }
 
 
@@ -4527,6 +4707,7 @@ async def api_public_socials():
             "subtitle": "Explore our official social media channels to watch viral AI story animations, reels, and sample videos created with Zuppo AI Studio.",
         },
         "social_links": cfg.get("social_links") or [],
+        "featured_videos": cfg.get("featured_videos") or [],
     }
 
 
@@ -4536,6 +4717,7 @@ async def api_admin_get_socials(_admin: dict = Depends(require_admin)):
     return {
         "creator_showcase": cfg.get("creator_showcase") or {},
         "social_links": cfg.get("social_links") or [],
+        "featured_videos": cfg.get("featured_videos") or [],
     }
 
 
@@ -4583,6 +4765,42 @@ async def api_admin_delete_social(social_id: str, _admin: dict = Depends(require
     cfg["social_links"] = new_list
     save_config(cfg)
     return {"ok": True, "social_links": new_list}
+
+
+@app.post("/api/admin/social-videos")
+async def api_admin_add_social_video(req: FeaturedVideoReq, _admin: dict = Depends(require_admin)):
+    sanitized = _sanitize_custom_link(req.title, req.instagram_url, "🎬")
+    thumb = ""
+    if (req.thumb_url or "").strip():
+        thumb = _sanitize_custom_link("thumb", req.thumb_url, "🖼")["url"]
+    cfg = load_config()
+    v_list = cfg.setdefault("featured_videos", [])
+    if len(v_list) >= 6:
+        raise HTTPException(status_code=400, detail="Maximum 6 featured video previews allowed.")
+    item = {
+        "id": f"vid_{uuid.uuid4().hex[:10]}",
+        "title": sanitized["title"],
+        "instagram_url": sanitized["url"],
+        "thumb_url": thumb,
+        "duration": re.sub(r"\s+", " ", (req.duration or "0:30 • 4K").strip())[:30],
+        "tag": re.sub(r"\s+", " ", (req.tag or "Instagram Reel").strip())[:30],
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    v_list.append(item)
+    save_config(cfg)
+    return {"ok": True, "video": item, "featured_videos": v_list}
+
+
+@app.delete("/api/admin/social-videos/{video_id}")
+async def api_admin_delete_social_video(video_id: str, _admin: dict = Depends(require_admin)):
+    cfg = load_config()
+    v_list = cfg.get("featured_videos") or []
+    new_list = [x for x in v_list if str(x.get("id") or "") != video_id]
+    if len(new_list) == len(v_list):
+        raise HTTPException(status_code=404, detail="Featured video not found.")
+    cfg["featured_videos"] = new_list
+    save_config(cfg)
+    return {"ok": True, "featured_videos": new_list}
 
 
 @app.post("/api/admin/gemini-key")
