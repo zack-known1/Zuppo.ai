@@ -41,7 +41,10 @@
     currentJobId: '',
     abortController: null,
     cancelledJobIds: new Set(),
-    runs: []
+    runs: [],
+    adminLinks: [],
+    userLinks: [],
+    onboardingShownThisSession: false
   };
   let toastTimerId = null;
   let gateObserver = null;
@@ -603,6 +606,504 @@
     pill.title = `Plan: ${planLbl} • ${rem} of ${lim} video downloads left today • Access valid for ${days}d`;
     pill.classList.toggle('low', rem <= 1 || days <= 3);
     pill.classList.remove('hidden');
+
+    if ($('userDropdownPlanBadge')) {
+      $('userDropdownPlanBadge').textContent = `${state.plan === 'premium' ? '💎 Premium' : '🆓 Free'} • ${rem}/${lim} left`;
+    }
+    if ($('profileHubPlanPill')) {
+      $('profileHubPlanPill').textContent = `${state.plan === 'premium' ? '💎 Premium Plan' : '🆓 Free Plan'} • ${rem}/${lim} downloads left (${days}d)`;
+      $('profileHubPlanPill').classList.toggle('is-prem', state.plan === 'premium');
+    }
+  }
+
+  // =========================================================================
+  // 1B. POPUPS: LIMIT KHATAM, ERROR KYU AAYA, FIRST-TIME PREMIUM & API KEY
+  // =========================================================================
+  function isDailyLimitErrorMessage(msg) {
+    return /daily download limit reached|download limit reached|limit khatam/i.test(String(msg || ''));
+  }
+
+  function showLimitReachedPopup(rawMessage = '') {
+    const q = state.quota || {};
+    const isPrem = state.plan === 'premium' || state.isAdmin;
+    const lim = Number(q.daily_limit ?? (isPrem ? 10 : 5));
+    const used = Number(q.daily_used ?? lim);
+    if ($('limitReachedSummary')) {
+      $('limitReachedSummary').textContent = rawMessage ||
+        `Aapne aaj ki ${used}/${lim} video download limit poori use kar li hai (${isPrem ? 'Premium Plan' : 'Free Plan'}).`;
+    }
+    if ($('limitReachedDetail')) {
+      $('limitReachedDetail').textContent = isPrem
+        ? 'Aap abhi bhi naye videos generate aur edit kar sakte hain. Aapki daily download limit kal automatic reset ho jayegi.'
+        : 'Aap abhi bhi naye videos generate aur edit kar sakte hain, aur kal limit reset hone par download kar payenge. Rozana 10 downloads ke liye Premium upgrade karein!';
+    }
+    if ($('limitWhatsappBtn')) $('limitWhatsappBtn').classList.toggle('hidden', isPrem);
+    if ($('limitEnterCodeBtn')) $('limitEnterCodeBtn').classList.toggle('hidden', isPrem);
+    $('limitReachedModal')?.classList.remove('hidden');
+  }
+
+  function closeLimitReachedPopup() {
+    $('limitReachedModal')?.classList.add('hidden');
+  }
+  if ($('closeLimitModalBtn')) $('closeLimitModalBtn').onclick = closeLimitReachedPopup;
+  if ($('okLimitModalBtn')) $('okLimitModalBtn').onclick = closeLimitReachedPopup;
+  if ($('limitEnterCodeBtn')) {
+    $('limitEnterCodeBtn').onclick = () => {
+      closeLimitReachedPopup();
+      openUnlockPremiumModal();
+    };
+  }
+
+  let errorRetryHandler = null;
+  function explainErrorReason(rawMessage = '', opts = {}) {
+    const msg = String(rawMessage || 'Unknown error occurred.');
+    const low = msg.toLowerCase();
+    const status = Number(opts.status || 0);
+    const ctx = String(opts.context || '').toLowerCase();
+
+    if (status === 429 || /429|quota|rate limit|resource_exhausted|too many requests|exhausted/i.test(low)) {
+      return {
+        title: '⚠ Error Kyu Aaya? — API Limit / Rate Limit',
+        explain: 'Selected AI model ya aapki API key ki request limit abhi poori ho chuki hai. Agar aap apni personal API key use kar rahe hain to "Check / Remove API Key" par click karke use hata dein (taaki Admin API chale), ya dusra model select karke retry karein.'
+      };
+    }
+    if (status === 401 || status === 403 || /api[ _-]?key|unauthorized|forbidden|invalid.*key|permission|authentication|access locked|blocked|expired/i.test(low)) {
+      if (/premium|2d classic|access locked|expired|unique id|blocked by the administrator/i.test(low)) {
+        return {
+          title: '⚠ Error Kyu Aaya? — Plan / Access Restriction',
+          explain: 'Yeh feature aapke current plan ya account access ke bahar hai (e.g. Premium Characters sirf Premium plan me chalte hain, ya aapka pass expire/lock hai). 2D Classic use karein ya Admin se WhatsApp par connect karein.'
+        };
+      }
+      return {
+        title: '⚠ Error Kyu Aaya? — API Key / Auth Issue',
+        explain: 'Daali gayi API key galat hai, expire ho gayi hai, ya us par model access enabled nahi hai. "Check / Remove API Key" khol kar sahi key daalein ya apni key remove karke Admin API use karein.'
+      };
+    }
+    if (/network|failed to fetch|timeout|timed out|stream ended|econnreset|502|503|504/i.test(low)) {
+      return {
+        title: '⚠ Error Kyu Aaya? — Network / Server Timeout',
+        explain: 'Internet connection beech me break hua ya AI server ne time par response nahi diya. Neeche "Retry" button se dobara try karein.'
+      };
+    }
+    if (/story|prompt|instruction|character|vision|attached media|1 min|duration/i.test(low)) {
+      return {
+        title: '⚠ Error Kyu Aaya? — Input / Media Requirement',
+        explain: 'Video banane ke liye zaroori story/prompt missing hai, ya attached media (Clone) ke liye Gemini/Vision model select karna zaroori hai.'
+      };
+    }
+    if (ctx === 'extract' || /youtube|instagram|reel|yt-dlp|transcrib/i.test(low)) {
+      return {
+        title: '⚠ Error Kyu Aaya? — URL Extract Problem',
+        explain: 'Diye gaye YouTube ya Instagram Reel URL se video download nahi ho paya. Link private, deleted, age-restricted ho sakta hai ya platform ne block kiya hai. Koi aur public Reel/Shorts link try karein.'
+      };
+    }
+    if (ctx === 'export' || /webcodecs|mediarecorder|encoding|mp4|export/i.test(low)) {
+      return {
+        title: '⚠ Error Kyu Aaya? — Video Export Problem',
+        explain: 'Browser me video MP4 encode karte waqt error aaya (low memory ya tab background me jaane se ho sakta hai). Video tab open rakh kar 1080p quality me dobara export karein.'
+      };
+    }
+    return {
+      title: '⚠ Error Kyu Aaya? — Technical Error',
+      explain: 'Video process karte waqt unexpected problem aayi hai. Neeche technical detail dekhein, Retry karein, ya zaroorat ho to API key check karein / WhatsApp par Admin ko error bhejein.'
+    };
+  }
+
+  function showErrorReasonPopup(rawMessage = '', opts = {}) {
+    const info = explainErrorReason(rawMessage, opts);
+    if ($('errorReasonTitle')) $('errorReasonTitle').textContent = info.title;
+    if ($('errorReasonExplain')) $('errorReasonExplain').textContent = info.explain;
+    if ($('errorReasonTech')) $('errorReasonTech').textContent = String(rawMessage || 'Unknown error');
+
+    const retryBtn = $('errorRetryStepBtn');
+    if (retryBtn) {
+      if (typeof opts.onRetry === 'function') {
+        errorRetryHandler = opts.onRetry;
+        retryBtn.classList.remove('hidden');
+      } else {
+        errorRetryHandler = null;
+        retryBtn.classList.add('hidden');
+      }
+    }
+    if ($('errorWhatsappSupportBtn')) {
+      const txt = `Hello Admin, I got an error on Zuppo AI Studio: ${String(rawMessage || '').slice(0, 180)}`;
+      $('errorWhatsappSupportBtn').href = `https://wa.me/918700822791?text=${encodeURIComponent(txt)}`;
+    }
+    $('errorReasonModal')?.classList.remove('hidden');
+  }
+
+  function closeErrorReasonPopup() {
+    $('errorReasonModal')?.classList.add('hidden');
+  }
+  if ($('closeErrorReasonBtn')) $('closeErrorReasonBtn').onclick = closeErrorReasonPopup;
+  if ($('okErrorReasonBtn')) $('okErrorReasonBtn').onclick = closeErrorReasonPopup;
+  if ($('errorRetryStepBtn')) {
+    $('errorRetryStepBtn').onclick = () => {
+      const fn = errorRetryHandler;
+      closeErrorReasonPopup();
+      if (typeof fn === 'function') fn();
+    };
+  }
+  if ($('errorOpenApiBtn')) {
+    $('errorOpenApiBtn').onclick = () => {
+      closeErrorReasonPopup();
+      openQuickApiKeyModal();
+    };
+  }
+
+  function syncQuickApiModalUI() {
+    const pid = $('quickApiProviderSelect')?.value || 'gemini';
+    const p = (state.providers || []).find(x => x.id === pid);
+    const banner = $('quickApiSourceBanner');
+    const rmBtn = $('quickRemoveApiKeyBtn');
+    const isSavedUserKey = Boolean(p && p.connected && p.source === 'saved');
+    if (banner) {
+      banner.classList.toggle('is-user', isSavedUserKey);
+      if (isSavedUserKey) {
+        banner.textContent = `✓ Abhi aapki khud ki ${p.name} API key active hai (${p.key_hint || 'Saved'}). Hataane par Admin API chalegi.`;
+      } else if (p && p.connected) {
+        banner.textContent = `⚡ Abhi Admin API Pool (${p.name}) active hai. Aap chahein to neeche apni khud ki API key daal sakte hain.`;
+      } else {
+        banner.textContent = `ℹ Abhi ${p ? p.name : pid} par koi key set nahi hai — apni API key daalein ya Admin API wala model use karein.`;
+      }
+    }
+    if (rmBtn) rmBtn.classList.toggle('hidden', !isSavedUserKey);
+    if ($('quickApiKeyInput')) {
+      $('quickApiKeyInput').value = '';
+      $('quickApiKeyInput').placeholder = p?.key_placeholder || 'Paste your API key...';
+    }
+    if ($('quickApiStatusLog')) {
+      $('quickApiStatusLog').textContent = '';
+      $('quickApiStatusLog').classList.add('hidden');
+    }
+  }
+
+  function openQuickApiKeyModal() {
+    if ($('quickApiProviderSelect')) {
+      if (!['gemini', 'groq', 'openrouter'].includes($('quickApiProviderSelect').value)) {
+        $('quickApiProviderSelect').value = 'gemini';
+      }
+    }
+    syncQuickApiModalUI();
+    $('firstTimeApiKeyModal')?.classList.remove('hidden');
+  }
+
+  function closeQuickApiKeyModal() {
+    $('firstTimeApiKeyModal')?.classList.add('hidden');
+  }
+
+  if ($('quickApiProviderSelect')) $('quickApiProviderSelect').onchange = syncQuickApiModalUI;
+  if ($('closeFirstTimeApiBtn')) $('closeFirstTimeApiBtn').onclick = closeQuickApiKeyModal;
+  if ($('quickSkipApiKeyBtn')) $('quickSkipApiKeyBtn').onclick = closeQuickApiKeyModal;
+
+  if ($('quickSaveApiKeyBtn')) {
+    $('quickSaveApiKeyBtn').onclick = async () => {
+      const pid = $('quickApiProviderSelect')?.value || 'gemini';
+      const api_key = ($('quickApiKeyInput')?.value || '').trim();
+      const stEl = $('quickApiStatusLog');
+      if (!api_key) {
+        setStatusLog(stEl, 'Please paste your API key first, ya "Use Admin API →" par click karein.', 'error');
+        return;
+      }
+      $('quickSaveApiKeyBtn').disabled = true;
+      setStatusLog(stEl, `Verifying your ${pid.toUpperCase()} API key...`);
+      try {
+        const res = await apiJson('/api/models/connect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider: pid, api_key })
+        });
+        await loadModelCatalog();
+        syncQuickApiModalUI();
+        setStatusLog(stEl, `✓ ${res.message || 'Your API key is saved and active!'}`, 'ok');
+        setTimeout(() => closeQuickApiKeyModal(), 1100);
+      } catch (err) {
+        setStatusLog(stEl, `Error: ${err.message}`, 'error');
+      } finally {
+        $('quickSaveApiKeyBtn').disabled = false;
+      }
+    };
+  }
+
+  if ($('quickRemoveApiKeyBtn')) {
+    $('quickRemoveApiKeyBtn').onclick = async () => {
+      const pid = $('quickApiProviderSelect')?.value || 'gemini';
+      if (!confirm(`Apni saved ${pid.toUpperCase()} API key hata dein? Hataane ke baad Admin ki API key use hogi.`)) return;
+      $('quickRemoveApiKeyBtn').disabled = true;
+      try {
+        await apiJson('/api/models/disconnect', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider: pid })
+        });
+        await loadModelCatalog();
+        syncQuickApiModalUI();
+        setStatusLog($('quickApiStatusLog'), '✓ Aapki API key hata di gayi hai — ab Admin ki API key use hogi!', 'ok');
+      } catch (err) {
+        setStatusLog($('quickApiStatusLog'), `Error: ${err.message}`, 'error');
+      } finally {
+        $('quickRemoveApiKeyBtn').disabled = false;
+      }
+    };
+  }
+
+  function markOnboardingDoneForUser() {
+    const email = (state.user?.email || 'default').trim().toLowerCase();
+    try { localStorage.setItem(`zuppo_onboard_done_v1_${email}`, '1'); } catch {}
+  }
+
+  function finishPremiumStepAndOpenApi() {
+    $('firstTimePremiumModal')?.classList.add('hidden');
+    markOnboardingDoneForUser();
+    openQuickApiKeyModal();
+  }
+
+  if ($('firstTimeSkipPremBtn')) $('firstTimeSkipPremBtn').onclick = finishPremiumStepAndOpenApi;
+  if ($('closeFirstTimePremBtn')) $('closeFirstTimePremBtn').onclick = finishPremiumStepAndOpenApi;
+  if ($('firstTimeHaveCodeBtn')) {
+    $('firstTimeHaveCodeBtn').onclick = () => {
+      $('firstTimePremiumModal')?.classList.add('hidden');
+      markOnboardingDoneForUser();
+      openUnlockPremiumModal();
+    };
+  }
+
+  function maybeRunFirstTimeOnboarding(user) {
+    if (state.onboardingShownThisSession) return;
+    const email = (user?.email || 'default').trim().toLowerCase();
+    let alreadyDone = false;
+    try { alreadyDone = localStorage.getItem(`zuppo_onboard_done_v1_${email}`) === '1'; } catch {}
+    if (alreadyDone) return;
+    state.onboardingShownThisSession = true;
+    const isPrem = state.plan === 'premium' || state.isAdmin;
+    if (!isPrem && $('firstTimePremiumModal')) {
+      $('firstTimePremiumModal').classList.remove('hidden');
+    } else {
+      markOnboardingDoneForUser();
+      openQuickApiKeyModal();
+    }
+  }
+
+  // =========================================================================
+  // 1C. PROFILE HUB (HOW TO USE TOOL + ADMIN & USER QUICK SITES)
+  // =========================================================================
+  function isSafeExternalUrl(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || '').trim());
+      return u.protocol === 'http:' || u.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }
+
+  function renderAdminRailLinks() {
+    const wrap = $('adminRailLinks');
+    const sep = $('adminRailLinksSep');
+    if (!wrap || !sep) return;
+    wrap.innerHTML = '';
+    const links = (state.adminLinks || []).filter(item => isSafeExternalUrl(item?.url));
+    if (!links.length) {
+      sep.classList.add('hidden');
+      wrap.classList.add('hidden');
+      return;
+    }
+    sep.classList.remove('hidden');
+    wrap.classList.remove('hidden');
+    links.forEach(item => {
+      const a = document.createElement('a');
+      a.className = 'rail-admin-link-btn';
+      a.href = item.url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.title = `${item.title} — ${item.url}`;
+
+      const ico = document.createElement('span');
+      ico.className = 'rail-ico';
+      ico.textContent = item.icon || '🌐';
+
+      const lbl = document.createElement('span');
+      lbl.className = 'rail-lbl';
+      lbl.textContent = item.title || 'Site';
+
+      a.append(ico, lbl);
+      wrap.appendChild(a);
+    });
+  }
+
+  function buildProfileSiteRow(item, isUserOwned) {
+    const row = document.createElement('div');
+    row.className = 'site-link-row';
+
+    const meta = document.createElement('div');
+    meta.className = 'site-link-meta';
+
+    const ico = document.createElement('div');
+    ico.className = 'site-link-ico';
+    ico.textContent = item.icon || (isUserOwned ? '🔗' : '🌐');
+
+    const txt = document.createElement('div');
+    txt.className = 'site-link-txt';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'site-link-title';
+    titleEl.textContent = item.title || 'Website';
+    const urlEl = document.createElement('div');
+    urlEl.className = 'site-link-url';
+    urlEl.textContent = item.url || '';
+    txt.append(titleEl, urlEl);
+    meta.append(ico, txt);
+
+    const acts = document.createElement('div');
+    acts.className = 'site-link-acts';
+    if (isSafeExternalUrl(item.url)) {
+      const visitA = document.createElement('a');
+      visitA.className = 'btn accent sm';
+      visitA.href = item.url;
+      visitA.target = '_blank';
+      visitA.rel = 'noopener noreferrer';
+      visitA.textContent = 'Visit ↗';
+      acts.appendChild(visitA);
+    }
+    if (isUserOwned) {
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn danger sm';
+      delBtn.textContent = '🗑';
+      delBtn.title = 'Delete this personal site';
+      delBtn.onclick = async () => {
+        try {
+          const res = await apiJson(`/api/links/user/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+          state.userLinks = res.user_links || [];
+          renderProfileLinks();
+        } catch (err) {
+          setStatusLog($('userLinksStatusLog'), err.message || 'Delete failed.', 'error', 4000);
+        }
+      };
+      acts.appendChild(delBtn);
+    }
+    row.append(meta, acts);
+    return row;
+  }
+
+  function renderProfileLinks() {
+    const admBox = $('profileAdminLinksList');
+    const usrBox = $('profileUserLinksList');
+    if (admBox) {
+      admBox.innerHTML = '';
+      if (!state.adminLinks.length) {
+        const emp = document.createElement('div');
+        emp.style.cssText = 'font-size:12px;color:#94a3b8;padding:4px 2px;';
+        emp.textContent = 'Abhi Admin ne koi global site add nahi ki hai.';
+        admBox.appendChild(emp);
+      } else {
+        state.adminLinks.forEach(item => admBox.appendChild(buildProfileSiteRow(item, false)));
+      }
+    }
+    if (usrBox) {
+      usrBox.innerHTML = '';
+      if (!state.userLinks.length) {
+        const emp = document.createElement('div');
+        emp.style.cssText = 'font-size:12px;color:#94a3b8;padding:4px 2px;';
+        emp.textContent = 'Aapne abhi apni koi personal site add nahi ki hai. Upar form se kisi bhi website ka URL add karein!';
+        usrBox.appendChild(emp);
+      } else {
+        state.userLinks.forEach(item => usrBox.appendChild(buildProfileSiteRow(item, true)));
+      }
+    }
+  }
+
+  async function loadQuickLinks() {
+    try {
+      const res = await apiJson('/api/links');
+      state.adminLinks = Array.isArray(res.admin_links) ? res.admin_links : [];
+      state.userLinks = Array.isArray(res.user_links) ? res.user_links : [];
+      renderAdminRailLinks();
+      renderProfileLinks();
+    } catch {}
+  }
+
+  function switchProfileHubTab(tabName) {
+    document.querySelectorAll('#profileHubTabs .char-tab-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.ptab === tabName);
+    });
+    if ($('profilePaneGuide')) $('profilePaneGuide').classList.toggle('hidden', tabName !== 'guide');
+    if ($('profilePaneLinks')) $('profilePaneLinks').classList.toggle('hidden', tabName !== 'links');
+  }
+
+  function openProfileHub(tabName = 'guide') {
+    if ($('profileHubName')) $('profileHubName').textContent = state.user?.name || 'Google User';
+    if ($('profileHubEmail')) $('profileHubEmail').textContent = state.user?.email || '';
+    switchProfileHubTab(tabName);
+    renderProfileLinks();
+    $('profileHubModal')?.classList.remove('hidden');
+  }
+
+  document.querySelectorAll('#profileHubTabs .char-tab-btn').forEach(btn => {
+    btn.onclick = () => switchProfileHubTab(btn.dataset.ptab || 'guide');
+  });
+  if ($('closeProfileHubBtn')) $('closeProfileHubBtn').onclick = () => $('profileHubModal')?.classList.add('hidden');
+  if ($('profileOpenApiBtn')) {
+    $('profileOpenApiBtn').onclick = () => {
+      $('profileHubModal')?.classList.add('hidden');
+      openQuickApiKeyModal();
+    };
+  }
+  if ($('openGuideFromMenuBtn')) {
+    $('openGuideFromMenuBtn').onclick = () => {
+      $('userDropdown')?.classList.add('hidden');
+      openProfileHub('guide');
+    };
+  }
+  if ($('openSitesFromMenuBtn')) {
+    $('openSitesFromMenuBtn').onclick = () => {
+      $('userDropdown')?.classList.add('hidden');
+      openProfileHub('links');
+    };
+  }
+  if ($('openQuickApiFromMenuBtn')) {
+    $('openQuickApiFromMenuBtn').onclick = () => {
+      $('userDropdown')?.classList.add('hidden');
+      openQuickApiKeyModal();
+    };
+  }
+
+  document.querySelectorAll('.emoji-pick-chip').forEach(btn => {
+    btn.onclick = () => {
+      if ($('userLinkIconInput')) $('userLinkIconInput').value = btn.dataset.emoji || '🔗';
+    };
+  });
+
+  async function submitNewUserLink() {
+    const title = ($('userLinkTitleInput')?.value || '').trim();
+    const url = ($('userLinkUrlInput')?.value || '').trim();
+    const icon = ($('userLinkIconInput')?.value || '🔗').trim();
+    const stEl = $('userLinksStatusLog');
+    if (!title || !url) {
+      setStatusLog(stEl, 'Please enter both Site Name and Site URL.', 'error', 4000);
+      return;
+    }
+    if ($('addUserLinkBtn')) $('addUserLinkBtn').disabled = true;
+    try {
+      const res = await apiJson('/api/links/user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, url, icon })
+      });
+      state.userLinks = res.user_links || [];
+      if ($('userLinkTitleInput')) $('userLinkTitleInput').value = '';
+      if ($('userLinkUrlInput')) $('userLinkUrlInput').value = '';
+      renderProfileLinks();
+      setStatusLog(stEl, `✓ Added "${res.link.title}" to your personal sites!`, 'ok', 3500);
+    } catch (err) {
+      setStatusLog(stEl, err.message || 'Could not add site.', 'error', 5000);
+    } finally {
+      if ($('addUserLinkBtn')) $('addUserLinkBtn').disabled = false;
+    }
+  }
+  if ($('addUserLinkBtn')) $('addUserLinkBtn').onclick = submitNewUserLink;
+  if ($('userLinkUrlInput')) {
+    $('userLinkUrlInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); submitNewUserLink(); }
+    });
   }
 
   function openUnlockPremiumModal() {
@@ -753,7 +1254,8 @@
       }
     });
     autoResizePrompt();
-    await Promise.all([loadModelCatalog(), loadRunsHistory()]);
+    await Promise.all([loadModelCatalog(), loadRunsHistory(), loadQuickLinks()]);
+    maybeRunFirstTimeOnboarding(user);
   }
 
   async function submitAccessGate() {
@@ -831,6 +1333,10 @@
     clearSessionMeta();
     await apiJson('/api/auth/logout', { method: 'POST' }).catch(() => {});
     state.runs = [];
+    state.adminLinks = [];
+    state.userLinks = [];
+    state.onboardingShownThisSession = false;
+    renderAdminRailLinks();
     state.activeRunId = null;
     state.attachedMediaRefs = [];
     state.accessVerified = false;
@@ -2268,7 +2774,9 @@
         const errTxt = await streamResp.text();
         let detail = errTxt;
         try { detail = JSON.parse(errTxt).detail || errTxt; } catch {}
-        throw new Error(detail || `Request failed (${streamResp.status})`);
+        const httpErr = new Error(detail || `Request failed (${streamResp.status})`);
+        httpErr.status = streamResp.status;
+        throw httpErr;
       }
 
       const reader = streamResp.body.getReader();
@@ -2303,6 +2811,7 @@
           if (evt.error) {
             if (evt.checkpoint_run_id) state.lastCheckpointRunId = evt.checkpoint_run_id;
             const errObj = new Error(evt.detail || 'Generation failed.');
+            errObj.status = Number(evt.status || 0);
             errObj.checkpointRunId = evt.checkpoint_run_id || '';
             errObj.checkpointPct = evt.checkpoint_pct || 80;
             throw errObj;
@@ -2386,6 +2895,15 @@
           runGeneration(cpId, err.checkpointPct || 80);
         };
         logEl.appendChild(retryBtn);
+      }
+      if (isDailyLimitErrorMessage(err.message)) {
+        showLimitReachedPopup(err.message);
+      } else {
+        showErrorReasonPopup(err.message, {
+          status: err.status || 0,
+          context: 'generate',
+          onRetry: cpId ? () => runGeneration(cpId, err.checkpointPct || 80) : null
+        });
       }
     } finally {
       if (state.currentJobId === myJobId) {
@@ -2552,6 +3070,7 @@
         setStatusLog($('promptStatusLog'), `✓ Imported "${res.title}" (${res.clips_count} scenes)`, 'ok', 4500);
       } catch (err) {
         setStatusLog($('promptStatusLog'), `Import failed: ${err.message}`, 'error');
+        showErrorReasonPopup(err.message, { context: 'import' });
       }
     };
   }
@@ -2586,6 +3105,11 @@
       $('exportBarText').textContent = msg.message || 'Export failed';
       $('exportBarFill').style.width = '0%';
       setStatusLog($('promptStatusLog'), msg.message || 'Video download failed.', 'error', 6500);
+      if (msg.status === 429 || msg.code === 'LIMIT_REACHED' || isDailyLimitErrorMessage(msg.message)) {
+        showLimitReachedPopup(msg.message || '');
+      } else {
+        showErrorReasonPopup(msg.message || 'Video export failed.', { status: msg.status || 0, context: 'export' });
+      }
     }
   });
 
@@ -2671,6 +3195,7 @@
       }
     } catch (err) {
       setStatusLog($('extractStatusLog'), `Error: ${err.message}`, 'error');
+      showErrorReasonPopup(err.message, { context: 'extract' });
     } finally {
       $('runExtractBtn').disabled = false;
     }

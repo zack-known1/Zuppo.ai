@@ -323,10 +323,20 @@ def load_config() -> dict[str, Any]:
                     data.setdefault("user_models", {})
                     data.setdefault("server_key_pools", {})
                     data.setdefault("key_pool_meta", {})
+                    data.setdefault("admin_links", [])
+                    data.setdefault("user_links", {})
                     return data
             except Exception:
                 continue
-        return {"oauth": {}, "models": {}, "user_models": {}, "server_key_pools": {}, "key_pool_meta": {}}
+        return {
+            "oauth": {},
+            "models": {},
+            "user_models": {},
+            "server_key_pools": {},
+            "key_pool_meta": {},
+            "admin_links": [],
+            "user_links": {},
+        }
 
 
 def save_config(cfg: dict[str, Any]) -> None:
@@ -1483,6 +1493,12 @@ class AdminKeyPoolsReq(BaseModel):
     openrouter: str = Field("", max_length=8000)
     cerebras: str = Field("", max_length=8000)
     mistral: str = Field("", max_length=8000)
+
+
+class CustomLinkReq(BaseModel):
+    title: str = Field(..., min_length=1, max_length=40)
+    url: str = Field(..., min_length=3, max_length=600)
+    icon: str = Field("", max_length=12)
     deepseek: str = Field("", max_length=8000)
     claude: str = Field("", max_length=8000)
     arena: str = Field("", max_length=8000)
@@ -1696,6 +1712,8 @@ async def api_auth_status(request: Request, response: Response = None):
         "needs_google_reauth": needs_google_reauth,
         "gemini_api_key_configured": gemini_api_key_configured,
         "gemini_key_source": gemini_key_source,
+        "has_user_gemini_key": bool(saved_user_gem),
+        "admin_api_available": bool(saved_admin_gem or env_gem_present),
         "gemini_auth_mode": "api_key",
         "redirect_uri": redirect_uri,
     }
@@ -2235,6 +2253,7 @@ async def admin_page(request: Request):
       <button class="nav-btn" type="button" data-tab="add-user"><span>🎫 Add User</span></button>
       <button class="nav-btn" type="button" data-tab="users"><span>👥 Users</span><span class="nav-cnt" id="navUsersCount">0</span></button>
       <button class="nav-btn" type="button" data-tab="codes"><span>💎 Codes</span><span class="nav-cnt" id="navCodesCount">0</span></button>
+      <button class="nav-btn" type="button" data-tab="links"><span>🌐 Sidebar Links</span><span class="nav-cnt" id="navLinksCount">0</span></button>
     </aside>
 
     <main class="main-area">
@@ -2448,6 +2467,59 @@ async def admin_page(request: Request):
           </div>
         </section>
       </div>
+
+      <!-- TAB: ADMIN GLOBAL SIDEBAR LINKS -->
+      <div class="tab-pane" id="tab-links">
+        <section class="card">
+          <div class="card-hdr">
+            <div>
+              <h2>🌐 Global Sidebar Links (Visible to All Users)</h2>
+              <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Jo bhi URL Admin yahan add karega, uska icon sabhi users ke left sidebar bar aur Profile Quick Links me dikhega.</div>
+            </div>
+          </div>
+          <div class="row">
+            <div style="flex:0.45;min-width:95px;max-width:130px;">
+              <span class="fld-lbl">Icon / Emoji</span>
+              <input type="text" id="adminLinkIcon" value="🌐" maxlength="8" placeholder="🌐" style="width:100%;min-width:0;text-align:center;" />
+            </div>
+            <div style="flex:1;min-width:150px;">
+              <span class="fld-lbl">Site Name / Title</span>
+              <input type="text" id="adminLinkTitle" maxlength="40" placeholder="e.g. YouTube, Canva, ChatGPT" style="width:100%;" />
+            </div>
+            <div style="flex:1.8;min-width:220px;">
+              <span class="fld-lbl">Site URL (https://...)</span>
+              <input type="text" id="adminLinkUrl" placeholder="https://www.youtube.com" style="width:100%;" />
+            </div>
+            <div style="align-self:flex-end;">
+              <button class="btn amber" id="addAdminLinkBtn" type="button">+ Add Global Link</button>
+            </div>
+          </div>
+          <div class="row" style="gap:6px;">
+            <span style="font-size:11px;color:#94a3b8;">Quick Icons:</span>
+            <button type="button" class="btn sec sm adm-emoji-pick" data-emoji="🌐">🌐</button>
+            <button type="button" class="btn sec sm adm-emoji-pick" data-emoji="🎬">🎬</button>
+            <button type="button" class="btn sec sm adm-emoji-pick" data-emoji="🎵">🎵</button>
+            <button type="button" class="btn sec sm adm-emoji-pick" data-emoji="🖼">🖼</button>
+            <button type="button" class="btn sec sm adm-emoji-pick" data-emoji="🤖">🤖</button>
+            <button type="button" class="btn sec sm adm-emoji-pick" data-emoji="📝">📝</button>
+            <button type="button" class="btn sec sm adm-emoji-pick" data-emoji="⚡">⚡</button>
+            <button type="button" class="btn sec sm adm-emoji-pick" data-emoji="🔥">🔥</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Icon</th>
+                  <th>Title</th>
+                  <th>URL</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="adminLinksTbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
     </main>
   </div>
   <script>
@@ -2525,8 +2597,57 @@ async def admin_page(request: Request):
     let latestPoolsRecords = {};
     let latestDiscoveredModels = {};
     let latestPassesList = [];
+    let latestAdminLinks = [];
     let modelsExpanded = false;
     const expandedKeyCaps = new Set();
+
+    function renderAdminLinksTable(links) {
+      latestAdminLinks = Array.isArray(links) ? links : [];
+      if ($('navLinksCount')) $('navLinksCount').textContent = String(latestAdminLinks.length);
+      const tb = $('adminLinksTbody');
+      if (!tb) return;
+      tb.innerHTML = '';
+      if (!latestAdminLinks.length) {
+        tb.innerHTML = '<tr><td colspan="4" style="color:#94a3b8;text-align:center;padding:16px;">No global sidebar links added yet. Add one above so all users see its icon in the left sidebar.</td></tr>';
+        return;
+      }
+      latestAdminLinks.forEach(item => {
+        const tr = document.createElement('tr');
+        const tdIco = document.createElement('td');
+        tdIco.style.fontSize = '18px';
+        tdIco.textContent = item.icon || '🌐';
+        const tdTitle = document.createElement('td');
+        tdTitle.style.fontWeight = '700';
+        tdTitle.textContent = item.title || '';
+        const tdUrl = document.createElement('td');
+        const a = document.createElement('a');
+        a.href = item.url || '#';
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = item.url || '';
+        a.style.color = '#7dd3fc';
+        a.style.wordBreak = 'break-all';
+        tdUrl.appendChild(a);
+        const tdAct = document.createElement('td');
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn danger sm';
+        delBtn.textContent = '🗑 Delete';
+        delBtn.onclick = async () => {
+          if (!confirm(`Delete global link "${item.title}"?`)) return;
+          try {
+            await api(`/api/admin/links/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+            showMsg(`✓ Deleted global link "${item.title}".`, 'ok');
+            await loadAll();
+          } catch (e) {
+            showMsg(e.message, 'err');
+          }
+        };
+        tdAct.appendChild(delBtn);
+        tr.append(tdIco, tdTitle, tdUrl, tdAct);
+        tb.appendChild(tr);
+      });
+    }
 
     function renderDiscoveredModelsPanel() {
       const box = $('discoveredModelsWrap');
@@ -3145,6 +3266,7 @@ async def admin_page(request: Request):
 
       renderPremiumCodes(pCodes);
       renderUsersAccordion(latestPassesList);
+      renderAdminLinksTable(data.admin_links || []);
     }
 
     if ($('userSearchInput')) {
@@ -3301,6 +3423,33 @@ async def admin_page(request: Request):
       }
       e.target.value = '';
     };
+
+    document.querySelectorAll('.adm-emoji-pick').forEach(btn => {
+      btn.onclick = () => {
+        if ($('adminLinkIcon')) $('adminLinkIcon').value = btn.dataset.emoji || '🌐';
+      };
+    });
+    if ($('addAdminLinkBtn')) {
+      $('addAdminLinkBtn').onclick = async () => {
+        const title = ($('adminLinkTitle')?.value || '').trim();
+        const url = ($('adminLinkUrl')?.value || '').trim();
+        const icon = ($('adminLinkIcon')?.value || '🌐').trim();
+        if (!title || !url) return showMsg('Please enter both Site Name and Site URL.', 'err');
+        try {
+          const res = await api('/api/admin/links', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title, url, icon })
+          });
+          if ($('adminLinkTitle')) $('adminLinkTitle').value = '';
+          if ($('adminLinkUrl')) $('adminLinkUrl').value = '';
+          showMsg(`✓ Added global sidebar link: ${res.link.icon} ${res.link.title}`, 'ok');
+          await loadAll();
+        } catch (e) {
+          showMsg(e.message, 'err');
+        }
+      };
+    }
 
     $('refreshBtn').onclick = loadAll;
     loadAll();
@@ -3508,6 +3657,7 @@ async def api_admin_list_passes(_admin: dict = Depends(require_admin), response:
         "storage_mode": storage_mode,
         "gemini_env_configured": bool(os.environ.get("GEMINI_API_KEY", "").strip() or os.environ.get("GEMINI_API_KEYS", "").strip()),
         "gemini_admin_configured": pool_counts.get("gemini", 0) > 0,
+        "admin_links": cfg.get("admin_links") or [],
     }
 
 
@@ -4018,6 +4168,110 @@ async def api_admin_test_pool_key(req: AdminTestPoolKeyReq, _admin: dict = Depen
             _record_pool_key_error("gemini", raw_key, last_resp.status_code, last_resp.text)
             raise HTTPException(status_code=last_resp.status_code, detail=f"Key test failed: {_format_gemini_error(last_resp.status_code, last_resp.text)}")
         raise HTTPException(status_code=502, detail="Key test failed: no Gemini models available.")
+
+
+def _sanitize_custom_link(title: str, url: str, icon: str = "🌐") -> dict[str, str]:
+    clean_title = re.sub(r"\s+", " ", (title or "").strip())[:40]
+    if len(clean_title) < 1:
+        raise HTTPException(status_code=400, detail="Please enter a site name.")
+    raw_url = (url or "").strip()
+    if not raw_url:
+        raise HTTPException(status_code=400, detail="Please enter a site URL.")
+    if not re.match(r"^https?://", raw_url, flags=re.IGNORECASE):
+        if "://" in raw_url:
+            raise HTTPException(status_code=400, detail="Only http:// or https:// URLs are allowed.")
+        raw_url = "https://" + raw_url
+    parsed = urllib.parse.urlparse(raw_url)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc or "." not in parsed.netloc and "localhost" not in parsed.netloc.lower():
+        raise HTTPException(status_code=400, detail="Please enter a valid website URL (e.g. https://example.com).")
+    clean_icon = (icon or "").strip()[:8] or "🌐"
+    return {
+        "title": clean_title,
+        "url": raw_url[:600],
+        "icon": clean_icon,
+    }
+
+
+@app.get("/api/links")
+async def api_get_quick_links(user: dict = Depends(require_verified_access)):
+    cfg = load_config()
+    email = str(user.get("email") or "").strip().lower()
+    admin_links = cfg.get("admin_links") or []
+    user_links = (cfg.get("user_links") or {}).get(email, [])
+    return {
+        "admin_links": admin_links if isinstance(admin_links, list) else [],
+        "user_links": user_links if isinstance(user_links, list) else [],
+    }
+
+
+@app.post("/api/links/user")
+async def api_add_user_quick_link(req: CustomLinkReq, user: dict = Depends(require_verified_access)):
+    email = str(user.get("email") or "").strip().lower()
+    if not email:
+        raise HTTPException(status_code=401, detail="User session invalid.")
+    sanitized = _sanitize_custom_link(req.title, req.url, req.icon or "🔗")
+    cfg = load_config()
+    u_map = cfg.setdefault("user_links", {})
+    u_list = u_map.setdefault(email, [])
+    if len(u_list) >= 30:
+        raise HTTPException(status_code=400, detail="Maximum 30 personal site links allowed. Please delete one first.")
+    item = {
+        "id": f"usr_{uuid.uuid4().hex[:10]}",
+        **sanitized,
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    u_list.append(item)
+    save_config(cfg)
+    return {"ok": True, "link": item, "user_links": u_list}
+
+
+@app.delete("/api/links/user/{link_id}")
+async def api_delete_user_quick_link(link_id: str, user: dict = Depends(require_verified_access)):
+    email = str(user.get("email") or "").strip().lower()
+    cfg = load_config()
+    u_map = cfg.setdefault("user_links", {})
+    u_list = u_map.get(email, [])
+    new_list = [x for x in u_list if str(x.get("id") or "") != link_id]
+    if len(new_list) == len(u_list):
+        raise HTTPException(status_code=404, detail="Link not found.")
+    u_map[email] = new_list
+    save_config(cfg)
+    return {"ok": True, "user_links": new_list}
+
+
+@app.get("/api/admin/links")
+async def api_admin_list_links(_admin: dict = Depends(require_admin)):
+    cfg = load_config()
+    return {"admin_links": cfg.get("admin_links") or []}
+
+
+@app.post("/api/admin/links")
+async def api_admin_add_link(req: CustomLinkReq, _admin: dict = Depends(require_admin)):
+    sanitized = _sanitize_custom_link(req.title, req.url, req.icon or "🌐")
+    cfg = load_config()
+    a_list = cfg.setdefault("admin_links", [])
+    if len(a_list) >= 20:
+        raise HTTPException(status_code=400, detail="Maximum 20 global sidebar links allowed.")
+    item = {
+        "id": f"adm_{uuid.uuid4().hex[:10]}",
+        **sanitized,
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    a_list.append(item)
+    save_config(cfg)
+    return {"ok": True, "link": item, "admin_links": a_list}
+
+
+@app.delete("/api/admin/links/{link_id}")
+async def api_admin_delete_link(link_id: str, _admin: dict = Depends(require_admin)):
+    cfg = load_config()
+    a_list = cfg.get("admin_links") or []
+    new_list = [x for x in a_list if str(x.get("id") or "") != link_id]
+    if len(new_list) == len(a_list):
+        raise HTTPException(status_code=404, detail="Global link not found.")
+    cfg["admin_links"] = new_list
+    save_config(cfg)
+    return {"ok": True, "admin_links": new_list}
 
 
 @app.post("/api/admin/gemini-key")

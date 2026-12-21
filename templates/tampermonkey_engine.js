@@ -4025,7 +4025,11 @@ __RENDER_SCENES_JS__
             let data = {};
             try { data = JSON.parse(raw); } catch {}
             if (!resp.ok || !data.allowed) {
-                notifyParent('EXPORT_ERROR', { message: data.detail || `Download blocked (${resp.status}).` });
+                notifyParent('EXPORT_ERROR', {
+                    message: data.detail || `Download blocked (${resp.status}).`,
+                    status: resp.status,
+                    code: resp.status === 429 ? 'LIMIT_REACHED' : 'DOWNLOAD_ERROR'
+                });
                 return false;
             }
             if (data.quota) notifyParent('QUOTA_UPDATE', { quota: data.quota });

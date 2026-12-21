@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261218_1" />
+  <link rel="stylesheet" href="static/style.css?v=20261221_1" />
 </head>
 <body>
   <!-- =====================================================================
@@ -30,6 +30,23 @@
         </svg>
         <span>Continue with Google</span>
       </button>
+
+      <div class="wa-login-box">
+        <a
+          class="whatsapp-connect-btn"
+          id="loginWhatsappBtn"
+          href="https://wa.me/918700822791?text=Hello%20Admin%2C%20I%20want%20to%20purchase%20a%20Zuppo%20AI%20Video%20Studio%20account%20(Unique%20ID%20%2F%20Premium%20Plan).%20Please%20share%20details."
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span class="wa-ico" aria-hidden="true">💬</span>
+          <span>Account Purchase / Connect on WhatsApp</span>
+          <span class="wa-num-pill">8700822791</span>
+        </a>
+        <div class="wa-login-hint">
+          Naya account ya Unique ID kharidne ke liye direct Admin se WhatsApp chat karein.
+        </div>
+      </div>
 
       <div class="feature-pills">
         <span>Real Google Verification</span>
@@ -63,6 +80,14 @@
         <button class="btn accent" id="accessGateSubmitBtn" type="button" style="flex:1;">🔓 Unlock Studio</button>
         <button class="btn secondary sm" id="accessGateLogoutBtn" type="button">Sign Out</button>
       </div>
+      <a
+        class="whatsapp-connect-btn whatsapp-compact"
+        href="https://wa.me/918700822791?text=Hello%20Admin%2C%20I%20signed%20in%20with%20Google%20on%20Zuppo%20AI%20Studio%20and%20want%20to%20purchase%20a%20Unique%20Access%20ID.%20Please%20help."
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <span>💬 Buy Unique ID on WhatsApp (8700822791)</span>
+      </a>
     </div>
   </div>
 
@@ -113,9 +138,292 @@
           <input type="text" id="premiumCodeInput" autocomplete="off" placeholder="Enter Premium Code / PIN (e.g. PRM-4829-X7K2)" style="text-transform:uppercase;letter-spacing:0.04em;" />
         </div>
         <div class="status-log hidden" id="premiumCodeStatus"></div>
+        <a
+          class="whatsapp-connect-btn whatsapp-compact"
+          href="https://wa.me/918700822791?text=Hello%20Admin%2C%20I%20want%20to%20buy%20a%20Premium%20Code%20(10%20downloads%2Fday%20%2B%20Premium%20Characters)%20for%20Zuppo%20AI%20Video%20Studio."
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span>💬 Buy Premium Code on WhatsApp (8700822791)</span>
+        </a>
         <div class="row-actions" style="justify-content:flex-end;">
           <button class="btn secondary" id="cancelPremiumCodeBtn" type="button">Cancel</button>
           <button class="btn accent" id="submitPremiumCodeBtn" type="button">Unlock Premium</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- FIRST-TIME WEBSITE OPEN: OPTIONAL PREMIUM POPUP (10 VIDEOS/DAY) -->
+    <div class="modal-backdrop hidden" id="firstTimePremiumModal">
+      <div class="modal-card" style="max-width:470px;">
+        <div class="modal-hdr">
+          <h2>💎 Zuppo Premium Offer — 10 Videos / Day</h2>
+          <button class="icon-btn" id="closeFirstTimePremBtn" type="button" title="Close">✕</button>
+        </div>
+        <div class="onboard-hero-box">
+          <div class="onboard-plan-cards">
+            <div class="plan-cmp-card">
+              <div class="plan-cmp-title">🆓 Free Plan</div>
+              <div class="plan-cmp-item">• 5 Video Downloads / Day</div>
+              <div class="plan-cmp-item">• 2D Classic Characters</div>
+              <div class="plan-cmp-item">• Unlimited Generate &amp; Edit</div>
+            </div>
+            <div class="plan-cmp-card is-prem">
+              <div class="plan-cmp-title">💎 Premium Plan</div>
+              <div class="plan-cmp-item">• <strong>10 Video Downloads / Day</strong></div>
+              <div class="plan-cmp-item">• <strong>Premium Full-Body Characters</strong></div>
+              <div class="plan-cmp-item">• Priority 1080p &amp; 4K Export</div>
+            </div>
+          </div>
+          <p class="onboard-note">
+            Premium lene par aap rozana <strong>10 videos download</strong> kar sakte hain! Purchase bilkul optional hai — aap chahe to abhi upgrade karein, ya <strong>Continue Free</strong> par click karke aage badhein.
+          </p>
+        </div>
+        <a
+          class="whatsapp-connect-btn whatsapp-compact"
+          href="https://wa.me/918700822791?text=Hello%20Admin%2C%20I%20want%20to%20purchase%20the%20Premium%20Plan%20(10%20videos%2Fday)%20for%20Zuppo%20AI%20Video%20Studio."
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span>💬 Purchase Premium on WhatsApp (8700822791)</span>
+        </a>
+        <div class="row-actions" style="justify-content:space-between; flex-wrap:wrap;">
+          <button class="btn secondary" id="firstTimeHaveCodeBtn" type="button">🔑 I Have Premium Code</button>
+          <button class="btn accent" id="firstTimeSkipPremBtn" type="button">Continue Free →</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- FIRST-TIME / QUICK API KEY SETUP POPUP (OWN KEY OR ADMIN KEY FALLBACK) -->
+    <div class="modal-backdrop hidden" id="firstTimeApiKeyModal">
+      <div class="modal-card" style="max-width:480px;">
+        <div class="modal-hdr">
+          <h2>🔑 Apni API Key Add Karein (Optional)</h2>
+          <button class="icon-btn" id="closeFirstTimeApiBtn" type="button" title="Close">✕</button>
+        </div>
+        <p class="modal-sub" style="margin:0;color:#cbd5e1;font-size:13px;line-height:1.5;">
+          Yahan aap apni khud ki API key daal sakte hain. Agar aap apni API key <strong>nahi daalte</strong> ya baad me <strong>Remove My Key</strong> karke hata dete hain, to aap automatically <strong>Admin ki API key</strong> use kar sakte hain!
+        </p>
+        <div class="api-source-banner" id="quickApiSourceBanner">Checking current API source...</div>
+        <div class="field">
+          <label for="quickApiProviderSelect">AI Provider</label>
+          <select id="quickApiProviderSelect">
+            <option value="gemini">Google Gemini (Recommended)</option>
+            <option value="groq">Groq</option>
+            <option value="openrouter">OpenRouter</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="quickApiKeyInput">Your API Key</label>
+          <input type="password" id="quickApiKeyInput" autocomplete="off" placeholder="Paste your Gemini / Groq / OpenRouter API key..." />
+        </div>
+        <div class="status-log hidden" id="quickApiStatusLog"></div>
+        <div class="row-actions" style="justify-content:space-between; flex-wrap:wrap;">
+          <button class="btn danger sm hidden" id="quickRemoveApiKeyBtn" type="button">🗑 Remove My Key (Use Admin API)</button>
+          <div class="row-actions" style="margin-left:auto;">
+            <button class="btn secondary" id="quickSkipApiKeyBtn" type="button">Use Admin API →</button>
+            <button class="btn green" id="quickSaveApiKeyBtn" type="button">💾 Save My API Key</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- LIMIT KHATAM (DAILY LIMIT REACHED) POPUP -->
+    <div class="modal-backdrop hidden" id="limitReachedModal">
+      <div class="modal-card" style="max-width:450px;">
+        <div class="modal-hdr">
+          <h2>🚫 Daily Limit Khatam Ho Gayi Hai!</h2>
+          <button class="icon-btn" id="closeLimitModalBtn" type="button" title="Close">✕</button>
+        </div>
+        <div class="limit-summary-box" id="limitReachedSummary">
+          Aaj ki daily download limit poori ho chuki hai.
+        </div>
+        <p class="modal-sub" id="limitReachedDetail" style="margin:0;color:#cbd5e1;font-size:13px;line-height:1.5;">
+          Aap abhi bhi naye videos generate aur edit kar sakte hain, aur kal limit reset hone par download kar payenge. Zyada downloads (10 videos/day) ke liye Premium lein.
+        </p>
+        <a
+          class="whatsapp-connect-btn whatsapp-compact"
+          id="limitWhatsappBtn"
+          href="https://wa.me/918700822791?text=Hello%20Admin%2C%20my%20daily%20download%20limit%20is%20finished%20on%20Zuppo%20AI%20Studio.%20I%20want%20to%20upgrade%20to%20Premium%20(10%20videos%2Fday)."
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <span>💬 Upgrade to Premium on WhatsApp (8700822791)</span>
+        </a>
+        <div class="row-actions" style="justify-content:flex-end;">
+          <button class="btn secondary" id="limitEnterCodeBtn" type="button">💎 Enter Premium Code</button>
+          <button class="btn accent" id="okLimitModalBtn" type="button">OK</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ERROR KYU AAYA (DETAILED ERROR EXPLANATION) POPUP -->
+    <div class="modal-backdrop hidden" id="errorReasonModal">
+      <div class="modal-card" style="max-width:520px;">
+        <div class="modal-hdr">
+          <h2 id="errorReasonTitle">⚠ Error Kyu Aaya?</h2>
+          <button class="icon-btn" id="closeErrorReasonBtn" type="button" title="Close">✕</button>
+        </div>
+        <div class="err-explain-box">
+          <div class="err-explain-lbl">Wajah (Why this error happened):</div>
+          <p id="errorReasonExplain" style="margin:0;font-size:13px;line-height:1.5;color:#f8fafc;"></p>
+        </div>
+        <div class="err-tech-box">
+          <div class="err-explain-lbl">Technical Error Detail:</div>
+          <div id="errorReasonTech" class="err-tech-txt"></div>
+        </div>
+        <div class="row-actions" style="justify-content:space-between; flex-wrap:wrap;">
+          <div class="row-actions">
+            <button class="btn accent sm hidden" id="errorRetryStepBtn" type="button">↻ Retry Failed Step</button>
+            <button class="btn secondary sm" id="errorOpenApiBtn" type="button">🔑 Check / Remove API Key</button>
+          </div>
+          <div class="row-actions">
+            <a
+              class="btn green sm"
+              id="errorWhatsappSupportBtn"
+              href="https://wa.me/918700822791?text=Hello%20Admin%2C%20I%20got%20an%20error%20on%20Zuppo%20AI%20Studio."
+              target="_blank"
+              rel="noopener noreferrer"
+            >💬 WhatsApp Help</a>
+            <button class="btn secondary sm" id="okErrorReasonBtn" type="button">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PROFILE HUB MODAL (COMPLETE HOW TO USE TOOL + ADMIN & USER QUICK SITES) -->
+    <div class="modal-backdrop hidden" id="profileHubModal">
+      <div class="modal-card modal-wide profile-hub-card">
+        <div class="modal-hdr">
+          <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+            <h2>👤 Profile, Quick Sites &amp; Complete Guide</h2>
+          </div>
+          <button class="icon-btn" id="closeProfileHubBtn" type="button" title="Close">✕</button>
+        </div>
+
+        <div class="profile-user-strip">
+          <div>
+            <div class="profile-strip-name" id="profileHubName">User</div>
+            <div class="profile-strip-email" id="profileHubEmail">user@gmail.com</div>
+          </div>
+          <div class="row-actions">
+            <span class="profile-plan-pill" id="profileHubPlanPill">Free Plan • 5/day</span>
+            <button class="btn secondary sm" id="profileOpenApiBtn" type="button">🔑 API Key Setup</button>
+          </div>
+        </div>
+
+        <div class="char-tabs-bar" id="profileHubTabs">
+          <button type="button" class="char-tab-btn active" data-ptab="guide">📖 How to Use Tool (Complete Guide)</button>
+          <button type="button" class="char-tab-btn" data-ptab="links">🔗 Quick Sites &amp; My URLs</button>
+        </div>
+
+        <!-- PROFILE TAB 1: COMPLETE HOW TO USE TOOL -->
+        <div class="profile-tab-pane" id="profilePaneGuide">
+          <div class="guide-intro">
+            Zuppo AI Video Studio ke har ek option ka complete guide niche diya gaya hai:
+          </div>
+          <div class="guide-grid">
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>✨</span><span>New Video</span></div>
+              <p>Bilkul naya story video banane ke liye left sidebar me <strong>New Video</strong> click karein. Story Paste Area me kahani daalein, Ratio/Time/Handle set karein aur neeche blue <strong>→</strong> button dabaye.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>🎯</span><span>Clone Video</span></div>
+              <p>Kisi existing Reel, video ya screenshot jaisa video banane ke liye <strong>Clone Video</strong> select karein. <strong>+</strong> button se reference video/image attach karein (ya Ctrl+V paste karein) aur prompt likh kar generate karein.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>🛠</span><span>Edit Current</span></div>
+              <p>Abhi preview me chal rahe video me scene, background, character ya subtitle badalne ke liye <strong>Edit Current</strong> click karein aur Prompt Area me edit likhein (e.g. "Scene 2 me rain add karo"). Upar <strong>↶ Undo / ↷ Redo</strong> bhi hai.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>👤</span><span>Select Character</span></div>
+              <p><strong>Select Character</strong> se aap story ke characters choose kar sakte hain ya <strong>My Custom</strong> me apna character design kar sakte hain. <strong>Auto-Match</strong> ON hone par AI story ke hisab se cast khud pick karta hai.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>🆓</span><span>Free vs 💎 Premium</span></div>
+              <p><strong>2D Classic (FREE)</strong> me 2D cartoon characters aur <strong>5 video downloads/day</strong> milte hain. <strong>Premium (PRO)</strong> me Premium Full-Body Characters aur <strong>10 video downloads/day</strong> milte hain (Admin se code lekar unlock karein).</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>📖</span><span>Story Paste Area</span></div>
+              <p>Yahan apni poori story ya script paste karein (Optional • Max 1 min). Story plot yahi se banta hai. Upar <strong>Samples</strong> dropdown se ready-made demo stories bhi try kar sakte hain aur <strong>History</strong> se purane videos khol sakte hain.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>✨</span><span>Prompt / Instructions Area</span></div>
+              <p>Yahan visual style, camera mood, clone instructions ya scene edit request likhein (jaise "funny village vibe", "Scene 1 me night lighting"). Story aur Prompt dono saath use kar sakte hain.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>📐</span><span>Ratio &amp; 🌐 Language</span></div>
+              <p><strong>Ratio</strong> se video size chunein: <code>9:16</code> (Shorts/Reels), <code>16:9</code> (YouTube), <code>1:1</code> (Square), <code>4:5</code> (Insta). Bagal ke dropdown se <strong>English</strong>, <strong>Hinglish</strong> ya <strong>Hindi</strong> subtitles chunein.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>⏱</span><span>Time (Duration)</span></div>
+              <p>Video ki duration set karein (<code>15 sec</code>, <code>30 sec</code>, <code>45 sec</code>, <code>1 min</code> — Max 1 min). Khali chhodne par <strong>Auto (≤1m)</strong> story ke hisab se perfect time set karta hai.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>🏷</span><span>Channel Title (e.g. @zuppo.ai4)</span></div>
+              <p>Ratio/Time ke bagal wale box me apna Channel Title ya Watermark handle likhein (jaise <code>@zuppo.ai4</code> ya aapka channel name). Yeh video par watermark ke roop me dikhega.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>📊</span><span>Limit (Daily Quota)</span></div>
+              <p>Video <strong>generate aur edit</strong> unlimited hai! Aapki daily limit sirf <strong>MP4 Download</strong> par count hoti hai (Free: 5/day, Premium: 10/day). Top bar me bachi hui daily limit aur validity dikhti hai.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>⬇</span><span>Download (1080p / 4K)</span></div>
+              <p>Upar right me <strong>⚡ Tools &amp; Download</strong> click karke <strong>Download 1080p MP4</strong>, <strong>Download 4K MP4</strong>, ya <strong>Export Standalone .user.js</strong> file download karein.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>✂</span><span>Edit Panel &amp; Import Script</span></div>
+              <p><strong>⚡ Tools &amp; Download → Edit Video Panel</strong> se timeline, scene text, audio volume, background music, SFX aur <code>.SRT</code> subtitles directly edit karein. <strong>Import Script (.user.js)</strong> se saved script load karein.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>🔗</span><span>URL Option (YT / Reel Extractor)</span></div>
+              <p><strong>⚡ Tools &amp; Download → URL Extractor</strong> me YouTube Shorts ya Instagram Reel link daalein — Video, MP3/WAV Audio aur Story Text alag-alag extract hokar 1 click me Story Area me aa jaata hai.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>📎</span><span>Upload Video, Image &amp; 🎵 Audio</span></div>
+              <p>Bottom bar ke <strong>+</strong> icon se (ya drag-drop / Ctrl+V se) reference <strong>Video</strong> ya <strong>Image/Screenshot</strong> upload karein. <strong>🎵</strong> button se apni voiceover/audio file attach karein.</p>
+            </div>
+            <div class="guide-card">
+              <div class="guide-card-hdr"><span>🔑</span><span>API Key (Khud ki vs Admin Key)</span></div>
+              <p>Aap Profile se apni khud ki API key add kar sakte hain. Agar aap apni key nahi daalte ya hata dete hain, to <strong>Admin ki API key</strong> automatically use hoti hai.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- PROFILE TAB 2: QUICK SITES / CUSTOM URLS -->
+        <div class="profile-tab-pane hidden" id="profilePaneLinks">
+          <div class="links-section-box">
+            <div class="links-section-hdr">
+              <span>🌐 Admin Sites (Sabhi Users Ke Liye — Left Sidebar Me Bhi Pinned)</span>
+              <span class="links-badge-pub">Public</span>
+            </div>
+            <div id="profileAdminLinksList" class="links-list"></div>
+          </div>
+
+          <div class="links-section-box">
+            <div class="links-section-hdr">
+              <span>🔒 My Personal Sites (Sirf Aapko Dikhengi)</span>
+              <span class="links-badge-priv">Private</span>
+            </div>
+            <div class="user-link-add-form">
+              <input type="text" id="userLinkIconInput" value="🔗" maxlength="8" class="link-icon-inp" title="Icon / Emoji" />
+              <input type="text" id="userLinkTitleInput" maxlength="40" placeholder="Site Name (e.g. My Drive, Canva)" class="link-title-inp" />
+              <input type="text" id="userLinkUrlInput" placeholder="https://example.com" class="link-url-inp" />
+              <button type="button" class="btn accent sm" id="addUserLinkBtn">+ Add Site</button>
+            </div>
+            <div class="emoji-pick-row">
+              <span style="font-size:11px;color:#94a3b8;">Icon:</span>
+              <button type="button" class="emoji-pick-chip" data-emoji="🔗">🔗</button>
+              <button type="button" class="emoji-pick-chip" data-emoji="🌐">🌐</button>
+              <button type="button" class="emoji-pick-chip" data-emoji="🎬">🎬</button>
+              <button type="button" class="emoji-pick-chip" data-emoji="🎵">🎵</button>
+              <button type="button" class="emoji-pick-chip" data-emoji="🖼">🖼</button>
+              <button type="button" class="emoji-pick-chip" data-emoji="📝">📝</button>
+              <button type="button" class="emoji-pick-chip" data-emoji="⚡">⚡</button>
+            </div>
+            <div class="status-log hidden" id="userLinksStatusLog"></div>
+            <div id="profileUserLinksList" class="links-list"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -381,14 +689,21 @@
           <span class="rail-lbl">Select Character</span>
         </button>
 
+        <div class="rail-sep hidden" id="adminRailLinksSep"></div>
+        <div class="rail-admin-links hidden" id="adminRailLinks" aria-label="Admin Quick Sites"></div>
+
         <div class="user-menu-wrap">
-          <button class="user-avatar-btn" id="userAvatarBtn" type="button" title="Account">
+          <button class="user-avatar-btn" id="userAvatarBtn" type="button" title="Profile, Guide &amp; Settings">
             <span id="userAvatar">M</span>
           </button>
           <div class="user-dropdown hidden" id="userDropdown">
             <div class="user-dd-name" id="userDisplayName">Account</div>
             <div class="user-dd-email" id="userDisplayEmail">user@gmail.com</div>
-            <button class="btn secondary sm" id="openModelSettingsBtn" type="button" style="width:100%; margin-top:8px;">⚙ API Keys / Models</button>
+            <div class="user-dd-plan" id="userDropdownPlanBadge">Free • 5/5 left</div>
+            <button class="btn accent sm" id="openGuideFromMenuBtn" type="button" style="width:100%; margin-top:8px;">📖 How to Use Tool</button>
+            <button class="btn secondary sm" id="openSitesFromMenuBtn" type="button" style="width:100%; margin-top:6px;">🔗 Quick Sites &amp; My URLs</button>
+            <button class="btn secondary sm" id="openQuickApiFromMenuBtn" type="button" style="width:100%; margin-top:6px;">🔑 My API Key / Admin API</button>
+            <button class="btn secondary sm" id="openModelSettingsBtn" type="button" style="width:100%; margin-top:6px;">⚙ All Models Settings</button>
             <button class="btn danger sm" id="logoutBtn" style="width:100%; margin-top:6px;">Sign Out</button>
           </div>
         </div>
@@ -559,6 +874,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261218_3"></script>
+  <script src="static/app.js?v=20261221_1"></script>
 </body>
 </html>
