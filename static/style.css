@@ -2733,26 +2733,41 @@ iframe#previewFrame {
 
 .showcase-center-card {
   position: relative;
-  overflow: hidden;
-  width: min(860px, 95vw) !important;
+  overflow-x: hidden;
+  overflow-y: auto;
+  width: min(740px, 95vw) !important;
+  max-height: 92vh;
   background: linear-gradient(160deg, #10182c, #080c16);
   border: 1px solid rgba(56, 189, 248, 0.34);
-  padding: 20px 18px 18px;
-  gap: 14px;
+  padding: 18px 18px 16px;
+  gap: 12px;
 }
 
-.showcase-top-bar {
+.showcase-hdr-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+}
+
+.showcase-hdr-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.showcase-hdr-sub {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: #94a3b8;
+  line-height: 1.4;
 }
 
 .showcase-platform-bar {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   gap: 10px;
-  flex: 1;
 }
 
 .showcase-plat-tab {
@@ -2833,19 +2848,21 @@ iframe#previewFrame {
   gap: 12px;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 680px) {
   .showcase-videos-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 .showcase-vid-card {
   position: relative;
-  height: 290px;
+  aspect-ratio: 9 / 16;
+  width: 100%;
+  max-height: 360px;
   border-radius: 14px;
   overflow: hidden;
   text-decoration: none;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   background: #090d18;
   display: block;
   transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
@@ -2871,6 +2888,25 @@ iframe#previewFrame {
   display: block;
   opacity: 1;
   filter: none;
+}
+
+.showcase-ig-embed {
+  pointer-events: none;
+  border: none;
+}
+
+.showcase-empty-channel {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 16px;
+  border: 1px dashed rgba(148, 163, 184, 0.28);
+  border-radius: 14px;
+  font-size: 13px;
+  color: #cbd5e1;
+  text-align: center;
 }
 
 .showcase-vid-play-btn {

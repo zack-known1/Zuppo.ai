@@ -1112,13 +1112,14 @@
     return '';
   }
 
-  function buildSharpFallbackSvgThumb(idx) {
-    const scenes = [
-      '<svg viewBox="0 0 320 420" preserveAspectRatio="xMidYMid slice" width="100%" height="100%" aria-hidden="true"><defs><linearGradient id="sc1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8"/><stop offset="65%" stop-color="#0ea5e9"/><stop offset="66%" stop-color="#16a34a"/><stop offset="100%" stop-color="#14532d"/></linearGradient></defs><rect width="320" height="420" fill="url(#sc1)"/><circle cx="255" cy="70" r="34" fill="#fde047"/><path d="M0 280 Q80 220 170 275 T320 265 L320 420 L0 420 Z" fill="#15803d"/><rect x="135" y="175" width="44" height="86" rx="14" fill="#f97316"/><circle cx="157" cy="145" r="24" fill="#fed7aa"/><path d="M133 142 Q157 115 181 142 Z" fill="#1e293b"/><rect x="182" y="160" width="8" height="72" rx="4" fill="#78350f"/><polygon points="186,154 214,162 210,180 186,174" fill="#facc15"/></svg>',
-      '<svg viewBox="0 0 320 420" preserveAspectRatio="xMidYMid slice" width="100%" height="100%" aria-hidden="true"><defs><linearGradient id="sc2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f97316"/><stop offset="60%" stop-color="#fbbf24"/><stop offset="61%" stop-color="#451a03"/><stop offset="100%" stop-color="#1c1917"/></linearGradient></defs><rect width="320" height="420" fill="url(#sc2)"/><rect x="35" y="95" width="250" height="28" rx="6" fill="#dc2626"/><rect x="52" y="123" width="12" height="175" fill="#78350f"/><rect x="256" y="123" width="12" height="175" fill="#78350f"/><circle cx="115" cy="195" r="22" fill="#fed7aa"/><rect x="93" y="220" width="44" height="72" rx="12" fill="#2563eb"/><circle cx="205" cy="195" r="22" fill="#fdba74"/><rect x="183" y="220" width="44" height="72" rx="12" fill="#16a34a"/><rect x="142" y="255" width="36" height="32" rx="6" fill="#f8fafc"/></svg>',
-      '<svg viewBox="0 0 320 420" preserveAspectRatio="xMidYMid slice" width="100%" height="100%" aria-hidden="true"><defs><linearGradient id="sc3" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#6366f1"/><stop offset="55%" stop-color="#3b82f6"/><stop offset="56%" stop-color="#065f46"/><stop offset="100%" stop-color="#064e3b"/></linearGradient></defs><rect width="320" height="420" fill="url(#sc3)"/><circle cx="72" cy="76" r="26" fill="#fef08a"/><polygon points="220,90 175,245 265,245" fill="#047857"/><rect x="212" y="245" width="16" height="42" fill="#78350f"/><circle cx="112" cy="210" r="22" fill="#fed7aa"/><rect x="92" y="234" width="40" height="68" rx="12" fill="#ef4444"/><ellipse cx="215" cy="295" rx="44" ry="26" fill="#78350f"/><circle cx="182" cy="285" r="18" fill="#78350f"/></svg>'
-    ];
-    return scenes[idx % scenes.length];
+  function extractInstagramShortcode(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || '').trim());
+      if (!u.hostname.toLowerCase().includes('instagram.com')) return '';
+      const m = u.pathname.match(/\/(?:reel|reels|p|tv)\/([A-Za-z0-9_-]+)/i);
+      return m ? m[1] : '';
+    } catch {}
+    return '';
   }
 
   function renderShowcaseVideosLoop() {
@@ -1128,18 +1129,29 @@
 
     const plat = showcaseState.platform || 'youtube';
     const allValid = showcaseState.videos.filter(v => isSafeExternalUrl(v?.instagram_url));
-    const filtered = allValid.filter(v => String(v.platform || 'instagram').toLowerCase() === plat);
-    const pool = filtered.length ? filtered : allValid;
+    const pool = allValid.filter(v => String(v.platform || 'instagram').toLowerCase() === plat);
 
     const prevBtn = $('showcasePrevLoopBtn');
     const nextBtn = $('showcaseNextLoopBtn');
-    if (prevBtn) prevBtn.disabled = pool.length === 0;
-    if (nextBtn) nextBtn.disabled = pool.length === 0;
+    if (prevBtn) prevBtn.disabled = pool.length <= 3;
+    if (nextBtn) nextBtn.disabled = pool.length <= 3;
 
     if (!pool.length) {
+      const ch = showcaseState.links.find(l => String(l.platform || '').toLowerCase() === plat);
+      const chUrl = (ch && isSafeExternalUrl(ch.url))
+        ? ch.url
+        : (plat === 'youtube' ? 'https://www.youtube.com/@zuppo.ai4' : 'https://www.instagram.com/zuppo.ai4/');
       const emp = document.createElement('div');
-      emp.style.cssText = 'grid-column:1/-1;font-size:12.5px;color:#94a3b8;padding:18px;border:1px dashed rgba(148,163,184,0.24);border-radius:12px;text-align:center;';
-      emp.textContent = `No ${plat.toUpperCase()} videos added yet.`;
+      emp.className = 'showcase-empty-channel';
+      const msg = document.createElement('div');
+      msg.textContent = `No channel videos fetched automatically for ${plat === 'youtube' ? 'YouTube' : 'Instagram'} yet.`;
+      const btn = document.createElement('a');
+      btn.className = 'btn accent sm';
+      btn.href = chUrl;
+      btn.target = '_blank';
+      btn.rel = 'noopener noreferrer';
+      btn.textContent = plat === 'youtube' ? 'Watch on YouTube ↗' : 'Watch Reels on Instagram ↗';
+      emp.append(msg, btn);
       grid.appendChild(emp);
       return;
     }
@@ -1152,6 +1164,7 @@
       const vPlat = String(vid.platform || plat).toLowerCase();
       const targetUrl = vid.instagram_url;
       const ytId = vPlat === 'youtube' ? extractYouTubeId(targetUrl) : '';
+      const igCode = vPlat === 'instagram' ? extractInstagramShortcode(targetUrl) : '';
       const resolvedThumb = (vid.thumb_url && isSafeExternalUrl(vid.thumb_url))
         ? vid.thumb_url
         : (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : '');
@@ -1178,11 +1191,16 @@
         const img = document.createElement('img');
         img.className = 'showcase-vid-media';
         img.src = resolvedThumb;
-        img.alt = vid.title || 'Video thumbnail';
+        img.alt = vid.title || 'Channel video thumbnail';
         img.loading = 'lazy';
         mediaWrap.appendChild(img);
-      } else {
-        mediaWrap.innerHTML = buildSharpFallbackSvgThumb(itemIdx);
+      } else if (igCode) {
+        const ifr = document.createElement('iframe');
+        ifr.className = 'showcase-vid-media showcase-ig-embed';
+        ifr.src = `https://www.instagram.com/reel/${encodeURIComponent(igCode)}/embed/`;
+        ifr.setAttribute('loading', 'lazy');
+        ifr.setAttribute('frameborder', '0');
+        mediaWrap.appendChild(ifr);
       }
       card.appendChild(mediaWrap);
 
@@ -1195,10 +1213,10 @@
       bottomBar.className = 'showcase-vid-bottom-bar';
       const titleEl = document.createElement('div');
       titleEl.className = 'showcase-vid-title';
-      titleEl.textContent = vid.title || 'Sample AI Video';
+      titleEl.textContent = vid.title || 'Channel Video';
       const metaEl = document.createElement('div');
       metaEl.className = 'showcase-vid-dur';
-      metaEl.textContent = `${vid.duration || '0:30 • 4K'} • ${vPlat === 'youtube' ? 'Play on YouTube' : 'Play on Instagram'}`;
+      metaEl.textContent = `${vid.duration || (vPlat === 'youtube' ? 'YouTube' : 'Reel')} • ${vPlat === 'youtube' ? 'Watch on YouTube' : 'Watch on Instagram'}`;
       bottomBar.append(titleEl, metaEl);
       card.appendChild(bottomBar);
 
@@ -1270,8 +1288,7 @@
   function stepShowcaseLoop(delta) {
     const plat = showcaseState.platform || 'youtube';
     const allValid = showcaseState.videos.filter(v => isSafeExternalUrl(v?.instagram_url));
-    const filtered = allValid.filter(v => String(v.platform || 'instagram').toLowerCase() === plat);
-    const pool = filtered.length ? filtered : allValid;
+    const pool = allValid.filter(v => String(v.platform || 'instagram').toLowerCase() === plat);
     if (!pool.length) return;
     showcaseState.offset = ((showcaseState.offset + delta) % pool.length + pool.length) % pool.length;
     renderShowcaseVideosLoop();
@@ -1281,6 +1298,8 @@
   if ($('showcaseNextLoopBtn')) $('showcaseNextLoopBtn').onclick = () => stepShowcaseLoop(3);
 
   function renderSocialShowcase(meta, links, featuredVideos = []) {
+    if ($('studioShowcaseTitle')) $('studioShowcaseTitle').textContent = meta?.title || 'Follow on Social Media';
+    if ($('studioShowcaseSubtitle')) $('studioShowcaseSubtitle').textContent = meta?.subtitle || 'Watch our latest AI videos & reels directly from our official channels.';
     showcaseState.links = Array.isArray(links) ? links : [];
     showcaseState.videos = Array.isArray(featuredVideos) ? featuredVideos : [];
     renderShowcasePlatformTabs();

@@ -327,8 +327,8 @@ def load_config() -> dict[str, Any]:
                     data.setdefault("user_links", {})
                     data.setdefault("creator_showcase", {
                         "badge": "Official Creator Channels",
-                        "title": "Watch Our AI Videos & Creations",
-                        "subtitle": "Explore our official social media channels to watch viral AI story animations, reels, and sample videos created with Zuppo AI Studio."
+                        "title": "Follow on Social Media",
+                        "subtitle": "Watch our latest AI videos & reels directly from our official channels."
                     })
                     data.setdefault("social_links", [
                         {
@@ -348,68 +348,7 @@ def load_config() -> dict[str, Any]:
                             "tagline": "Daily Viral AI Story Reels & Behind-the-Scenes"
                         }
                     ])
-                    data.setdefault("featured_videos", [
-                        {
-                            "id": "vid_yt_1",
-                            "platform": "youtube",
-                            "title": "Honest Woodcutter AI Story",
-                            "instagram_url": "https://www.youtube.com/@zuppo.ai4/shorts",
-                            "thumb_url": "",
-                            "preview_video_url": "",
-                            "duration": "0:32 • 4K",
-                            "tag": "YouTube Short"
-                        },
-                        {
-                            "id": "vid_yt_2",
-                            "platform": "youtube",
-                            "title": "Tea Stall Comedy Animation",
-                            "instagram_url": "https://www.youtube.com/@zuppo.ai4/shorts",
-                            "thumb_url": "",
-                            "preview_video_url": "",
-                            "duration": "0:45 • 4K",
-                            "tag": "Comedy AI"
-                        },
-                        {
-                            "id": "vid_yt_3",
-                            "platform": "youtube",
-                            "title": "Two Friends & Bear Cartoon",
-                            "instagram_url": "https://www.youtube.com/@zuppo.ai4/shorts",
-                            "thumb_url": "",
-                            "preview_video_url": "",
-                            "duration": "0:55 • 4K",
-                            "tag": "2D Classic"
-                        },
-                        {
-                            "id": "vid_ig_1",
-                            "platform": "instagram",
-                            "title": "Honest Woodcutter AI Story",
-                            "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
-                            "thumb_url": "",
-                            "preview_video_url": "",
-                            "duration": "0:32 • 1080p",
-                            "tag": "Story Reel"
-                        },
-                        {
-                            "id": "vid_ig_2",
-                            "platform": "instagram",
-                            "title": "Tea Stall Comedy Animation",
-                            "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
-                            "thumb_url": "",
-                            "preview_video_url": "",
-                            "duration": "0:45 • 4K",
-                            "tag": "Comedy AI"
-                        },
-                        {
-                            "id": "vid_ig_3",
-                            "platform": "instagram",
-                            "title": "Two Friends & Bear Cartoon",
-                            "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
-                            "thumb_url": "",
-                            "preview_video_url": "",
-                            "duration": "0:55 • 4K",
-                            "tag": "2D Classic"
-                        }
-                    ])
+                    data.setdefault("featured_videos", [])
                     return data
             except Exception:
                 continue
@@ -423,8 +362,8 @@ def load_config() -> dict[str, Any]:
             "user_links": {},
             "creator_showcase": {
                 "badge": "Official Creator Channels",
-                "title": "Watch Our AI Videos & Creations",
-                "subtitle": "Explore our official social media channels to watch viral AI story animations, reels, and sample videos created with Zuppo AI Studio."
+                "title": "Follow on Social Media",
+                "subtitle": "Watch our latest AI videos & reels directly from our official channels."
             },
             "social_links": [
                 {
@@ -444,68 +383,7 @@ def load_config() -> dict[str, Any]:
                     "tagline": "Daily Viral AI Story Reels & Behind-the-Scenes"
                 }
             ],
-            "featured_videos": [
-                {
-                    "id": "vid_yt_1",
-                    "platform": "youtube",
-                    "title": "Honest Woodcutter AI Story",
-                    "instagram_url": "https://www.youtube.com/@zuppo.ai4/shorts",
-                    "thumb_url": "",
-                    "preview_video_url": "",
-                    "duration": "0:32 • 4K",
-                    "tag": "YouTube Short"
-                },
-                {
-                    "id": "vid_yt_2",
-                    "platform": "youtube",
-                    "title": "Tea Stall Comedy Animation",
-                    "instagram_url": "https://www.youtube.com/@zuppo.ai4/shorts",
-                    "thumb_url": "",
-                    "preview_video_url": "",
-                    "duration": "0:45 • 4K",
-                    "tag": "Comedy AI"
-                },
-                {
-                    "id": "vid_yt_3",
-                    "platform": "youtube",
-                    "title": "Two Friends & Bear Cartoon",
-                    "instagram_url": "https://www.youtube.com/@zuppo.ai4/shorts",
-                    "thumb_url": "",
-                    "preview_video_url": "",
-                    "duration": "0:55 • 4K",
-                    "tag": "2D Classic"
-                },
-                {
-                    "id": "vid_ig_1",
-                    "platform": "instagram",
-                    "title": "Honest Woodcutter AI Story",
-                    "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
-                    "thumb_url": "",
-                    "preview_video_url": "",
-                    "duration": "0:32 • 1080p",
-                    "tag": "Story Reel"
-                },
-                {
-                    "id": "vid_ig_2",
-                    "platform": "instagram",
-                    "title": "Tea Stall Comedy Animation",
-                    "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
-                    "thumb_url": "",
-                    "preview_video_url": "",
-                    "duration": "0:45 • 4K",
-                    "tag": "Comedy AI"
-                },
-                {
-                    "id": "vid_ig_3",
-                    "platform": "instagram",
-                    "title": "Two Friends & Bear Cartoon",
-                    "instagram_url": "https://www.instagram.com/zuppo.ai4/reels/",
-                    "thumb_url": "",
-                    "preview_video_url": "",
-                    "duration": "0:55 • 4K",
-                    "tag": "2D Classic"
-                }
-            ],
+            "featured_videos": [],
         }
 
 
@@ -2722,8 +2600,9 @@ async def admin_page(request: Request):
           <div class="card-hdr">
             <div>
               <h2>🌟 Creator Social Media Showcase (Public &amp; Studio)</h2>
-              <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Showcase your official YouTube, Instagram, Telegram, or other channels on the Sign-In page and inside the Studio so every user can watch your videos and follow you.</div>
+              <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Add your official YouTube and Instagram channel URLs. Videos from your channels are fetched automatically (or you can add specific Shorts/Reels below).</div>
             </div>
+            <button class="btn sec sm" id="syncSocialVideosBtn" type="button">🔄 Sync Channel Videos</button>
           </div>
           <div class="row">
             <div style="flex:1;min-width:160px;">
@@ -2732,13 +2611,13 @@ async def admin_page(request: Request):
             </div>
             <div style="flex:1.4;min-width:200px;">
               <span class="fld-lbl">Showcase Title</span>
-              <input type="text" id="socMetaTitle" maxlength="80" placeholder="Watch Our AI Videos & Creations" style="width:100%;" />
+              <input type="text" id="socMetaTitle" maxlength="80" placeholder="Follow on Social Media" style="width:100%;" />
             </div>
           </div>
           <div>
-            <span class="fld-lbl">Showcase Subtitle</span>
+            <span class="fld-lbl">Short Description</span>
             <div class="row">
-              <input type="text" id="socMetaSubtitle" maxlength="240" placeholder="Explore our official channels to watch AI story videos and sample creations." style="width:100%;" />
+              <input type="text" id="socMetaSubtitle" maxlength="240" placeholder="Watch our latest AI videos & reels directly from our official channels." style="width:100%;" />
               <button class="btn sec" id="saveSocialMetaBtn" type="button">💾 Save Header</button>
             </div>
           </div>
@@ -3886,6 +3765,23 @@ async def admin_page(request: Request):
       };
     }
 
+    if ($('syncSocialVideosBtn')) {
+      $('syncSocialVideosBtn').onclick = async () => {
+        $('syncSocialVideosBtn').disabled = true;
+        $('syncSocialVideosBtn').textContent = 'Syncing...';
+        try {
+          const r = await api('/api/admin/socials/sync', { method: 'POST' });
+          showMsg(`✓ Synced ${r.synced_count || 0} live video(s) from your YouTube & Instagram channels.`, 'ok');
+          await loadAll();
+        } catch (e) {
+          showMsg(e.message, 'err');
+        } finally {
+          $('syncSocialVideosBtn').disabled = false;
+          $('syncSocialVideosBtn').textContent = '🔄 Sync Channel Videos';
+        }
+      };
+    }
+
     if ($('saveSocialMetaBtn')) {
       $('saveSocialMetaBtn').onclick = async () => {
         try {
@@ -3894,7 +3790,7 @@ async def admin_page(request: Request):
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               badge: ($('socMetaBadge')?.value || 'Official Creator Channels').trim(),
-              title: ($('socMetaTitle')?.value || 'Watch Our AI Videos & Creations').trim(),
+              title: ($('socMetaTitle')?.value || 'Follow on Social Media').trim(),
               subtitle: ($('socMetaSubtitle')?.value || '').trim()
             })
           });
@@ -4785,18 +4681,315 @@ async def api_admin_delete_link(link_id: str, _admin: dict = Depends(require_adm
     return {"ok": True, "admin_links": new_list}
 
 
+_SOCIAL_VIDEO_CACHE: dict[str, Any] = {"ts": 0.0, "sig": "", "videos": []}
+_SOCIAL_CACHE_TTL_SEC = 600.0
+
+
+def _invalidate_social_video_cache() -> None:
+    _SOCIAL_VIDEO_CACHE["ts"] = 0.0
+    _SOCIAL_VIDEO_CACHE["sig"] = ""
+    _SOCIAL_VIDEO_CACHE["videos"] = []
+
+
+def _extract_yt_channel_videos_from_html(html_text: str) -> tuple[str, list[dict[str, str]]]:
+    """Extract channelId and Shorts/video items directly from YouTube channel HTML."""
+    cid_m = re.search(r'"channelId"\s*:\s*"(UC[a-zA-Z0-9_-]{18,})"', html_text or "")
+    channel_id = cid_m.group(1) if cid_m else ""
+    videos: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+
+    # 1. ShortsLockupViewModel / reelWatchEndpoint / videoRenderer patterns inside ytInitialData
+    for m in re.finditer(r'"videoId"\s*:\s*"([a-zA-Z0-9_-]{11})"', html_text or ""):
+        vid = m.group(1)
+        if vid in seen_ids:
+            continue
+        window = html_text[max(0, m.start() - 400):min(len(html_text), m.end() + 900)]
+        title_m = (
+            re.search(r'"accessibilityText"\s*:\s*"([^"]{2,120})"', window)
+            or re.search(r'"headline"\s*:\s*\{\s*"simpleText"\s*:\s*"([^"]{2,120})"', window)
+            or re.search(r'"title"\s*:\s*\{\s*"runs"\s*:\s*\[\s*\{\s*"text"\s*:\s*"([^"]{2,120})"', window)
+            or re.search(r'"simpleText"\s*:\s*"([^"]{2,120})"', window)
+        )
+        title = title_m.group(1) if title_m else "YouTube Video"
+        try:
+            title = json.loads(f'"{title}"')
+        except Exception:
+            pass
+        title = re.sub(r"\s*-\s*play Short$", "", title, flags=re.IGNORECASE).strip()[:70] or "YouTube Video"
+        is_short = "/shorts/" in window or "reelWatchEndpoint" in window or "Shorts" in window
+        thumb_m = re.search(r'"url"\s*:\s*"(https://i\.ytimg\.com/vi/[^"]+)"', window)
+        thumb = thumb_m.group(1).replace("\\u0026", "&") if thumb_m else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+        seen_ids.add(vid)
+        videos.append({
+            "id": f"yt_live_{vid}",
+            "platform": "youtube",
+            "title": title,
+            "instagram_url": f"https://www.youtube.com/shorts/{vid}" if is_short else f"https://www.youtube.com/watch?v={vid}",
+            "thumb_url": thumb,
+            "preview_video_url": "",
+            "duration": "Short" if is_short else "Video",
+            "tag": "YouTube Short" if is_short else "YouTube",
+        })
+        if len(videos) >= 12:
+            break
+    return channel_id, videos
+
+
+async def _fetch_youtube_channel_videos(channel_url: str) -> list[dict[str, str]]:
+    """Fetch real videos/shorts from the creator's configured YouTube channel."""
+    base = (channel_url or "").strip().rstrip("/")
+    if not base:
+        return []
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    videos: list[dict[str, str]] = []
+    channel_id = ""
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True, headers=headers) as client:
+            for suffix in ("/shorts", "/videos", ""):
+                target = base if (base.endswith("/shorts") or base.endswith("/videos")) and suffix else f"{base}{suffix}"
+                try:
+                    resp = await client.get(target)
+                    if resp.status_code == 200 and resp.text:
+                        cid, found = _extract_yt_channel_videos_from_html(resp.text)
+                        if cid and not channel_id:
+                            channel_id = cid
+                        if found:
+                            videos = found
+                            break
+                except Exception:
+                    continue
+
+            if not videos and channel_id:
+                try:
+                    rss = await client.get(f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}")
+                    if rss.status_code == 200 and rss.text:
+                        for entry in re.finditer(r"<entry>([\s\S]*?)</entry>", rss.text):
+                            blk = entry.group(1)
+                            vid_m = re.search(r"<yt:videoId>([^<]+)</yt:videoId>", blk)
+                            tit_m = re.search(r"<title>([^<]+)</title>", blk)
+                            lnk_m = re.search(r'<link[^>]+href="([^"]+)"', blk)
+                            if vid_m:
+                                vid = vid_m.group(1).strip()
+                                videos.append({
+                                    "id": f"yt_rss_{vid}",
+                                    "platform": "youtube",
+                                    "title": (tit_m.group(1).strip() if tit_m else "YouTube Video")[:70],
+                                    "instagram_url": lnk_m.group(1).strip() if lnk_m else f"https://www.youtube.com/watch?v={vid}",
+                                    "thumb_url": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                                    "preview_video_url": "",
+                                    "duration": "YouTube",
+                                    "tag": "YouTube",
+                                })
+                                if len(videos) >= 12:
+                                    break
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    if not videos:
+        ytdlp = _find_ytdlp_cmd()
+        if ytdlp:
+            try:
+                res = await asyncio.to_thread(
+                    _run_subprocess,
+                    [*ytdlp, "--flat-playlist", "--dump-single-json", "--playlist-end", "12", base],
+                    15,
+                )
+                if res.returncode == 0 and res.stdout:
+                    parsed = json.loads(res.stdout)
+                    for e in (parsed.get("entries") or [])[:12]:
+                        vid = str(e.get("id") or "").strip()
+                        if not vid:
+                            continue
+                        u = str(e.get("url") or e.get("webpage_url") or f"https://www.youtube.com/watch?v={vid}")
+                        if not u.startswith("http"):
+                            u = f"https://www.youtube.com/watch?v={vid}"
+                        videos.append({
+                            "id": f"yt_dlp_{vid}",
+                            "platform": "youtube",
+                            "title": str(e.get("title") or "YouTube Video")[:70],
+                            "instagram_url": u,
+                            "thumb_url": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                            "preview_video_url": "",
+                            "duration": "YouTube",
+                            "tag": "YouTube",
+                        })
+            except Exception:
+                pass
+    return videos
+
+
+async def _fetch_instagram_channel_videos(profile_url: str) -> list[dict[str, str]]:
+    """Fetch real public reels/videos from the creator's configured Instagram profile."""
+    raw = (profile_url or "").strip()
+    if not raw:
+        return []
+    parsed = urllib.parse.urlparse(raw)
+    parts = [p for p in parsed.path.split("/") if p]
+    username = parts[0].lstrip("@") if parts else ""
+    videos: list[dict[str, str]] = []
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "x-ig-app-id": "936619743392459",
+        "Accept": "application/json,text/html,*/*",
+    }
+    if username and username not in {"reel", "reels", "p", "tv"}:
+        try:
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=True, headers=headers) as client:
+                r = await client.get(f"https://www.instagram.com/api/v1/users/web_profile_info/?username={urllib.parse.quote(username)}")
+                if r.status_code == 200:
+                    data = r.json()
+                    edges = (
+                        data.get("data", {})
+                        .get("user", {})
+                        .get("edge_owner_to_timeline_media", {})
+                        .get("edges", [])
+                    )
+                    for edge in edges:
+                        node = edge.get("node") or {}
+                        sc = str(node.get("shortcode") or "").strip()
+                        if not sc:
+                            continue
+                        is_vid = bool(node.get("is_video"))
+                        thumb = str(node.get("display_url") or node.get("thumbnail_src") or "").strip()
+                        cap_edges = (node.get("edge_media_to_caption") or {}).get("edges") or []
+                        cap = str((cap_edges[0].get("node") or {}).get("text") or "").strip() if cap_edges else ""
+                        first_line = cap.splitlines()[0].strip() if cap else ""
+                        videos.append({
+                            "id": f"ig_live_{sc}",
+                            "platform": "instagram",
+                            "title": (first_line or f"@{username} Reel")[:70],
+                            "instagram_url": f"https://www.instagram.com/{'reel' if is_vid else 'p'}/{sc}/",
+                            "thumb_url": thumb,
+                            "preview_video_url": str(node.get("video_url") or "").strip() if is_vid else "",
+                            "duration": "Reel" if is_vid else "Post",
+                            "tag": "Instagram Reel" if is_vid else "Instagram",
+                        })
+                        if len(videos) >= 12:
+                            break
+        except Exception:
+            pass
+
+    if not videos:
+        ytdlp = _find_ytdlp_cmd()
+        if ytdlp:
+            try:
+                res = await asyncio.to_thread(
+                    _run_subprocess,
+                    [*ytdlp, "--flat-playlist", "--dump-single-json", "--playlist-end", "12", raw],
+                    15,
+                )
+                if res.returncode == 0 and res.stdout:
+                    parsed_j = json.loads(res.stdout)
+                    for e in (parsed_j.get("entries") or [])[:12]:
+                        vid = str(e.get("id") or "").strip()
+                        u = str(e.get("webpage_url") or e.get("url") or "").strip()
+                        if not u.startswith("http"):
+                            continue
+                        videos.append({
+                            "id": f"ig_dlp_{vid or uuid.uuid4().hex[:6]}",
+                            "platform": "instagram",
+                            "title": str(e.get("title") or "Instagram Reel")[:70],
+                            "instagram_url": u,
+                            "thumb_url": str(e.get("thumbnail") or "").strip(),
+                            "preview_video_url": "",
+                            "duration": "Reel",
+                            "tag": "Instagram Reel",
+                        })
+            except Exception:
+                pass
+    return videos
+
+
+async def _fetch_og_image_for_url(url: str) -> str:
+    """Best-effort fetch of og:image thumbnail for a pasted YouTube/Instagram link."""
+    try:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        }
+        async with httpx.AsyncClient(timeout=6.0, follow_redirects=True, headers=headers) as client:
+            r = await client.get(url)
+            if r.status_code == 200 and r.text:
+                m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', r.text, flags=re.IGNORECASE)
+                if not m:
+                    m = re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']', r.text, flags=re.IGNORECASE)
+                if m:
+                    return m.group(1).replace("&amp;", "&").strip()
+    except Exception:
+        pass
+    return ""
+
+
+async def _get_live_channel_videos_cached(cfg: dict[str, Any], force_refresh: bool = False) -> list[dict[str, Any]]:
+    social_links = cfg.get("social_links") or []
+    manual_videos = [v for v in (cfg.get("featured_videos") or []) if isinstance(v, dict)]
+    sig = json.dumps(
+        [{"p": s.get("platform"), "u": s.get("url")} for s in social_links if isinstance(s, dict)],
+        sort_keys=True,
+    )
+    now = time.time()
+    if (
+        not force_refresh
+        and _SOCIAL_VIDEO_CACHE["sig"] == sig
+        and (now - float(_SOCIAL_VIDEO_CACHE["ts"] or 0.0)) < _SOCIAL_CACHE_TTL_SEC
+    ):
+        live_list = list(_SOCIAL_VIDEO_CACHE["videos"])
+    else:
+        tasks = []
+        for s in social_links:
+            if not isinstance(s, dict):
+                continue
+            plat = str(s.get("platform") or "").lower()
+            url = str(s.get("url") or "").strip()
+            if plat == "youtube" and url:
+                tasks.append(_fetch_youtube_channel_videos(url))
+            elif plat == "instagram" and url:
+                tasks.append(_fetch_instagram_channel_videos(url))
+        fetched_groups = await asyncio.gather(*tasks, return_exceptions=True) if tasks else []
+        live_list = []
+        for grp in fetched_groups:
+            if isinstance(grp, list):
+                live_list.extend(grp)
+        _SOCIAL_VIDEO_CACHE["sig"] = sig
+        _SOCIAL_VIDEO_CACHE["ts"] = now
+        _SOCIAL_VIDEO_CACHE["videos"] = live_list
+
+    # Merge Admin-curated real videos first, then live-fetched channel videos (deduped by URL)
+    merged: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for item in [*manual_videos, *live_list]:
+        u = str(item.get("instagram_url") or "").strip()
+        if not u or u in seen_urls:
+            continue
+        seen_urls.add(u)
+        merged.append(item)
+    return merged
+
+
 @app.get("/api/public/socials")
 async def api_public_socials():
     cfg = load_config()
+    merged_videos = await _get_live_channel_videos_cached(cfg, force_refresh=False)
     return {
         "creator_showcase": cfg.get("creator_showcase") or {
             "badge": "Official Creator Channels",
-            "title": "Watch Our AI Videos & Creations",
-            "subtitle": "Explore our official social media channels to watch viral AI story animations, reels, and sample videos created with Zuppo AI Studio.",
+            "title": "Follow on Social Media",
+            "subtitle": "Watch our latest AI videos & reels directly from our official channels.",
         },
         "social_links": cfg.get("social_links") or [],
-        "featured_videos": cfg.get("featured_videos") or [],
+        "featured_videos": merged_videos,
     }
+
+
+@app.post("/api/admin/socials/sync")
+async def api_admin_sync_social_videos(_admin: dict = Depends(require_admin)):
+    cfg = load_config()
+    merged = await _get_live_channel_videos_cached(cfg, force_refresh=True)
+    return {"ok": True, "synced_count": len(merged), "featured_videos": merged}
 
 
 @app.get("/api/admin/socials")
@@ -4840,6 +5033,7 @@ async def api_admin_add_social(req: SocialLinkReq, _admin: dict = Depends(requir
     }
     s_list.append(item)
     save_config(cfg)
+    _invalidate_social_video_cache()
     return {"ok": True, "social": item, "social_links": s_list}
 
 
@@ -4852,6 +5046,7 @@ async def api_admin_delete_social(social_id: str, _admin: dict = Depends(require
         raise HTTPException(status_code=404, detail="Social channel not found.")
     cfg["social_links"] = new_list
     save_config(cfg)
+    _invalidate_social_video_cache()
     return {"ok": True, "social_links": new_list}
 
 
@@ -4862,6 +5057,8 @@ async def api_admin_add_social_video(req: FeaturedVideoReq, _admin: dict = Depen
     thumb = ""
     if (req.thumb_url or "").strip():
         thumb = _sanitize_custom_link("thumb", req.thumb_url, "🖼")["url"]
+    elif plat == "instagram":
+        thumb = await _fetch_og_image_for_url(sanitized["url"])
     prev_mp4 = ""
     if (req.preview_video_url or "").strip():
         prev_mp4 = _sanitize_custom_link("preview", req.preview_video_url, "🎬")["url"]
@@ -4882,6 +5079,7 @@ async def api_admin_add_social_video(req: FeaturedVideoReq, _admin: dict = Depen
     }
     v_list.append(item)
     save_config(cfg)
+    _invalidate_social_video_cache()
     return {"ok": True, "video": item, "featured_videos": v_list}
 
 
@@ -4894,6 +5092,7 @@ async def api_admin_delete_social_video(video_id: str, _admin: dict = Depends(re
         raise HTTPException(status_code=404, detail="Featured video not found.")
     cfg["featured_videos"] = new_list
     save_config(cfg)
+    _invalidate_social_video_cache()
     return {"ok": True, "featured_videos": new_list}
 
 
