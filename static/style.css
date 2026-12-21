@@ -2735,12 +2735,12 @@ iframe#previewFrame {
   position: relative;
   overflow-x: hidden;
   overflow-y: auto;
-  width: min(740px, 95vw) !important;
+  width: min(900px, 96vw) !important;
   max-height: 92vh;
   background: linear-gradient(160deg, #10182c, #080c16);
   border: 1px solid rgba(56, 189, 248, 0.34);
-  padding: 18px 18px 16px;
-  gap: 12px;
+  padding: 20px 22px 20px;
+  gap: 14px;
 }
 
 .showcase-hdr-row {
@@ -2844,14 +2844,15 @@ iframe#previewFrame {
 .showcase-videos-grid {
   flex: 1;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 205px));
+  grid-template-columns: repeat(3, minmax(0, 228px));
   justify-content: center;
-  gap: 12px;
+  gap: 16px;
 }
 
 @media (max-width: 680px) {
   .showcase-videos-grid {
-    grid-template-columns: repeat(auto-fit, minmax(145px, 185px));
+    grid-template-columns: repeat(2, minmax(0, 185px));
+    gap: 10px;
   }
 }
 
@@ -2859,7 +2860,7 @@ iframe#previewFrame {
   position: relative;
   aspect-ratio: 9 / 16;
   width: 100%;
-  max-height: 365px;
+  max-height: 400px;
   border-radius: 14px;
   overflow: hidden;
   text-decoration: none;
