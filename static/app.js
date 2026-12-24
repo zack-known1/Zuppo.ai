@@ -36,6 +36,7 @@
     styleTier: '2d_classic',
     quota: null,
     activeRunId: null,
+    activeVideoTitle: '',
     lastGeneratedStory: '',
     lastGeneratedPrompt: '',
     lastCheckpointRunId: '',
@@ -355,6 +356,42 @@
     { key: 'finalize', label: 'Finalizing subtitles & audio' }
   ];
 
+  function getReadableModelLabel(overrideName = null) {
+    if (overrideName && String(overrideName).trim()) {
+      return String(overrideName).trim();
+    }
+    const provId = state.selectedProvider || 'gemini';
+    const rawModel = String(state.selectedModel || '').trim();
+    const provObj = (state.providers || []).find(p => p.id === provId);
+    if (provId === 'zuppo_local') return 'Zuppo Engine';
+    if (rawModel) return rawModel;
+    return provObj?.name || provId.toUpperCase();
+  }
+
+  function updateSidebarModelLabel(overrideName = null) {
+    const el = $('sidebarActiveModelLabel');
+    if (!el) return;
+    const lbl = getReadableModelLabel(overrideName);
+    el.textContent = lbl;
+    el.title = lbl;
+  }
+
+  function setHeaderVideoTitle(rawTitle = '') {
+    const clean = String(rawTitle || '').trim();
+    state.activeVideoTitle = clean;
+    const wrap = $('headerVideoTitleWrap');
+    const titleEl = $('headerVideoTitle');
+    if (!wrap || !titleEl) return;
+    if (clean) {
+      titleEl.textContent = clean;
+      titleEl.title = clean;
+      wrap.classList.remove('hidden');
+    } else {
+      titleEl.textContent = '';
+      wrap.classList.add('hidden');
+    }
+  }
+
   function createLiveGenerationCard(effMode, initText) {
     const feed = $('aiDirectorFeed');
     if (!feed) return null;
@@ -362,6 +399,7 @@
     const startedAt = Date.now();
     const { model, provider } = getActiveModelPayload();
     const provLabel = provider === 'zuppo_local' ? 'Zuppo Engine' : (model || provider || 'Gemini');
+    updateSidebarModelLabel(provLabel);
 
     const msg = document.createElement('div');
     msg.className = 'ai-msg is-ai';
@@ -435,14 +473,22 @@
     scrollAiFeedToBottom();
   }
 
-  function resetAiDirectorFeed() {
+  function resetAiDirectorFeed(clearComposerInput = false) {
     state.chatHistory = [];
+    if (clearComposerInput && $('storyPromptInput')) {
+      $('storyPromptInput').value = '';
+      state.modeOverride = null;
+      updateDetectedIntentUI();
+      autoResizePrompt();
+    }
+    const modelLbl = getReadableModelLabel();
+    updateSidebarModelLabel(modelLbl);
     const feed = $('aiDirectorFeed');
     if (!feed) return;
     feed.innerHTML = '';
     const empty = document.createElement('div');
     empty.className = 'ai-empty-greet';
-    empty.innerHTML = '<span style="font-size:18px;">✦</span><span>Ask Gemini/Groq anything, paste your story, or generate a video.</span>';
+    empty.innerHTML = `<span style="font-size:18px;">✦</span><span>Ask ${modelLbl.replace(/</g, '&lt;')} anything, paste your story, or generate a video.</span>`;
     feed.appendChild(empty);
   }
 
@@ -467,7 +513,8 @@
     if ($('askAiChatBtn')) $('askAiChatBtn').disabled = true;
     const startedAt = Date.now();
     const { provider, model } = getActiveModelPayload();
-    const thinkingLabel = provider === 'zuppo_local' ? 'AI' : (model || provider || 'Gemini');
+    const thinkingLabel = provider === 'zuppo_local' ? 'Zuppo Engine' : (model || provider || 'Gemini');
+    updateSidebarModelLabel(thinkingLabel);
     const thinkingCard = appendAiChatBubble({ metaLabel: `${thinkingLabel} • Thinking...`, text: '' });
 
     try {
@@ -489,6 +536,7 @@
       const reply = res.reply || '';
       const elapsedStr = formatElapsedCompact(Date.now() - startedAt);
       const usedName = res.model || res.provider || thinkingLabel;
+      updateSidebarModelLabel(usedName);
       state.chatHistory.push({ role: 'assistant', text: reply });
       if (state.chatHistory.length > 20) state.chatHistory = state.chatHistory.slice(-20);
       appendAiChatBubble({
@@ -709,12 +757,16 @@
     localStorage.removeItem('zuppo_pinned_chars_v1');
   } catch {}
   if ($('newAiChatBtn')) {
-    $('newAiChatBtn').onclick = () => resetAiDirectorFeed();
+    $('newAiChatBtn').onclick = () => {
+      togglePromptSidebar(true);
+      resetAiDirectorFeed(true);
+      $('storyPromptInput')?.focus();
+    };
   }
   if ($('clearAiChatBtn')) {
     $('clearAiChatBtn').onclick = () => {
       $('composerSettingsDropdown')?.classList.add('hidden');
-      resetAiDirectorFeed();
+      resetAiDirectorFeed(true);
     };
   }
   if ($('askAiChatBtn')) {
@@ -1464,12 +1516,6 @@
       $('socialShowcaseModal')?.classList.remove('hidden');
     };
   }
-  if ($('openHomeSocialShowcaseBtn')) {
-    $('openHomeSocialShowcaseBtn').onclick = () => {
-      loadPublicSocialShowcase();
-      $('socialShowcaseModal')?.classList.remove('hidden');
-    };
-  }
   if ($('closeSocialShowcaseBtn')) {
     $('closeSocialShowcaseBtn').onclick = () => $('socialShowcaseModal')?.classList.add('hidden');
   }
@@ -1535,17 +1581,14 @@
   }
 
   let socialThumbRetryTimer = null;
-  function renderShowcaseVideosLoop() {
-    const grid = $('showcaseVideosGrid');
-    if (!grid) return;
+  function renderShowcaseVideosInto(grid, prevBtn, nextBtn) {
+    if (!grid) return false;
     grid.innerHTML = '';
 
     const plat = showcaseState.platform || 'youtube';
     const allValid = showcaseState.videos.filter(v => isSafeExternalUrl(v?.instagram_url));
     const pool = allValid.filter(v => String(v.platform || 'instagram').toLowerCase() === plat);
 
-    const prevBtn = $('showcasePrevLoopBtn');
-    const nextBtn = $('showcaseNextLoopBtn');
     if (prevBtn) prevBtn.disabled = pool.length <= 3;
     if (nextBtn) nextBtn.disabled = pool.length <= 3;
 
@@ -1566,7 +1609,7 @@
       btn.textContent = plat === 'youtube' ? 'Watch on YouTube ↗' : 'Watch Reels on Instagram ↗';
       emp.append(msg, btn);
       grid.appendChild(emp);
-      return;
+      return false;
     }
 
     let missingThumbCount = 0;
@@ -1634,21 +1677,27 @@
 
       grid.appendChild(card);
     }
+    return missingThumbCount > 0;
+  }
 
-    // If background server fetch is still caching thumbnails/live videos, refresh once cleanly
+  function renderShowcaseVideosLoop() {
+    const missing1 = renderShowcaseVideosInto($('showcaseVideosGrid'), $('showcasePrevLoopBtn'), $('showcaseNextLoopBtn'));
+    const missing2 = renderShowcaseVideosInto($('homeShowcaseVideosGrid'), $('homeShowcasePrevBtn'), $('homeShowcaseNextBtn'));
+    const homeVisible = $('homeAuthView') && !$('homeAuthView').classList.contains('hidden');
     const modalOpen = $('socialShowcaseModal') && !$('socialShowcaseModal').classList.contains('hidden');
-    if (modalOpen && missingThumbCount > 0 && !socialThumbRetryTimer) {
+    if ((homeVisible || modalOpen) && (missing1 || missing2) && !socialThumbRetryTimer) {
       socialThumbRetryTimer = setTimeout(() => {
         socialThumbRetryTimer = null;
-        if ($('socialShowcaseModal') && !$('socialShowcaseModal').classList.contains('hidden')) {
+        const stillHome = $('homeAuthView') && !$('homeAuthView').classList.contains('hidden');
+        const stillModal = $('socialShowcaseModal') && !$('socialShowcaseModal').classList.contains('hidden');
+        if (stillHome || stillModal) {
           loadPublicSocialShowcase();
         }
       }, 2500);
     }
   }
 
-  function renderShowcasePlatformTabs() {
-    const box = $('studioShowcaseLinks');
+  function renderShowcasePlatformTabsInto(box) {
     if (!box) return;
     box.innerHTML = '';
 
@@ -1708,6 +1757,11 @@
     });
   }
 
+  function renderShowcasePlatformTabs() {
+    renderShowcasePlatformTabsInto($('studioShowcaseLinks'));
+    renderShowcasePlatformTabsInto($('homeShowcaseLinks'));
+  }
+
   function stepShowcaseLoop(delta) {
     const plat = showcaseState.platform || 'youtube';
     const allValid = showcaseState.videos.filter(v => isSafeExternalUrl(v?.instagram_url));
@@ -1719,10 +1773,16 @@
 
   if ($('showcasePrevLoopBtn')) $('showcasePrevLoopBtn').onclick = () => stepShowcaseLoop(-3);
   if ($('showcaseNextLoopBtn')) $('showcaseNextLoopBtn').onclick = () => stepShowcaseLoop(3);
+  if ($('homeShowcasePrevBtn')) $('homeShowcasePrevBtn').onclick = () => stepShowcaseLoop(-3);
+  if ($('homeShowcaseNextBtn')) $('homeShowcaseNextBtn').onclick = () => stepShowcaseLoop(3);
 
   function renderSocialShowcase(meta, links, featuredVideos = []) {
-    if ($('studioShowcaseTitle')) $('studioShowcaseTitle').textContent = meta?.title || 'Follow on Social Media';
-    if ($('studioShowcaseSubtitle')) $('studioShowcaseSubtitle').textContent = meta?.subtitle || 'Watch our latest AI videos & reels directly from our official channels.';
+    const titleTxt = meta?.title || 'Follow on Social Media';
+    const subTxt = meta?.subtitle || 'Watch our latest AI videos & reels directly from our official channels.';
+    if ($('studioShowcaseTitle')) $('studioShowcaseTitle').textContent = titleTxt;
+    if ($('studioShowcaseSubtitle')) $('studioShowcaseSubtitle').textContent = subTxt;
+    if ($('homeShowcaseTitle')) $('homeShowcaseTitle').textContent = titleTxt;
+    if ($('homeShowcaseSubtitle')) $('homeShowcaseSubtitle').textContent = subTxt;
     showcaseState.links = Array.isArray(links) ? links : [];
     showcaseState.videos = Array.isArray(featuredVideos) ? featuredVideos : [];
     renderShowcasePlatformTabs();
@@ -1912,6 +1972,7 @@
     hideAccessGate();
     $('homeAuthView').classList.add('hidden');
     $('studioView').classList.remove('hidden');
+    setHeaderVideoTitle('');
 
     if ($('userDisplayName')) $('userDisplayName').textContent = user.name || 'Google User';
     $('userDisplayEmail').textContent = user.email || user.name || 'Google Account';
@@ -2026,6 +2087,7 @@
     renderAdminRailLinks();
     state.activeRunId = null;
     state.hasActiveVideo = false;
+    setHeaderVideoTitle('');
     state.lastGeneratedStory = '';
     state.lastGeneratedPrompt = '';
     clearTransientComposerAttachments(true);
@@ -2115,6 +2177,11 @@
     const [prov, mod] = val.split('::');
     state.selectedProvider = prov || 'gemini';
     state.selectedModel = mod || '';
+    updateSidebarModelLabel();
+    const greet = $('aiDirectorFeed')?.querySelector('.ai-empty-greet span:last-child');
+    if (greet) {
+      greet.textContent = `Ask ${getReadableModelLabel()} anything, paste your story, or generate a video.`;
+    }
   }
 
   $('unifiedModelSelect').onchange = syncSelectedModelState;
@@ -2215,12 +2282,6 @@
     const willCollapse = forceOpen !== null ? !forceOpen : !sb.classList.contains('collapsed');
     sb.classList.toggle('collapsed', willCollapse);
     if (rz) rz.classList.toggle('hidden', willCollapse);
-    if ($('closePromptSidebarBtn')) {
-      $('closePromptSidebarBtn').innerHTML = willCollapse
-        ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>'
-        : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
-      $('closePromptSidebarBtn').title = willCollapse ? 'Open AI Chat Sidebar' : 'Close AI Chat Sidebar';
-    }
     if (!willCollapse) {
       requestAnimationFrame(() => autoResizePrompt());
     }
@@ -2235,8 +2296,22 @@
       $('storyPromptInput')?.focus();
     };
   }
-  if ($('closePromptSidebarBtn')) {
-    $('closePromptSidebarBtn').onclick = () => togglePromptSidebar();
+
+  if ($('editHeaderTitleBtn')) {
+    $('editHeaderTitleBtn').onclick = () => {
+      if (!state.activeVideoTitle && !state.hasActiveVideo) return;
+      const next = window.prompt('Video Title:', state.activeVideoTitle || '');
+      if (next !== null && next.trim()) {
+        const clean = next.trim();
+        setHeaderVideoTitle(clean);
+        if (state.activeRunId) {
+          const runObj = (state.runs || []).find(r => r.run_id === state.activeRunId);
+          if (runObj) runObj.title = clean;
+          const opt = Array.from($('historySelect')?.options || []).find(o => o.value === state.activeRunId);
+          if (opt && runObj) opt.textContent = `${clean.slice(0, 28)} (${runObj.duration || 0}s)`;
+        }
+      }
+    };
   }
 
   if ($('leftResizer') && $('leftPromptSidebar')) {
@@ -2467,6 +2542,7 @@
       if (bp && bp.run_id) {
         state.activeRunId = bp.run_id;
         state.hasActiveVideo = true;
+        setHeaderVideoTitle(bp.title || bp.story_meta?.title || found?.title || '');
         state.canUndo = Boolean(bp.can_undo);
         state.canRedo = Boolean(bp.can_redo);
         updateDetectedVideoCharacters(bp.story_meta);
@@ -3554,6 +3630,9 @@
 
       await finishCircularProgressLoader(true);
       updateLiveGenerationCard(liveCard, { pct: 100, done: true });
+      if (res.model || res.provider) {
+        updateSidebarModelLabel(res.provider === 'zuppo_local' ? 'Zuppo Engine' : (res.model || res.provider));
+      }
       loadPreviewRun(res);
       await loadRunsHistory();
 
@@ -3695,6 +3774,7 @@
   function loadPreviewRun(run) {
     state.activeRunId = run.run_id;
     state.hasActiveVideo = true;
+    setHeaderVideoTitle(run.title || run.story_meta?.title || '');
     if (typeof run.can_undo === 'boolean') state.canUndo = run.can_undo;
     if (typeof run.can_redo === 'boolean') state.canRedo = run.can_redo;
     updateDetectedIntentUI();
@@ -3933,6 +4013,101 @@
     }
   };
 
+  function initFloatingWhatsappWidget() {
+    const widget = $('waFloatWidget');
+    const chatBox = $('waFloatChatBox');
+    const toggleBtn = $('waFloatToggleBtn');
+    const closeBtn = $('waFloatCloseBtn');
+    const dragHdr = $('waFloatDragHandle');
+    const quickInp = $('waFloatQuickMsg');
+    const sendBtn = $('loginWhatsappBtn');
+    if (!widget || !chatBox || !toggleBtn) return;
+
+    const baseDefaultMsg = 'Hello Admin, I want to purchase a Zuppo AI Video Studio account (Unique ID / Premium Plan). Please share details.';
+    function syncWaHref() {
+      if (!sendBtn) return;
+      const typed = (quickInp?.value || '').trim();
+      const text = typed || baseDefaultMsg;
+      sendBtn.href = `https://wa.me/918700822791?text=${encodeURIComponent(text)}`;
+    }
+    if (quickInp) {
+      quickInp.addEventListener('input', syncWaHref);
+      quickInp.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          syncWaHref();
+          if (sendBtn && sendBtn.href) window.open(sendBtn.href, '_blank', 'noopener,noreferrer');
+        }
+      });
+    }
+
+    let isDragging = false;
+    let draggedMoved = false;
+    let startX = 0, startY = 0, origLeft = 0, origTop = 0;
+
+    function beginDrag(e) {
+      if (e.target.closest('#waFloatCloseBtn')) return;
+      const rect = widget.getBoundingClientRect();
+      isDragging = true;
+      draggedMoved = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      origLeft = rect.left;
+      origTop = rect.top;
+      widget.style.right = 'auto';
+      widget.style.bottom = 'auto';
+      widget.style.left = `${origLeft}px`;
+      widget.style.top = `${origTop}px`;
+    }
+
+    function onDragMove(e) {
+      if (!isDragging) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) draggedMoved = true;
+      if (!draggedMoved) return;
+      const rect = widget.getBoundingClientRect();
+      const maxL = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxT = Math.max(8, window.innerHeight - rect.height - 8);
+      const nextL = Math.max(8, Math.min(maxL, origLeft + dx));
+      const nextT = Math.max(8, Math.min(maxT, origTop + dy));
+      widget.style.left = `${nextL}px`;
+      widget.style.top = `${nextT}px`;
+    }
+
+    function endDrag() {
+      isDragging = false;
+      setTimeout(() => { draggedMoved = false; }, 30);
+    }
+
+    if (dragHdr) dragHdr.addEventListener('pointerdown', beginDrag);
+    toggleBtn.addEventListener('pointerdown', beginDrag);
+    window.addEventListener('pointermove', onDragMove);
+    window.addEventListener('pointerup', endDrag);
+
+    toggleBtn.addEventListener('click', () => {
+      if (draggedMoved) return;
+      chatBox.classList.toggle('hidden');
+      const badge = widget.querySelector('.wa-toggle-badge');
+      if (badge && !chatBox.classList.contains('hidden')) badge.classList.add('hidden');
+      if (!chatBox.classList.contains('hidden') && widget.style.left) {
+        requestAnimationFrame(() => {
+          const r = widget.getBoundingClientRect();
+          const maxL = Math.max(8, window.innerWidth - r.width - 8);
+          const maxT = Math.max(8, window.innerHeight - r.height - 8);
+          widget.style.left = `${Math.max(8, Math.min(maxL, r.left))}px`;
+          widget.style.top = `${Math.max(8, Math.min(maxT, r.top))}px`;
+        });
+      }
+    });
+    if (closeBtn) {
+      closeBtn.addEventListener('click', () => {
+        chatBox.classList.add('hidden');
+      });
+    }
+  }
+
+  initFloatingWhatsappWidget();
   loadPublicSocialShowcase();
   checkAuthAndBoot();
 })();

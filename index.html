@@ -4,64 +4,115 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261224_7" />
+  <link rel="stylesheet" href="static/style.css?v=20261224_8" />
 </head>
 <body>
   <!-- =====================================================================
        VIEW 1: HOME PAGE (REAL GOOGLE OAUTH LOGIN ONLY)
        ===================================================================== -->
   <section class="home-auth-view" id="homeAuthView">
-    <div class="auth-hero-card">
-      <div class="hero-logo">🎬</div>
-      <div class="hero-badge">Verified Google Sign-In • AI Video Studio</div>
-      <h1>Sign in with Google</h1>
-      <p>
-        Connect with your verified Google account. After signing in and verifying your access credentials, you can generate, preview, and download 1080p/4K story videos directly from prompts.
-      </p>
-
-      <div class="auth-err-box hidden" id="homeAuthError"></div>
-
-      <button class="google-signin-btn" id="googleLoginBtn">
-        <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
-          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
-          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
-          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
-          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
-        </svg>
-        <span>Continue with Google</span>
-      </button>
-
-      <div class="wa-login-box">
-        <a
-          class="whatsapp-connect-btn"
-          id="loginWhatsappBtn"
-          href="https://wa.me/918700822791?text=Hello%20Admin%2C%20I%20want%20to%20purchase%20a%20Zuppo%20AI%20Video%20Studio%20account%20(Unique%20ID%20%2F%20Premium%20Plan).%20Please%20share%20details."
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <span class="wa-ico" aria-hidden="true">💬</span>
-          <span>Purchase Account / Connect on WhatsApp</span>
-        </a>
-        <div class="wa-login-hint">
-          Chat directly with Admin on WhatsApp to purchase a new account or Unique Access ID.
+    <div class="home-split-shell">
+      <!-- LEFT: ALWAYS-VISIBLE SOCIAL SHOWCASE (LOGIN PAGE ONLY) -->
+      <div class="home-showcase-pane">
+        <div class="showcase-hdr-row">
+          <div>
+            <h2 class="showcase-hdr-title" id="homeShowcaseTitle">Follow on Social Media</h2>
+            <p class="showcase-hdr-sub" id="homeShowcaseSubtitle">Watch our latest AI videos &amp; reels directly from our official channels.</p>
+          </div>
+        </div>
+        <div class="showcase-platform-bar" id="homeShowcaseLinks"></div>
+        <div class="showcase-loop-stage">
+          <button type="button" class="showcase-loop-nav" id="homeShowcasePrevBtn" title="Previous 3 Videos">‹</button>
+          <div class="showcase-videos-grid" id="homeShowcaseVideosGrid"></div>
+          <button type="button" class="showcase-loop-nav" id="homeShowcaseNextBtn" title="Next 3 Videos">›</button>
         </div>
       </div>
 
-      <button type="button" class="social-login-trigger-btn" id="openHomeSocialShowcaseBtn">
-        <span>🎬</span>
-        <span>Watch Sample Videos &amp; Social Channels</span>
-      </button>
+      <!-- RIGHT: CLEAN GOOGLE VERIFICATION -->
+      <div class="home-login-pane">
+        <div class="auth-hero-card">
+          <div class="hero-logo">🎬</div>
+          <h1>Sign in with Google</h1>
 
-      <div class="feature-pills">
-        <span>Real Google Verification</span>
-        <span>Gemini • Groq • OpenRouter (:free) • BYOK</span>
-        <span>Live Preview &amp; MP4 Only</span>
+          <div class="auth-err-box hidden" id="homeAuthError"></div>
+
+          <button class="google-signin-btn" id="googleLoginBtn">
+            <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
+              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+              <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+            </svg>
+            <span>Continue with Google</span>
+          </button>
+
+          <div class="auth-legal-links">
+            <a href="/privacy">Privacy Policy</a>
+            <span>•</span>
+            <a href="/terms">Terms of Service</a>
+          </div>
+        </div>
       </div>
-      <div style="font-size:11.5px; color:#94a3b8; margin-top:4px;">
-        <a href="/privacy" style="color:#7dd3fc; text-decoration:none;">Privacy Policy</a>
-        &nbsp;•&nbsp;
-        <a href="/terms" style="color:#7dd3fc; text-decoration:none;">Terms of Service</a>
+    </div>
+
+    <!-- FLOATING DRAGGABLE WHATSAPP CHAT WIDGET (LOGIN PAGE CORNER) -->
+    <div class="wa-float-widget" id="waFloatWidget">
+      <div class="wa-float-chat-box" id="waFloatChatBox">
+        <div class="wa-float-hdr" id="waFloatDragHandle" title="Drag to move">
+          <div class="wa-float-agent">
+            <div class="wa-man-avatar" aria-hidden="true">
+              <svg viewBox="0 0 64 64" width="38" height="38">
+                <circle cx="32" cy="32" r="32" fill="#272930"/>
+                <path d="M12 60c2-11 10-16 20-16s18 5 20 16" fill="#3f434e"/>
+                <path d="M24 44l8 7 8-7" fill="#f3f4f6"/>
+                <rect x="27" y="36" width="10" height="10" rx="4" fill="#eab890"/>
+                <ellipse cx="32" cy="27" rx="11" ry="13" fill="#f1c29b"/>
+                <path d="M20 25c0-9 5-14 12-14s12 5 12 14c-2-4-6-6-12-6s-10 2-12 6z" fill="#1b1c20"/>
+                <path d="M22 30c1 6 5 10 10 10s9-4 10-10c-2 2-5 3-10 3s-8-1-10-3z" fill="#222328" opacity="0.88"/>
+                <circle cx="28" cy="26" r="1.4" fill="#1b1c20"/>
+                <circle cx="36" cy="26" r="1.4" fill="#1b1c20"/>
+                <path d="M29 32c2 1.5 4 1.5 6 0" stroke="#9a5c3c" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+              </svg>
+              <span class="wa-online-dot"></span>
+            </div>
+            <div class="wa-agent-meta">
+              <div class="wa-agent-name">Zuppo Admin</div>
+              <div class="wa-agent-status">Online • Instant Reply</div>
+            </div>
+          </div>
+          <button type="button" class="wa-float-close" id="waFloatCloseBtn" title="Minimize chat">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <div class="wa-float-body">
+          <div class="wa-float-msg-bubble">
+            <div>Hi! 👋 Need a Unique Access ID, Premium Plan, or help with Zuppo AI Studio? Message me directly on WhatsApp!</div>
+            <div class="wa-msg-time">Admin • Now</div>
+          </div>
+        </div>
+
+        <div class="wa-float-footer">
+          <input type="text" id="waFloatQuickMsg" class="wa-float-input" placeholder="Type a message..." />
+          <a
+            class="wa-float-send-btn"
+            id="loginWhatsappBtn"
+            href="https://wa.me/918700822791?text=Hello%20Admin%2C%20I%20want%20to%20purchase%20a%20Zuppo%20AI%20Video%20Studio%20account%20(Unique%20ID%20%2F%20Premium%20Plan).%20Please%20share%20details."
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Send on WhatsApp"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          </a>
+        </div>
       </div>
+
+      <button type="button" class="wa-float-toggle-btn" id="waFloatToggleBtn" title="WhatsApp Support (Drag or Click)">
+        <svg viewBox="0 0 32 32" width="24" height="24" fill="none" aria-hidden="true">
+          <path fill="#ffffff" d="M16 3C8.83 3 3 8.83 3 16c0 2.49.7 4.92 2.02 7.01L3.3 28.7l5.86-1.66A12.92 12.92 0 0 0 16 29c7.17 0 13-5.83 13-13S23.17 3 16 3zm0 23.6c-2.16 0-4.27-.62-6.08-1.78l-.44-.27-3.48.98.95-3.39-.29-.46A10.56 10.56 0 0 1 5.4 16c0-5.84 4.76-10.6 10.6-10.6 5.84 0 10.6 4.76 10.6 10.6 0 5.84-4.76 10.6-10.6 10.6zm5.81-7.94c-.32-.16-1.88-.93-2.17-1.03-.29-.11-.5-.16-.71.16-.21.32-.82 1.03-1 1.24-.18.21-.37.24-.69.08-.32-.16-1.34-.49-2.55-1.58-.94-.84-1.58-1.88-1.76-2.2-.18-.32-.02-.49.14-.65.14-.14.32-.37.48-.56.16-.18.21-.32.32-.53.11-.21.05-.4-.03-.56-.08-.16-.71-1.71-.98-2.34-.26-.62-.52-.54-.71-.55h-.61c-.21 0-.56.08-.85.4-.29.32-1.12 1.09-1.12 2.66 0 1.56 1.14 3.08 1.3 3.29.16.21 2.25 3.43 5.44 4.81.76.33 1.35.52 1.81.67.76.24 1.45.21 2 .13.61-.09 1.88-.77 2.14-1.51.27-.74.27-1.38.19-1.51-.08-.13-.29-.21-.61-.37z"/>
+        </svg>
+        <span class="wa-toggle-badge">1</span>
+      </button>
     </div>
   </section>
 
@@ -649,6 +700,13 @@
         </div>
       </div>
 
+      <div class="header-video-title-wrap hidden" id="headerVideoTitleWrap">
+        <span class="header-video-title" id="headerVideoTitle" title="Active video title"></span>
+        <button class="header-title-edit-btn" id="editHeaderTitleBtn" type="button" title="Rename video title">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+        </button>
+      </div>
+
       <div class="right-actions-wrap" id="studioActionsWrap">
         <button class="social-trigger-btn" id="openSocialShowcaseBtn" type="button" title="Watch Sample Reels &amp; Visit Creator Socials">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
@@ -832,7 +890,7 @@
               </defs>
               <path fill="url(#gemTopGrad)" d="M12 2L14.6 9.4L22 12L14.6 14.6L12 22L9.4 14.6L2 12L9.4 9.4Z"/>
             </svg>
-            <span>Gemini</span>
+            <span id="sidebarActiveModelLabel">Gemini</span>
           </div>
           <button class="icon-btn sidebar-plus-btn" id="newAiChatBtn" type="button" title="New Chat">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -893,9 +951,6 @@
 
       <!-- RIGHT PANEL: LIVE VIDEO PREVIEW + EDITOR -->
       <main class="right-panel">
-        <button class="outer-sidebar-toggle-btn" id="closePromptSidebarBtn" type="button" title="Close AI Chat Sidebar">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
         <div class="export-bar hidden" id="exportBar">
           <span id="exportBarText">Encoding MP4...</span>
           <div class="export-track"><div class="export-fill" id="exportBarFill"></div></div>
@@ -943,6 +998,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261224_7"></script>
+  <script src="static/app.js?v=20261224_8"></script>
 </body>
 </html>
