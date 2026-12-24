@@ -1813,26 +1813,17 @@
   }
 
   const BUILTIN_HOME_VIDEO_TYPES = [
-    { id: 'zup_01', sceneKind: 'space', category: 'Gaming Reel', title: 'Gamer Level Max Story', platform: 'instagram', thumb_url: '/static/showcase/reel_01.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Level Max gaming comedy generated in Zuppo AI.' },
-    { id: 'zup_02', sceneKind: 'castle', category: 'Emotional', title: 'Jitna Bada — Heartbreak Story', platform: 'instagram', thumb_url: '/static/showcase/reel_02.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Relatable animated Hinglish story reel.' },
-    { id: 'zup_03', sceneKind: 'village', category: 'Sad Drama', title: 'Rain & Tears Short Story', platform: 'instagram', thumb_url: '/static/showcase/reel_03.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Rain atmosphere & expressive 2D characters.' },
-    { id: 'zup_04', sceneKind: 'panda', category: 'Animal Story', title: 'Ek Billi Thi — Cute Story', platform: 'instagram', thumb_url: '/static/showcase/reel_04.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Cute animal character story for Shorts & Reels.' },
-    { id: 'zup_05', sceneKind: 'village', category: 'Moral Story', title: 'Woodcutter & Forest Moral', platform: 'youtube', thumb_url: '/static/showcase/reel_05.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Lekin woh ped nahi kaat sakta — moral tale.' },
-    { id: 'zup_06', sceneKind: 'tea', category: 'Daily Life', title: 'Subah 5 Baje Routine', platform: 'youtube', thumb_url: '/static/showcase/reel_06.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Morning alarm & funny village routine.' },
-    { id: 'zup_07', sceneKind: 'tea', category: 'Comedy', title: 'Tailor & Cloth Shop', platform: 'instagram', thumb_url: '/static/showcase/reel_07.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Hilarious tailor shop cartoon reel.' },
-    { id: 'zup_08', sceneKind: 'village', category: 'Friends Reel', title: 'Doston Ki Park Baatein', platform: 'instagram', thumb_url: '/static/showcase/reel_08.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Two friends chatting on a park bench.' },
-    { id: 'zup_09', sceneKind: 'space', category: 'Action Fact', title: 'Steel Se Bhi Strong', platform: 'youtube', thumb_url: '/static/showcase/reel_09.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Spider web strength animated explainer.' },
-    { id: 'zup_10', sceneKind: 'village', category: 'Adventure', title: 'Fauji Aur Bandar Story', platform: 'youtube', thumb_url: '/static/showcase/reel_10.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Border camp adventure with clever monkey.' },
-    { id: 'zup_11', sceneKind: 'panda', category: 'Nature Story', title: 'Madhumakkhi Ki Kahani', platform: 'instagram', thumb_url: '/static/showcase/reel_11.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Honeybee animated story & facts.' },
-    { id: 'zup_12', sceneKind: 'tea', category: 'Office Comedy', title: 'Monday Student vs Employee', platform: 'instagram', thumb_url: '/static/showcase/reel_12.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Monday morning relatable cartoon reel.' },
-    { id: 'zup_13', sceneKind: 'space', category: 'Sci-Fi Lore', title: 'Doom = Villain Story', platform: 'youtube', thumb_url: '/static/showcase/reel_13.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Dark superhero explainer animation.' },
-    { id: 'zup_14', sceneKind: 'village', category: 'Fun Facts', title: 'How Chicken Evolved', platform: 'youtube', thumb_url: '/static/showcase/reel_14.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Animated farm & evolution story.' },
-    { id: 'zup_15', sceneKind: 'space', category: 'Superhero', title: 'Heroes Squad Lineup', platform: 'youtube', thumb_url: '/static/showcase/reel_15.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Multi-character superhero reel.' },
-    { id: 'zup_16', sceneKind: 'castle', category: 'Romantic', title: 'Moonlit Night Trio', platform: 'instagram', thumb_url: '/static/showcase/reel_16.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'City night story with expressive cast.' },
-    { id: 'zup_17', sceneKind: 'space', category: 'Creator Tip', title: 'YouTube Shorts Creator', platform: 'youtube', thumb_url: '/static/showcase/reel_17.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Viral Shorts creator journey story.' },
-    { id: 'zup_18', sceneKind: 'tea', category: 'Showdown', title: 'Sabziyan Cutting Contest', platform: 'instagram', thumb_url: '/static/showcase/reel_18.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Chef competition animated comedy.' },
-    { id: 'zup_19', sceneKind: 'castle', category: 'Mystery', title: 'Detective Dimag Mansion', platform: 'youtube', thumb_url: '/static/showcase/reel_19.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Detective clues outside a grand mansion.' },
-    { id: 'zup_20', sceneKind: 'castle', category: 'Horror Comedy', title: 'Bhoot Aur Dar Ki Raat', platform: 'instagram', thumb_url: '/static/showcase/reel_20.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Spooky night ghost comedy reel.' }
+    { id: 'zup_01', ratioClass: 'ratio-wide', sceneKind: 'village', category: '2D Animation', title: 'AI 2D Animation Video', platform: 'youtube', thumb_url: '/static/showcase/story_01.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: '2D cartoon & stick-figure story maker.' },
+    { id: 'zup_02', ratioClass: 'ratio-wide', sceneKind: 'castle', category: 'Campfire Tale', title: 'Night Campfire Friends', platform: 'youtube', thumb_url: '/static/showcase/story_02.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Moonlit campfire animated story reel.' },
+    { id: 'zup_03', ratioClass: 'ratio-tall', sceneKind: 'tea', category: 'Retail Comedy', title: 'Supermarket Stick Story', platform: 'instagram', thumb_url: '/static/showcase/story_03.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Relatable store counter comedy short.' },
+    { id: 'zup_04', ratioClass: 'ratio-square', sceneKind: 'village', category: '3D Kids', title: 'Backyard Friends Tale', platform: 'instagram', thumb_url: '/static/showcase/story_04.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Vibrant 3D animated kids conversation.' },
+    { id: 'zup_05', ratioClass: 'ratio-tall', sceneKind: 'space', category: 'Creator Growth', title: '10K to 2 Lakh Journey', platform: 'instagram', thumb_url: '/static/showcase/story_05.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Stick-character Hindi explainer short.' },
+    { id: 'zup_06', ratioClass: 'ratio-wide', sceneKind: 'panda', category: 'AI Cartoons', title: 'Campfire Dog Adventure', platform: 'youtube', thumb_url: '/static/showcase/story_06.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Expressive cartoon adventure episode.' },
+    { id: 'zup_07', ratioClass: 'ratio-wide', sceneKind: 'tea', category: 'Moral Story', title: 'Greedy Son Family Tale', platform: 'youtube', thumb_url: '/static/showcase/story_07.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Hindi village moral story video.' },
+    { id: 'zup_08', ratioClass: 'ratio-wide', sceneKind: 'panda', category: 'Kids World', title: 'Little Story World', platform: 'youtube', thumb_url: '/static/showcase/story_08.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Colorful 3D kids & animal stories.' },
+    { id: 'zup_09', ratioClass: 'ratio-wide', sceneKind: 'tea', category: 'Podcast Clip', title: 'Animated Podcast Show', platform: 'youtube', thumb_url: '/static/showcase/story_09.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Cartoon studio podcast dialogue clip.' },
+    { id: 'zup_10', ratioClass: 'ratio-wide', sceneKind: 'castle', category: 'Bedtime Story', title: 'Family Storybook Magic', platform: 'youtube', thumb_url: '/static/showcase/story_10.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Pixar-style glowing storybook scene.' },
+    { id: 'zup_11', ratioClass: 'ratio-square', sceneKind: 'village', category: 'Forest Tale', title: 'Woodland Book Adventure', platform: 'instagram', thumb_url: '/static/showcase/story_11.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Enchanted forest story with cute animals.' }
   ];
 
   let homeShowcaseIdx = 0;
@@ -2018,7 +2009,7 @@
     const grp = document.createElement('div');
     grp.className = 'home-collage-track-group';
     items.forEach((vid, i) => {
-      grp.appendChild(buildCollageCard(vid, ratios[i % ratios.length]));
+      grp.appendChild(buildCollageCard(vid, vid.ratioClass || ratios[i % ratios.length]));
     });
     return grp;
   }

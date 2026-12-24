@@ -168,15 +168,15 @@ html, body {
 }
 
 .home-collage-card.ratio-wide {
-  aspect-ratio: 4 / 3;
+  aspect-ratio: 16 / 9.8;
 }
 
 .home-collage-card.ratio-square {
-  aspect-ratio: 1 / 1.08;
+  aspect-ratio: 1 / 1;
 }
 
 .home-collage-card.ratio-tall {
-  aspect-ratio: 9 / 12.6;
+  aspect-ratio: 9 / 13.5;
 }
 
 .home-collage-media {
@@ -196,6 +196,7 @@ html, body {
   object-position: center;
   border: none;
   display: block;
+  filter: contrast(1.03) saturate(1.05);
 }
 
 .home-collage-play {
