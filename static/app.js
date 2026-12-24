@@ -1577,6 +1577,7 @@
     const s = String(rawUrl || '').trim();
     if (!s) return false;
     if (s.startsWith('/api/public/social-thumb/')) return true;
+    if (s.startsWith('data:image/svg+xml,')) return true;
     return isSafeExternalUrl(s);
   }
 
@@ -1687,16 +1688,32 @@
           <stop offset="0%" stop-color="${bg1}"/>
           <stop offset="100%" stop-color="${bg2}"/>
         </linearGradient>
+        <radialGradient id="sun" cx="82%" cy="20%" r="36%">
+          <stop offset="0%" stop-color="rgba(253,224,71,0.45)"/>
+          <stop offset="100%" stop-color="rgba(253,224,71,0)"/>
+        </radialGradient>
       </defs>
       <rect width="640" height="360" fill="url(#g)"/>
-      <circle cx="145" cy="120" r="88" fill="rgba(255,255,255,0.08)"/>
-      <circle cx="520" cy="270" r="110" fill="rgba(255,255,255,0.07)"/>
-      <rect x="340" y="92" width="235" height="140" rx="14" fill="rgba(17,18,22,0.72)" stroke="rgba(255,255,255,0.22)" stroke-width="3"/>
-      <text x="457" y="158" text-anchor="middle" fill="#fde68a" font-family="Inter,Segoe UI,sans-serif" font-size="28" font-weight="800">${signText}</text>
-      <text x="457" y="196" text-anchor="middle" fill="#e4e4e7" font-family="Inter,Segoe UI,sans-serif" font-size="16" font-weight="600">${badgeTxt}</text>
-      <text x="175" y="220" text-anchor="middle" font-size="118">${emojiChar}</text>
+      <rect width="640" height="360" fill="url(#sun)"/>
+      <path d="M0 280 Q160 230 320 272 T640 258 L640 360 L0 360 Z" fill="rgba(0,0,0,0.28)"/>
+      <path d="M0 310 Q210 275 430 305 T640 295 L640 360 L0 360 Z" fill="rgba(0,0,0,0.38)"/>
+      <circle cx="115" cy="92" r="46" fill="rgba(255,255,255,0.09)"/>
+      <rect x="315" y="78" width="275" height="162" rx="18" fill="rgba(17,18,22,0.72)" stroke="rgba(255,255,255,0.24)" stroke-width="2.5"/>
+      <text x="452" y="148" text-anchor="middle" fill="#fde68a" font-family="Inter,Segoe UI,sans-serif" font-size="30" font-weight="800">${signText}</text>
+      <text x="452" y="190" text-anchor="middle" fill="#f4f4f5" font-family="Inter,Segoe UI,sans-serif" font-size="16" font-weight="600">${badgeTxt}</text>
+      <text x="165" y="218" text-anchor="middle" font-size="136">${emojiChar}</text>
     </svg>`;
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  }
+
+  function makeSvgCardFallback(vid, isTall) {
+    return makeDemoThumbSvg(
+      vid.bg1 || (String(vid.platform || '').toLowerCase() === 'instagram' ? '#701a75' : '#1e3a8a'),
+      vid.bg2 || '#111216',
+      (vid.category || 'AI Story').slice(0, 14),
+      (vid.title || 'Zuppo AI Video').slice(0, isTall ? 18 : 26),
+      vid.emoji || '🎬'
+    );
   }
 
   const BUILTIN_HOME_VIDEO_TYPES = [
@@ -1912,16 +1929,24 @@
 
     const media = document.createElement('div');
     media.className = 'home-collage-media';
-    if (resolvedThumb) {
+    const fallbackArt = makeSvgCardFallback(vid, ratioClass === 'ratio-tall');
+    if (vid.preview_video_url && isSafeMediaUrl(vid.preview_video_url)) {
+      const vEl = document.createElement('video');
+      vEl.src = vid.preview_video_url;
+      vEl.autoplay = true;
+      vEl.loop = true;
+      vEl.muted = true;
+      vEl.playsInline = true;
+      media.appendChild(vEl);
+    } else {
       const img = document.createElement('img');
-      img.src = resolvedThumb;
+      img.src = resolvedThumb || fallbackArt;
       img.alt = vid.title || 'Video preview';
       img.referrerPolicy = 'no-referrer';
+      img.onerror = () => {
+        if (img.src !== fallbackArt) img.src = fallbackArt;
+      };
       media.appendChild(img);
-    } else {
-      const bg = document.createElement('div');
-      bg.className = `showcase-vid-clean-bg ${vPlat === 'youtube' ? 'is-yt' : 'is-ig'}`;
-      media.appendChild(bg);
     }
 
     const playBtn = document.createElement('div');
@@ -1939,12 +1964,25 @@
     overlay.append(titleEl, tagEl);
 
     card.append(media, playBtn, overlay);
-    card.onclick = () => startCollageCardAnimation(card, vid);
+    card.onclick = () => {
+      $('homeVideoCollage')?.classList.add('has-playing');
+      startCollageCardAnimation(card, vid);
+    };
     return card;
+  }
+
+  function buildCollageTrack(items, ratios) {
+    const grp = document.createElement('div');
+    grp.className = 'home-collage-track-group';
+    items.forEach((vid, i) => {
+      grp.appendChild(buildCollageCard(vid, ratios[i % ratios.length]));
+    });
+    return grp;
   }
 
   function renderHomeShowcaseStage() {
     stopHomeDemoAnimation();
+    $('homeVideoCollage')?.classList.remove('has-playing');
     const leftCol = $('homeCollageLeft');
     const rightCol = $('homeCollageRight');
     if (!leftCol || !rightCol) return;
@@ -1952,24 +1990,20 @@
     rightCol.innerHTML = '';
 
     const pool = getHomeShowcasePool();
-    // Staggered multi-ratio layout matching reference:
-    // Left column: wide, wide, square | Right column: wide, tall 9:16 Reel (+ any extra wide/tall)
+    const leftItems = [];
+    const rightItems = [];
+    pool.slice(0, 6).forEach((vid, i) => {
+      if (i === 1 || i === 3 || (i > 4 && i % 2 === 1)) rightItems.push(vid);
+      else leftItems.push(vid);
+    });
+    if (!leftItems.length) leftItems.push(...BUILTIN_HOME_VIDEO_TYPES.slice(0, 3));
+    if (!rightItems.length) rightItems.push(...BUILTIN_HOME_VIDEO_TYPES.slice(3, 5));
+
     const leftRatios = ['ratio-wide', 'ratio-wide', 'ratio-square'];
     const rightRatios = ['ratio-wide', 'ratio-tall', 'ratio-wide'];
-    let lIdx = 0;
-    let rIdx = 0;
-    pool.slice(0, 6).forEach((vid, i) => {
-      const putRight = i === 1 || i === 3 || (i > 4 && i % 2 === 1);
-      if (putRight) {
-        const rc = rightRatios[rIdx % rightRatios.length];
-        rIdx++;
-        rightCol.appendChild(buildCollageCard(vid, rc));
-      } else {
-        const lc = leftRatios[lIdx % leftRatios.length];
-        lIdx++;
-        leftCol.appendChild(buildCollageCard(vid, lc));
-      }
-    });
+    // Duplicate track groups so vertical auto-scroll loops seamlessly forever
+    leftCol.append(buildCollageTrack(leftItems, leftRatios), buildCollageTrack(leftItems, leftRatios));
+    rightCol.append(buildCollageTrack(rightItems, rightRatios), buildCollageTrack(rightItems, rightRatios));
   }
 
   function renderShowcaseVideosLoop() {
