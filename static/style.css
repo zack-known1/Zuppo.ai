@@ -674,17 +674,17 @@ html, body {
    LEFT PANEL: ROOMY SIDEBAR + TOP DROPDOWNS + GEMINI/CHATGPT PROMPT COMPOSER
    ========================================================================= */
 .left-panel {
-  width: 318px;
-  min-width: 280px;
-  max-width: min(520px, 48vw);
+  width: 368px;
+  min-width: 295px;
+  max-width: min(560px, 50vw);
   height: 100%;
   flex-shrink: 0;
   background: #0b0f19;
   border-right: 1px solid var(--border);
-  padding: 12px;
+  padding: 10px 11px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-height: 0;
   overflow: hidden;
 }
@@ -971,22 +971,43 @@ html, body {
 }
 
 .composer-story-block {
-  flex: 1 1 auto;
-  min-height: 112px;
+  flex: 0 0 auto;
+  min-height: 54px;
+}
+
+.composer-story-block.is-collapsed textarea#storyTextInput {
+  display: none;
+}
+
+.field-mini-toggle {
+  appearance: none;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.field-mini-toggle:hover {
+  background: rgba(56, 189, 248, 0.2);
+  color: #ffffff;
 }
 
 textarea#storyTextInput {
   width: 100%;
-  flex: 1 1 auto;
-  min-height: 92px;
-  height: auto;
-  max-height: none;
+  flex: 0 0 auto;
+  min-height: 46px;
+  height: 54px;
+  max-height: 125px;
   background: transparent;
   border: none;
   color: var(--text);
   padding: 2px 1px;
-  font-size: 12.8px;
-  line-height: 1.45;
+  font-size: 12.4px;
+  line-height: 1.42;
   resize: none;
   overflow-y: auto;
   transition: height 0.12s ease;
@@ -1224,6 +1245,218 @@ textarea#storyPromptInput:focus {
   border-radius: 8px;
   padding: 7px 10px;
   font-size: 12px;
+}
+
+.composer-chat-btn {
+  appearance: none;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 99px;
+  border: 1px solid rgba(129, 140, 248, 0.42);
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(168, 85, 247, 0.18));
+  color: #e0f2fe;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.composer-chat-btn:hover:not(:disabled) {
+  border-color: #38bdf8;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(168, 85, 247, 0.28));
+  transform: translateY(-0.5px);
+}
+
+.composer-chat-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* =========================================================================
+   GEMINI-STYLE AI DIRECTOR FEED (LIVE PROGRESS + SUMMARY + RECOMMENDATIONS)
+   ========================================================================= */
+.ai-chat-feed {
+  flex: 1 1 auto;
+  min-height: 135px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 6px 4px 6px 2px;
+  border-radius: 12px;
+  background: rgba(6, 9, 17, 0.52);
+  border: 1px solid rgba(148, 163, 184, 0.13);
+}
+
+.ai-chat-feed::-webkit-scrollbar {
+  width: 5px;
+}
+
+.ai-chat-feed::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 99px;
+}
+
+.ai-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.48;
+  word-break: break-word;
+}
+
+.ai-msg.is-user {
+  align-self: flex-end;
+  max-width: 90%;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.34), rgba(59, 130, 246, 0.22));
+  border: 1px solid rgba(59, 130, 246, 0.42);
+  color: #f8fafc;
+}
+
+.ai-msg.is-ai {
+  align-self: stretch;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  color: #e2e8f0;
+}
+
+.ai-msg-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #7dd3fc;
+  letter-spacing: 0.02em;
+}
+
+.ai-msg.is-user .ai-msg-hdr {
+  color: #bfdbfe;
+  justify-content: flex-end;
+}
+
+.ai-msg-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(56, 189, 248, 0.14);
+  color: #bae6fd;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.ai-msg-body {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #e2e8f0;
+  white-space: pre-wrap;
+}
+
+.ai-msg-body strong {
+  color: #f8fafc;
+}
+
+.ai-live-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.ai-step-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.3px;
+  color: #94a3b8;
+}
+
+.ai-step-row.is-active {
+  color: #38bdf8;
+  font-weight: 700;
+}
+
+.ai-step-row.is-done {
+  color: #4ade80;
+}
+
+.ai-step-row.is-error {
+  color: #f87171;
+}
+
+.ai-scene-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.ai-rec-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #fbbf24;
+  margin-top: 2px;
+}
+
+.ai-rec-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ai-rec-chip {
+  appearance: none;
+  background: rgba(30, 41, 59, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  color: #e0f2fe;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 99px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.ai-rec-chip:hover {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: #38bdf8;
+  color: #ffffff;
+  transform: translateY(-0.5px);
+}
+
+.ai-rec-chip.is-edit {
+  border-color: rgba(250, 204, 21, 0.4);
+  color: #fef08a;
+}
+
+.ai-rec-chip.is-edit:hover {
+  background: rgba(250, 204, 21, 0.18);
+  border-color: #facc15;
+}
+
+.ai-rec-chip.is-new {
+  border-color: rgba(74, 222, 128, 0.42);
+  color: #bbf7d0;
+}
+
+.ai-rec-chip.is-new:hover {
+  background: rgba(34, 197, 94, 0.2);
+  border-color: #4ade80;
 }
 
 .composer-footer {

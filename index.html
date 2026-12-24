@@ -754,11 +754,11 @@
           <!-- SUBTLE AUTO-DETECTED INTENT INDICATOR -->
           <div class="detected-intent-row" id="detectedIntentRow">
             <span class="detected-intent-pill" id="detectedIntentBadge" title="Click to switch mode manually">Auto: New Story</span>
-            <button type="button" class="detected-override-btn hidden" id="overrideNewModeBtn" title="Switch back to creating a brand-new video">Switch to New Video</button>
+            <div style="display:flex; align-items:center; gap:5px;">
+              <button type="button" class="detected-override-btn hidden" id="overrideNewModeBtn" title="Switch back to creating a brand-new video">Switch to New Video</button>
+              <button type="button" class="detected-override-btn" id="clearAiChatBtn" title="Clear AI conversation & start fresh">Clear Chat</button>
+            </div>
           </div>
-
-          <!-- ATTACHED REFERENCE VIDEOS / IMAGES / SCREENSHOTS -->
-          <div class="ref-media-strip hidden" id="refMediaStrip"></div>
 
           <!-- COMPACT SETTINGS ROW -->
           <div class="composer-options">
@@ -798,32 +798,41 @@
             </div>
           </div>
 
-          <div class="composer-field-block composer-story-block">
+          <!-- GEMINI-STYLE AI DIRECTOR CONVERSATION, LIVE PROGRESS & RECOMMENDATIONS -->
+          <div class="ai-chat-feed" id="aiDirectorFeed" role="log" aria-live="polite"></div>
+
+          <!-- ATTACHED REFERENCE VIDEOS / IMAGES / SCREENSHOTS -->
+          <div class="ref-media-strip hidden" id="refMediaStrip"></div>
+
+          <div class="composer-field-block composer-story-block" id="storyPasteBlock">
             <div class="composer-field-hdr">
               <span>📖 Story Paste Area</span>
-              <span class="composer-field-sub">Optional • Max 1 min</span>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <span class="composer-field-sub">Optional • Max 1 min</span>
+                <button type="button" class="field-mini-toggle" id="toggleStoryBoxBtn" title="Minimize/Expand Story Paste Area">▾</button>
+              </div>
             </div>
             <textarea
               id="storyTextInput"
-              rows="3"
-              placeholder="Paste your full story here (leave blank for quick edits or clone prompts)..."
+              rows="2"
+              placeholder="Paste your full story here (optional — or chat with AI below)..."
             ></textarea>
           </div>
 
           <div class="composer-field-block composer-instr-block">
             <div class="composer-field-hdr">
-              <span id="instrFieldLabel">✨ Prompt / Instructions / Edit Request</span>
-              <span class="composer-field-sub" id="instrFieldSub">Style • Edit • Clone</span>
+              <span id="instrFieldLabel">✦ Chat with AI / Instructions / Edit</span>
+              <span class="composer-field-sub" id="instrFieldSub">Enter = Chat • Ctrl+Enter = Video</span>
             </div>
             <textarea
               id="storyPromptInput"
               rows="2"
-              placeholder="Describe visual style, request a scene edit, or attach a reference video/screenshot (Ctrl+V)..."
+              placeholder="Ask AI like Gemini (ideas, what to improve), describe style, or request a scene edit..."
             ></textarea>
           </div>
           <div class="conflict-warn-pill hidden" id="storyConflictWarn"></div>
 
-          <!-- GEMINI/CHATGPT-STYLE BOTTOM BAR: + | ✦ MODEL | AUDIO | BLUE → -->
+          <!-- GEMINI/CHATGPT-STYLE BOTTOM BAR: + | ✦ MODEL | AUDIO | 💬 ASK | BLUE → -->
           <div class="composer-bottom-bar">
             <button class="plus-attach-btn" id="attachRefMediaBtn" type="button" title="Attach reference video, image, or screenshot">+</button>
             <input type="file" id="attachRefMediaInput" accept="image/*,video/*" multiple style="display:none;" />
@@ -842,6 +851,7 @@
             </div>
             <button class="composer-icon-btn" id="attachAudioBtn" type="button" title="Attach optional audio/voiceover">🎵</button>
             <input type="file" id="attachAudioInput" accept="audio/*,video/*" style="display:none;" />
+            <button class="composer-chat-btn" id="askAiChatBtn" type="button" title="Talk to AI Director (Enter)">💬 Ask</button>
             <button class="run-arrow-btn" id="generateVideoBtn" title="Generate &amp; Run Video (Ctrl+Enter)">→</button>
           </div>
         </div>
@@ -898,6 +908,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261224_2"></script>
+  <script src="static/app.js?v=20261224_3"></script>
 </body>
 </html>

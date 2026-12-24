@@ -40,6 +40,8 @@
     lastGeneratedPrompt: '',
     lastCheckpointRunId: '',
     isGenerating: false,
+    isChatting: false,
+    chatHistory: [],
     currentJobId: '',
     abortController: null,
     cancelledJobIds: new Set(),
@@ -150,8 +152,288 @@
   }
 
   function autoResizePrompt() {
-    autoResizeTextarea($('storyTextInput'), 110, 260);
-    autoResizeTextarea($('storyPromptInput'), 48, 150);
+    autoResizeTextarea($('storyTextInput'), 46, 125);
+    autoResizeTextarea($('storyPromptInput'), 44, 110);
+  }
+
+  // =========================================================================
+  // 0B. GEMINI-STYLE AI DIRECTOR FEED (CHAT + LIVE STATUS + RECOMMENDATIONS)
+  // =========================================================================
+  function appendFormattedInline(parent, rawText) {
+    const str = String(rawText || '');
+    const parts = str.split(/(\*\*[^*]+\*\*)/g);
+    parts.forEach(part => {
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+        const b = document.createElement('strong');
+        b.textContent = part.slice(2, -2);
+        parent.appendChild(b);
+      } else if (part) {
+        parent.appendChild(document.createTextNode(part));
+      }
+    });
+  }
+
+  function scrollAiFeedToBottom() {
+    const feed = $('aiDirectorFeed');
+    if (feed) feed.scrollTop = feed.scrollHeight;
+  }
+
+  function appendUserChatBubble(text, badge = '') {
+    const feed = $('aiDirectorFeed');
+    if (!feed) return null;
+    const msg = document.createElement('div');
+    msg.className = 'ai-msg is-user';
+    const hdr = document.createElement('div');
+    hdr.className = 'ai-msg-hdr';
+    hdr.textContent = badge ? `You • ${badge}` : 'You';
+    const body = document.createElement('div');
+    body.className = 'ai-msg-body';
+    body.textContent = String(text || '');
+    msg.append(hdr, body);
+    feed.appendChild(msg);
+    scrollAiFeedToBottom();
+    return msg;
+  }
+
+  function renderRecommendationChips(recommendations) {
+    if (!Array.isArray(recommendations) || !recommendations.length) return null;
+    const wrap = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'ai-rec-title';
+    title.textContent = '💡 Recommended Improvements & Next Actions';
+    const row = document.createElement('div');
+    row.className = 'ai-rec-chips';
+    recommendations.forEach(rec => {
+      if (!rec || !rec.label) return;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const kind = String(rec.kind || 'chat');
+      btn.className = `ai-rec-chip${kind === 'edit' ? ' is-edit' : (kind === 'new' ? ' is-new' : '')}`;
+      btn.textContent = rec.label;
+      btn.title = rec.prompt || rec.story || rec.label;
+      btn.onclick = () => {
+        if (state.isGenerating || state.isChatting) return;
+        if (kind === 'new') {
+          if ($('storyTextInput') && rec.story) $('storyTextInput').value = rec.story;
+          if ($('storyPromptInput')) $('storyPromptInput').value = rec.prompt || '';
+          state.modeOverride = 'new';
+          updateDetectedIntentUI();
+          autoResizePrompt();
+          runGeneration();
+        } else if (kind === 'edit' && state.hasActiveVideo && state.activeRunId) {
+          if ($('storyPromptInput')) $('storyPromptInput').value = rec.prompt || '';
+          state.modeOverride = 'edit';
+          updateDetectedIntentUI();
+          autoResizePrompt();
+          runGeneration();
+        } else {
+          sendAiChatMessage(rec.prompt || rec.label);
+        }
+      };
+      row.appendChild(btn);
+    });
+    if (!row.childElementCount) return null;
+    wrap.append(title, row);
+    return wrap;
+  }
+
+  function appendAiChatBubble({ badge = 'Director', text = '', scenes = null, recommendations = null } = {}) {
+    const feed = $('aiDirectorFeed');
+    if (!feed) return null;
+    const msg = document.createElement('div');
+    msg.className = 'ai-msg is-ai';
+
+    const hdr = document.createElement('div');
+    hdr.className = 'ai-msg-hdr';
+    const left = document.createElement('span');
+    left.textContent = '✦ Zuppo AI';
+    hdr.appendChild(left);
+    if (badge) {
+      const bEl = document.createElement('span');
+      bEl.className = 'ai-msg-badge';
+      bEl.textContent = badge;
+      hdr.appendChild(bEl);
+    }
+    msg.appendChild(hdr);
+
+    if (text) {
+      const body = document.createElement('div');
+      body.className = 'ai-msg-body';
+      appendFormattedInline(body, text);
+      msg.appendChild(body);
+    }
+
+    if (Array.isArray(scenes) && scenes.length) {
+      const scBox = document.createElement('div');
+      scBox.className = 'ai-scene-list';
+      scenes.slice(0, 10).forEach((c, idx) => {
+        const line = document.createElement('div');
+        const dur = Number(c.srcDuration || c.duration || 0).toFixed(1);
+        line.textContent = `${idx + 1}. ${c.title || c.sceneType || 'Scene'} (${dur}s)`;
+        scBox.appendChild(line);
+      });
+      msg.appendChild(scBox);
+    }
+
+    const recNode = renderRecommendationChips(recommendations);
+    if (recNode) msg.appendChild(recNode);
+
+    feed.appendChild(msg);
+    scrollAiFeedToBottom();
+    return msg;
+  }
+
+  const LIVE_STAGE_ORDER = [
+    { key: 'plan', label: 'Planning scenes & storyline' },
+    { key: 'characters', label: 'Designing characters & locations' },
+    { key: 'render', label: 'Rendering animated scenes & timeline' },
+    { key: 'verify', label: 'Verifying visuals & transitions' },
+    { key: 'finalize', label: 'Finalizing subtitles & audio' }
+  ];
+
+  function createLiveGenerationCard(effMode, initText) {
+    const feed = $('aiDirectorFeed');
+    if (!feed) return null;
+    const modeLbl = effMode === 'edit' ? 'Editing Video' : (effMode === 'clone' ? 'Cloning Reference' : 'New Story Video');
+    const msg = document.createElement('div');
+    msg.className = 'ai-msg is-ai';
+
+    const hdr = document.createElement('div');
+    hdr.className = 'ai-msg-hdr';
+    const left = document.createElement('span');
+    left.textContent = `✦ Zuppo AI • ${modeLbl}`;
+    const badge = document.createElement('span');
+    badge.className = 'ai-msg-badge';
+    badge.textContent = '2%';
+    hdr.append(left, badge);
+
+    const statusLine = document.createElement('div');
+    statusLine.className = 'ai-msg-body';
+    statusLine.textContent = initText || 'Starting generation...';
+
+    const stepsWrap = document.createElement('div');
+    stepsWrap.className = 'ai-live-steps';
+    const stepEls = {};
+    LIVE_STAGE_ORDER.forEach((st, idx) => {
+      const row = document.createElement('div');
+      row.className = `ai-step-row${idx === 0 ? ' is-active' : ''}`;
+      row.textContent = `${idx === 0 ? '⟳' : '○'} ${st.label}`;
+      stepsWrap.appendChild(row);
+      stepEls[st.key] = { el: row, label: st.label };
+    });
+
+    msg.append(hdr, statusLine, stepsWrap);
+    feed.appendChild(msg);
+    scrollAiFeedToBottom();
+    return { msg, badge, statusLine, stepEls };
+  }
+
+  function updateLiveGenerationCard(card, { pct = null, stage = '', message = '', done = false, error = '' } = {}) {
+    if (!card) return;
+    if (typeof pct === 'number') card.badge.textContent = `${Math.round(pct)}%`;
+    if (message) card.statusLine.textContent = message;
+
+    const normStage = stage === 'repair' ? 'verify' : stage;
+    const activeIdx = LIVE_STAGE_ORDER.findIndex(s => s.key === normStage);
+    LIVE_STAGE_ORDER.forEach((s, idx) => {
+      const item = card.stepEls[s.key];
+      if (!item) return;
+      item.el.classList.remove('is-active', 'is-done', 'is-error');
+      if (done) {
+        item.el.classList.add('is-done');
+        item.el.textContent = `✓ ${item.label}`;
+      } else if (error && idx === Math.max(0, activeIdx)) {
+        item.el.classList.add('is-error');
+        item.el.textContent = `✕ ${item.label}`;
+      } else if (activeIdx >= 0 && idx < activeIdx) {
+        item.el.classList.add('is-done');
+        item.el.textContent = `✓ ${item.label}`;
+      } else if (activeIdx >= 0 && idx === activeIdx) {
+        item.el.classList.add('is-active');
+        item.el.textContent = `⟳ ${item.label}`;
+      } else {
+        item.el.textContent = `○ ${item.label}`;
+      }
+    });
+    if (done) {
+      card.badge.textContent = '100% ✓';
+      card.statusLine.textContent = 'Video ready in preview!';
+    } else if (error) {
+      card.badge.textContent = 'Stopped';
+      card.statusLine.textContent = error;
+    }
+    scrollAiFeedToBottom();
+  }
+
+  function resetAiDirectorFeed() {
+    state.chatHistory = [];
+    const feed = $('aiDirectorFeed');
+    if (!feed) return;
+    feed.innerHTML = '';
+    appendAiChatBubble({
+      badge: 'Ready',
+      text: 'Hi! Talk to me like **Gemini** — ask for viral story ideas, discuss how to improve your video, or paste your story and click **→** to generate.\nWhile building, I will show every step here and recommend improvements!',
+      recommendations: [
+        { label: '💡 Suggest a Viral Story', kind: 'chat', prompt: 'Suggest an engaging 30 sec emotional or funny story idea for a short video.' },
+        { label: '🎯 How to Write Best Prompts', kind: 'chat', prompt: 'Give me quick tips to write better story and visual style prompts.' }
+      ]
+    });
+  }
+
+  async function sendAiChatMessage(customText = null) {
+    if (state.isChatting || state.isGenerating) return;
+    const promptEl = $('storyPromptInput');
+    const story = ($('storyTextInput')?.value || '').trim();
+    const rawFromInput = (promptEl?.value || '').trim();
+    const msgText = (customText !== null ? String(customText) : rawFromInput).trim();
+    if (!msgText) {
+      promptEl?.focus();
+      return;
+    }
+
+    appendUserChatBubble(msgText, 'Chat');
+    state.chatHistory.push({ role: 'user', text: msgText });
+    if (customText === null && promptEl) {
+      promptEl.value = '';
+      autoResizePrompt();
+    }
+
+    state.isChatting = true;
+    if ($('askAiChatBtn')) $('askAiChatBtn').disabled = true;
+    const thinkingCard = appendAiChatBubble({ badge: 'Thinking...', text: 'Reviewing your story and active video...' });
+
+    try {
+      const { provider, model } = getActiveModelPayload();
+      const res = await apiJson('/api/studio/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: msgText,
+          provider,
+          model,
+          lang: $('storyLangSelect')?.value || 'english',
+          story,
+          prompt: customText === null ? '' : rawFromInput,
+          active_run_id: state.hasActiveVideo && state.activeRunId ? state.activeRunId : null,
+          history: state.chatHistory.slice(-8)
+        })
+      });
+      if (thinkingCard) thinkingCard.remove();
+      const reply = res.reply || 'Tell me what story or scene edit you want to create!';
+      state.chatHistory.push({ role: 'assistant', text: reply });
+      if (state.chatHistory.length > 16) state.chatHistory = state.chatHistory.slice(-16);
+      appendAiChatBubble({
+        badge: res.model ? res.model.split('/').pop().slice(0, 18) : 'AI Director',
+        text: reply,
+        recommendations: res.recommendations || []
+      });
+    } catch (err) {
+      if (thinkingCard) thinkingCard.remove();
+      appendAiChatBubble({ badge: 'Error', text: `Could not reach AI chat: ${err.message}` });
+    } finally {
+      state.isChatting = false;
+      if ($('askAiChatBtn')) $('askAiChatBtn').disabled = false;
+    }
   }
 
   function restorePromptDraft() {
@@ -389,6 +671,19 @@
     localStorage.removeItem('zuppo_prompt_draft');
     localStorage.removeItem('zuppo_pinned_chars_v1');
   } catch {}
+  if ($('clearAiChatBtn')) {
+    $('clearAiChatBtn').onclick = () => resetAiDirectorFeed();
+  }
+  if ($('toggleStoryBoxBtn') && $('storyPasteBlock')) {
+    $('toggleStoryBoxBtn').onclick = () => {
+      const collapsed = $('storyPasteBlock').classList.toggle('is-collapsed');
+      $('toggleStoryBoxBtn').textContent = collapsed ? '▸' : '▾';
+    };
+  }
+  if ($('askAiChatBtn')) {
+    $('askAiChatBtn').onclick = () => sendAiChatMessage();
+  }
+  resetAiDirectorFeed();
   updateHistoryButtonsUI();
 
   // =========================================================================
@@ -1699,6 +1994,7 @@
     state.lastGeneratedStory = '';
     state.lastGeneratedPrompt = '';
     clearTransientComposerAttachments(true);
+    resetAiDirectorFeed();
     state.accessVerified = false;
     state.isAdmin = false;
     if ($('historySelect')) $('historySelect').innerHTML = '<option value="">History (0) ▾</option>';
@@ -3124,6 +3420,11 @@
       : (effMode === 'edit'
           ? 'Applying requested scene edit...'
           : (effMode === 'clone' ? 'Matching reference media & timeline...' : 'Planning scenes...'));
+    const userPreviewTxt = (prompt || story || 'Reference media generation').slice(0, 180);
+    if (!resumeRunId) {
+      appendUserChatBubble(userPreviewTxt, effMode === 'edit' ? 'Edit' : (effMode === 'clone' ? 'Clone' : 'Generate'));
+    }
+    const liveCard = createLiveGenerationCard(effMode, initMsg);
     startCircularProgressLoader(initMsg, resumeRunId ? resumePct : 2);
 
     try {
@@ -3181,6 +3482,7 @@
           }
           if (typeof evt.pct === 'number' && !evt.done) {
             advanceCircularProgress(evt.pct, evt.message || '');
+            updateLiveGenerationCard(liveCard, { pct: evt.pct, stage: evt.stage || '', message: evt.message || '' });
           }
           if (evt.done && evt.result) {
             res = evt.result;
@@ -3225,10 +3527,21 @@
       updateHistoryButtonsUI();
 
       await finishCircularProgressLoader(true);
+      updateLiveGenerationCard(liveCard, { pct: 100, done: true });
       loadPreviewRun(res);
       await loadRunsHistory();
 
       const usedTag = res.provider === 'zuppo_local' ? 'Smart Engine (Zero-API)' : `${res.provider}/${res.model}`;
+      const sm = res.story_meta || {};
+      const charList = Object.values(sm.characters || {}).map(c => c.name || c.id).filter(Boolean);
+      const summaryText = `Generated **"${res.title}"** (${res.duration}s • ${res.clips_count} scenes • ${res.aspect_ratio || '9:16'})${charList.length ? `\nCast: ${charList.join(', ')}` : ''}\n\nWhat was built in this video:`;
+      state.chatHistory.push({ role: 'assistant', text: summaryText });
+      appendAiChatBubble({
+        badge: 'Generated ✓',
+        text: summaryText,
+        scenes: sm.clips || [],
+        recommendations: res.recommendations || []
+      });
       if (res.backup_notice) {
         setStatusLog($('promptStatusLog'), `${res.backup_notice} (${res.duration}s • ${res.clips_count} scenes)`, 'warn', 6500);
       } else if (res.conflict_warning) {
@@ -3242,8 +3555,15 @@
         );
       }
     } catch (err) {
-      if (err && err.name === 'AbortError') return;
-      if (state.cancelledJobIds.has(myJobId) || state.currentJobId !== myJobId) return;
+      if (err && err.name === 'AbortError') {
+        updateLiveGenerationCard(liveCard, { error: 'Generation cancelled.' });
+        return;
+      }
+      if (state.cancelledJobIds.has(myJobId) || state.currentJobId !== myJobId) {
+        updateLiveGenerationCard(liveCard, { error: 'Generation stopped.' });
+        return;
+      }
+      updateLiveGenerationCard(liveCard, { error: err.message || 'Generation failed.' });
       await finishCircularProgressLoader(false);
       if (!state.hasActiveVideo && $('emptyPreviewState')) {
         $('emptyPreviewState').classList.remove('hidden');
@@ -3295,6 +3615,9 @@
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
           e.preventDefault();
           if (!state.isGenerating) runGeneration();
+        } else if (tid === 'storyPromptInput' && e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          if (!state.isGenerating && !state.isChatting) sendAiChatMessage();
         }
       });
     }

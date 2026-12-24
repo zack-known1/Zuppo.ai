@@ -1648,6 +1648,17 @@ class ImportUserJsReq(BaseModel):
     aspect_ratio: str = "9:16"
 
 
+class StudioChatReq(BaseModel):
+    message: str = Field(..., min_length=1, max_length=6000)
+    provider: str = "gemini"
+    model: Optional[str] = None
+    lang: str = "english"
+    story: str = Field("", max_length=12000)
+    prompt: str = Field("", max_length=6000)
+    active_run_id: Optional[str] = None
+    history: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class ExtractUrlReq(BaseModel):
     url: str = Field(..., min_length=5)
     language: str = "auto"
@@ -8562,12 +8573,242 @@ async def _run_studio_generate_pipeline(
         "switchedToAdminApi": switched_admin,
         "switchMessage": switch_message,
         "story_meta": story_meta,
+        "recommendations": _build_video_recommendations(story_meta, style_tier=style_tier),
         "can_undo": history_index > 0,
         "can_redo": history_index < len(history) - 1,
         "preview_url": f"/preview/{run_id}",
     }
     await _emit(100, "done", "Finalizing preview...")
     return result
+
+
+def _build_video_recommendations(story_meta: dict[str, Any], style_tier: str = "2d_classic") -> list[dict[str, str]]:
+    """Build actionable improvement recommendations tailored to the generated video."""
+    clips = list(story_meta.get("clips") or [])
+    beats = list(story_meta.get("beats") or [])
+    dur = float(story_meta.get("duration") or 0.0)
+    lang = str(story_meta.get("lang") or "english").lower()
+    recs: list[dict[str, str]] = []
+
+    if clips:
+        sc1 = clips[0].get("title") or "Scene 1"
+        recs.append({
+            "label": f"🎬 Boost {sc1} Hook & Zoom",
+            "kind": "edit",
+            "prompt": f"In Scene 1 ({sc1}), add stronger opening camera zoom, expressive character pose, and dramatic lighting.",
+        })
+    if len(clips) >= 2:
+        sc2 = clips[1].get("title") or "Scene 2"
+        recs.append({
+            "label": f"🌧 Add Weather / Mood to {sc2}",
+            "kind": "edit",
+            "prompt": f"In Scene 2 ({sc2}), enhance the background atmosphere with dynamic lighting, subtle weather/particles, and richer props.",
+        })
+    if dur > 0 and dur < 25:
+        recs.append({
+            "label": "⏱ Add Breathing Pauses & Expressions",
+            "kind": "edit",
+            "prompt": "Slow down pacing slightly, add emotional facial expressions and an engaging ending beat.",
+        })
+    elif dur >= 25:
+        recs.append({
+            "label": "⚡ Tighten Pacing for Higher Retention",
+            "kind": "edit",
+            "prompt": "Make scene transitions punchier and keep subtitles crisp for stronger viewer retention.",
+        })
+    if beats:
+        recs.append({
+            "label": "📝 Polish Subtitles & Highlight Words",
+            "kind": "edit",
+            "prompt": f"Make {lang} subtitles punchier with stronger gold highlight words and clearer dialogue rhythm.",
+        })
+    return recs[:4]
+
+
+def _build_local_director_chat_reply(
+    user_msg: str,
+    story_meta: Optional[dict[str, Any]],
+    req_story: str,
+    req_lang: str,
+) -> dict[str, Any]:
+    low = (user_msg or "").lower()
+    is_hi = any(w in low for w in ("kya", "kaise", "bata", "karo", "kro", "bana", "bhai", "yaar", "kahani", "video", "mera", "meri", "acha", "improve"))
+    recs: list[dict[str, str]] = []
+
+    if story_meta:
+        title = story_meta.get("title") or "Current Video"
+        dur = story_meta.get("duration") or 0
+        clips = story_meta.get("clips") or []
+        chars = list((story_meta.get("characters") or {}).values())
+        char_names = ", ".join(str(c.get("name") or c.get("id")) for c in chars[:4]) or "Auto-matched cast"
+        recs = _build_video_recommendations(story_meta)
+        if any(k in low for k in ("improve", "better", "recommend", "suggest", "kya", "sudhar", "fix")):
+            reply = (
+                f"Maine aapki current video **\"{title}\"** ({dur}s, {len(clips)} scenes, cast: {char_names}) review ki hai.\n\n"
+                "**Ye cheezein improve kar sakte hain:**\n"
+                "1. **Scene 1 Hook**: Opening mein thoda zoom + expressive reaction add karne se retention badhta hai.\n"
+                "2. **Atmosphere & Props**: Scene 2/3 mein ambient lighting, particles (rain/glow), aur story-specific props add karein.\n"
+                "3. **Subtitle Punch**: Key words par strong gold highlight aur tight beat timing rakhein.\n\n"
+                "Neeche kisi bhi recommendation par click karein ya apna custom change likh kar bhejein!"
+                if is_hi
+                else f"I reviewed your active video **\"{title}\"** ({dur}s, {len(clips)} scenes, cast: {char_names}).\n\n"
+                     "**Top ways to improve it:**\n"
+                     "1. **Stronger Scene 1 Hook**: Add subtle opening zoom and sharper character expressions.\n"
+                     "2. **Richer Scene Atmosphere**: Layer lighting, weather/particles, and extra foreground props.\n"
+                     "3. **Punchier Subtitles**: Tighten beat timing and highlight key words.\n\n"
+                     "Click any suggestion chip below to apply it directly!"
+            )
+        else:
+            reply = (
+                f"Abhi aapki video **\"{title}\"** ({dur}s • {len(clips)} scenes) active hai.\n"
+                "Aap mujhse pooch sakte hain ki ismein kya improve karein, kisi specific scene ko edit karne bol sakte hain, ya ek nayi story brainstorm kar sakte hain!"
+                if is_hi
+                else f"Your active video **\"{title}\"** ({dur}s • {len(clips)} scenes) is loaded. Ask me what to improve, request a scene edit, or ask me to write a new story!"
+            )
+    else:
+        sample_s = (
+            "Ek gareeb ladke ko baarish mein ek tuti hui ghadi mili. Jab usne use saaf kiya, toh ghadi ne waqt 5 minute peeche kar diya — aur usi se usne ek chhote bachche ko girne se bacha liya. Seekh: chhoti si madad bhi kisi ki zindagi badal sakti hai."
+            if is_hi
+            else "A poor boy found an old broken watch in the rain. When he wiped it clean, time rewound by five minutes — letting him save a child from falling. Moral: even one small act of kindness can change a life."
+        )
+        reply = (
+            "Main aapka AI Video Director hoon! Aap mujhse Gemini ki tarah baat kar sakte hain — story likhwa sakte hain, hook/dialogue improve karwa sakte hain, ya current video mein kya badalna hai ye discuss kar sakte hain.\n\n"
+            f"**Ek viral {req_lang} story idea try karein:**\n{sample_s}"
+            if is_hi
+            else "I'm your AI Video Director! Chat with me just like Gemini — ask for story ideas, hooks, scene improvements, or paste your story and click Generate.\n\n"
+                 f"**Try this story idea:**\n{sample_s}"
+        )
+        recs = [
+            {
+                "label": "🎬 Generate This Story Video",
+                "kind": "new",
+                "story": sample_s,
+                "prompt": "Warm cinematic lighting, expressive 2D characters, smooth emotional pacing",
+            },
+            {
+                "label": "😂 Suggest Funny Comedy Story",
+                "kind": "chat",
+                "prompt": "Suggest a short funny 30 sec comedy story with 2 friends for a viral reel.",
+            },
+        ]
+    return {"reply": reply, "recommendations": recs, "provider": "zuppo_local", "model": "director-assistant"}
+
+
+@app.post("/api/studio/chat")
+async def api_studio_chat(
+    req: StudioChatReq,
+    user: dict = Depends(require_verified_access),
+):
+    """Conversational Gemini-style AI Director chat that sees active video metadata & recommends improvements."""
+    _require_active_pass_unblocked(user, style_tier="2d_classic")
+    user_msg = strip_markdown_text(req.message)
+    if not user_msg:
+        raise HTTPException(status_code=400, detail="Please enter a message.")
+
+    active_meta: Optional[dict[str, Any]] = None
+    if req.active_run_id:
+        try:
+            rdir = safe_run_dir(req.active_run_id)
+            verify_dir_owner(rdir, "meta.json", user)
+            jstate = _load_hidden_job_state(rdir)
+            if isinstance(jstate.get("story_meta"), dict) and jstate["story_meta"]:
+                active_meta = jstate["story_meta"]
+        except Exception:
+            active_meta = None
+
+    req_prov = _normalize_provider_id(req.provider or "gemini")
+    if req_prov == "zuppo_local":
+        return _build_local_director_chat_reply(user_msg, active_meta, req.story, req.lang)
+
+    active_summary = "No video generated yet in this session."
+    if active_meta:
+        clips_brief = [
+            {
+                "scene": i + 1,
+                "title": c.get("title"),
+                "duration": c.get("srcDuration"),
+                "transition": c.get("transition"),
+            }
+            for i, c in enumerate((active_meta.get("clips") or [])[:12])
+        ]
+        chars_brief = [
+            {"name": c.get("name"), "species": c.get("species"), "traits": c.get("traits")}
+            for c in list((active_meta.get("characters") or {}).values())[:8]
+        ]
+        beats_brief = [
+            str(b.get(active_meta.get("lang") or "english") or b.get("hinglish") or "")[:90]
+            for b in (active_meta.get("beats") or [])[:10]
+        ]
+        active_summary = json.dumps(
+            {
+                "title": active_meta.get("title"),
+                "duration": active_meta.get("duration"),
+                "aspectRatio": active_meta.get("aspectRatio"),
+                "lang": active_meta.get("lang"),
+                "characters": chars_brief,
+                "scenes": clips_brief,
+                "subtitle_lines": beats_brief,
+            },
+            ensure_ascii=False,
+        )
+
+    hist_lines: list[str] = []
+    for h in (req.history or [])[-8:]:
+        if isinstance(h, dict):
+            role = "User" if str(h.get("role") or "") == "user" else "Assistant"
+            txt = strip_markdown_text(h.get("text") or "")[:500]
+            if txt:
+                hist_lines.append(f"{role}: {txt}")
+
+    sys_prompt = (
+        "You are Zuppo AI Director — a friendly, sharp, conversational AI assistant inside a 2D story-to-video studio (just like talking to Gemini).\n"
+        "You help the user brainstorm stories, review their currently generated video, explain what can be improved (hook, pacing, emotions, props, lighting, subtitles, ending CTA), and suggest ready-to-apply edits or new stories.\n"
+        "Reply in the same language/script tone the user uses (English, Hinglish, or Hindi).\n"
+        "Always output STRICT valid JSON ONLY (no markdown fences) with this exact schema:\n"
+        '{"reply": "Conversational helpful response with clear bullet points when giving feedback", '
+        '"recommendations": [{"label": "Short clickable button label (max 42 chars)", "kind": "edit"|"new"|"chat", "story": "Optional full story text if kind is new", "prompt": "Exact edit/style instruction or follow-up question"}]}\n'
+        "Rules:\n"
+        "- Include 2 to 4 concrete, specific recommendations based on the user's message and active video.\n"
+        "- Use kind='edit' ONLY when an active video exists and the button applies an improvement to that video.\n"
+        "- Use kind='new' when suggesting a brand-new story (put the complete ready-to-generate story in 'story' and visual style notes in 'prompt').\n"
+        "- Use kind='chat' for quick follow-up questions.\n"
+        "- Keep reply concise, warm, and genuinely helpful."
+    )
+    user_prompt = (
+        f"CURRENT LANGUAGE SETTING: {req.lang}\n"
+        f"CURRENT STORY BOX TEXT: {strip_markdown_text(req.story)[:2000] or '(empty)'}\n"
+        f"CURRENT PROMPT BOX TEXT: {strip_markdown_text(req.prompt)[:800] or '(empty)'}\n"
+        f"ACTIVE GENERATED VIDEO SUMMARY: {active_summary}\n"
+        + ("RECENT CHAT:\n" + "\n".join(hist_lines) + "\n\n" if hist_lines else "")
+        + f"USER MESSAGE:\n{user_msg}"
+    )
+
+    try:
+        user["_thinking_budget"] = 0
+        parsed, used_p, used_m = await call_connected_model(
+            req_prov, req.model or "", sys_prompt, user_prompt, user, expect_json=True
+        )
+        reply_txt = str(parsed.get("reply") or "").strip()
+        raw_recs = parsed.get("recommendations") if isinstance(parsed.get("recommendations"), list) else []
+        clean_recs: list[dict[str, str]] = []
+        for r in raw_recs[:4]:
+            if not isinstance(r, dict):
+                continue
+            lbl = strip_markdown_text(r.get("label") or "")[:48]
+            kind = str(r.get("kind") or "chat").lower()
+            if kind not in {"edit", "new", "chat"}:
+                kind = "chat"
+            if kind == "edit" and not active_meta:
+                kind = "chat"
+            pr = strip_markdown_text(r.get("prompt") or "")[:1200]
+            st = strip_markdown_text(r.get("story") or "")[:6000]
+            if lbl and (pr or st):
+                clean_recs.append({"label": lbl, "kind": kind, "story": st, "prompt": pr})
+        if not reply_txt:
+            return _build_local_director_chat_reply(user_msg, active_meta, req.story, req.lang)
+        return {"reply": reply_txt, "recommendations": clean_recs, "provider": used_p, "model": used_m}
+    except Exception:
+        return _build_local_director_chat_reply(user_msg, active_meta, req.story, req.lang)
 
 
 @app.post("/api/quota/consume-download")
