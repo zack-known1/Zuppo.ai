@@ -2125,7 +2125,9 @@
   if ($('homePlayerBarPlayBtn')) $('homePlayerBarPlayBtn').onclick = () => playCurrentHomeShowcaseVideo();
   if ($('homeThumbScrollNextBtn') && $('homeShowcaseVideosGrid')) {
     $('homeThumbScrollNextBtn').onclick = () => {
-      $('homeShowcaseVideosGrid').scrollBy({ left: 260, behavior: 'smooth' });
+      const g = $('homeShowcaseVideosGrid');
+      const isRow = window.getComputedStyle(g).flexDirection === 'row';
+      g.scrollBy(isRow ? { left: 220, behavior: 'smooth' } : { top: 140, behavior: 'smooth' });
     };
   }
   if ($('homePlayerShareBtn')) {
