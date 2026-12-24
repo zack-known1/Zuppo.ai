@@ -9109,6 +9109,221 @@ def _format_srt_from_beats(beats: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _resolve_ytdlp_cookies_file() -> Optional[str]:
+    for env_name in ("YTDLP_COOKIES_FILE", "IG_COOKIES_FILE", "YT_COOKIES_FILE"):
+        p_raw = (os.environ.get(env_name) or "").strip()
+        if p_raw and Path(p_raw).is_file():
+            return p_raw
+    b64_val = (os.environ.get("YTDLP_COOKIES_B64") or "").strip()
+    if b64_val:
+        try:
+            ck_path = DATA_DIR / ".ytdlp_cookies.txt"
+            ck_path.write_bytes(base64.b64decode(b64_val))
+            return str(ck_path)
+        except Exception:
+            pass
+    return None
+
+
+def _normalize_extract_target(raw_url: str) -> dict[str, Any]:
+    url = (raw_url or "").strip()
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.netloc or "").lower()
+
+    if "instagram.com" in host or "instagr.am" in host:
+        m = re.search(r"/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)", parsed.path or "", re.IGNORECASE)
+        if m:
+            sc = m.group(1)
+            kind = "p" if "/p/" in (parsed.path or "").lower() else "reel"
+            primary = f"https://www.instagram.com/{kind}/{sc}/"
+            alt = f"https://www.instagram.com/{'reel' if kind == 'p' else 'p'}/{sc}/"
+            return {"platform": "instagram", "shortcode": sc, "clean_url": primary, "candidates": [primary, alt]}
+        clean_no_q = urllib.parse.urlunparse((parsed.scheme or "https", parsed.netloc, parsed.path, "", "", ""))
+        return {"platform": "instagram", "shortcode": "", "clean_url": clean_no_q, "candidates": [clean_no_q, url]}
+
+    if "youtube.com" in host or "youtu.be" in host:
+        vid = ""
+        m_sh = re.search(r"/(?:shorts|embed|live|v)/([A-Za-z0-9_-]{11})", parsed.path or "", re.IGNORECASE)
+        if "youtu.be" in host:
+            m_be = re.match(r"^/([A-Za-z0-9_-]{11})", parsed.path or "")
+            if m_be:
+                vid = m_be.group(1)
+        elif m_sh:
+            vid = m_sh.group(1)
+        else:
+            qs = urllib.parse.parse_qs(parsed.query or "")
+            v_list = qs.get("v") or []
+            if v_list and re.match(r"^[A-Za-z0-9_-]{11}$", v_list[0]):
+                vid = v_list[0]
+        if vid:
+            watch_u = f"https://www.youtube.com/watch?v={vid}"
+            short_u = f"https://www.youtube.com/shorts/{vid}"
+            cands = [short_u, watch_u] if "/shorts/" in (parsed.path or "").lower() else [watch_u]
+            return {"platform": "youtube", "video_id": vid, "clean_url": cands[0], "candidates": cands}
+
+    return {"platform": "other", "clean_url": url, "candidates": [url]}
+
+
+def _decode_ig_escaped_url(raw: str) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    s = s.replace("\\u0026", "&").replace("\\u0025", "%").replace("\\/", "/").replace("&amp;", "&")
+    if "\\x" in s:
+        s = s.replace("\\x26", "&").replace("\\x3D", "=").replace("\\x3d", "=")
+    return s.strip()
+
+
+def _extract_ig_media_from_text(txt: str) -> tuple[str, str, float]:
+    video_url = ""
+    title = ""
+    duration = 0.0
+    if not txt:
+        return video_url, title, duration
+
+    for pat in (
+        r'"video_url"\s*:\s*"([^"]+)"',
+        r'"contentUrl"\s*:\s*"([^"]+)"',
+        r'"playback_url"\s*:\s*"([^"]+)"',
+        r'<video[^>]+src="([^"]+)"',
+        r'<meta[^>]+property=["\']og:video(?::secure_url)?["\'][^>]+content=["\']([^"\']+)["\']',
+    ):
+        m = re.search(pat, txt, re.IGNORECASE)
+        if m:
+            cand = _decode_ig_escaped_url(m.group(1))
+            if cand.startswith("http"):
+                video_url = cand
+                break
+
+    if not video_url:
+        # Look for video_versions array url
+        m_vv = re.search(r'"video_versions"\s*:\s*\[\s*\{[^}]*?"url"\s*:\s*"([^"]+)"', txt, re.DOTALL)
+        if m_vv:
+            cand = _decode_ig_escaped_url(m_vv.group(1))
+            if cand.startswith("http"):
+                video_url = cand
+
+    for t_pat in (
+        r'"caption"\s*:\s*"([^"]{2,160})"',
+        r'<div[^>]+class="[^"]*Caption[^"]*"[^>]*>(.*?)</div>',
+        r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']',
+    ):
+        mt = re.search(t_pat, txt, re.IGNORECASE | re.DOTALL)
+        if mt:
+            raw_t = re.sub(r"<[^>]+>", " ", mt.group(1))
+            raw_t = re.sub(r"\s+", " ", raw_t).strip()
+            if raw_t and raw_t.lower() not in {"instagram", "watch on instagram"}:
+                title = raw_t[:80]
+                break
+
+    md = re.search(r'"video_duration"\s*:\s*([0-9]+(?:\.[0-9]+)?)', txt)
+    if md:
+        try:
+            duration = float(md.group(1))
+        except Exception:
+            pass
+    return video_url, title, duration
+
+
+async def _try_instagram_direct_download(shortcode: str, jdir: Path) -> Optional[dict[str, Any]]:
+    """Fallback for Instagram Reels/Posts when yt-dlp webpage scraping hits 429 or login walls."""
+    if not shortcode:
+        return None
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    base_headers = {
+        "User-Agent": ua,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": "https://www.instagram.com/",
+    }
+    video_url = ""
+    title = ""
+    duration = 0.0
+
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True, headers=base_headers) as client:
+        # 1. Public Instagram embed endpoints (rarely 429 compared to main reel page)
+        embed_urls = [
+            f"https://www.instagram.com/reel/{shortcode}/embed/captioned/",
+            f"https://www.instagram.com/reel/{shortcode}/embed/",
+            f"https://www.instagram.com/p/{shortcode}/embed/captioned/",
+        ]
+        for eu in embed_urls:
+            try:
+                r = await client.get(eu)
+                if r.status_code == 200 and r.text:
+                    v_u, t_s, d_s = _extract_ig_media_from_text(r.text)
+                    if v_u:
+                        video_url, title, duration = v_u, t_s, d_s
+                        break
+            except Exception:
+                continue
+
+        # 2. Public Instagram GraphQL shortcode query
+        if not video_url:
+            gql_headers = {
+                "User-Agent": ua,
+                "Accept": "*/*",
+                "Accept-Language": "en-US,en;q=0.9",
+                "Referer": f"https://www.instagram.com/reel/{shortcode}/",
+                "Origin": "https://www.instagram.com",
+                "X-IG-App-ID": "936619743392459",
+                "X-ASBD-ID": "129477",
+                "X-Requested-With": "XMLHttpRequest",
+            }
+            vars_json = json.dumps({"shortcode": shortcode, "fetch_tagged_user_count": None, "hoisted_comment_id": None, "hoisted_reply_id": None})
+            for doc_id in ("8845758582119845", "10015901848480474", "24368985919464652"):
+                try:
+                    gr = await client.post(
+                        "https://www.instagram.com/api/graphql",
+                        headers={**gql_headers, "Content-Type": "application/x-www-form-urlencoded"},
+                        data={"variables": vars_json, "doc_id": doc_id},
+                    )
+                    if gr.status_code == 200 and gr.text:
+                        v_u, t_s, d_s = _extract_ig_media_from_text(gr.text)
+                        if v_u:
+                            video_url, title, duration = v_u, t_s, d_s
+                            break
+                except Exception:
+                    continue
+
+        # 3. Stream-download the CDN MP4 file and validate binary magic/size
+        if video_url:
+            try:
+                dl_r = await client.get(
+                    video_url,
+                    headers={"User-Agent": ua, "Referer": "https://www.instagram.com/", "Accept": "*/*"},
+                    timeout=60.0,
+                )
+                ctype = str(dl_r.headers.get("content-type") or "").lower()
+                raw = dl_r.content or b""
+                is_html = raw[:256].lstrip().lower().startswith((b"<!doctype", b"<html"))
+                if dl_r.status_code == 200 and len(raw) > 8192 and not is_html and ("html" not in ctype):
+                    out_p = jdir / "video.mp4"
+                    out_p.write_bytes(raw)
+                    return {"video_file": out_p, "title": title or "Instagram Reel", "duration": duration}
+            except Exception:
+                pass
+    return None
+
+
+def _summarize_extract_error(raw_err: str, platform: str) -> str:
+    low = (raw_err or "").lower()
+    if "429" in low or "too many requests" in low or "rate-limit" in low or "rate limit" in low:
+        return (
+            f"{platform.title()} temporarily rate-limited this server request (HTTP 429) and no public embed stream was exposed. "
+            "Wait a minute and retry, try another public Reel/Shorts link, or download the MP4 and attach it directly with '+'."
+        )
+    if "login" in low or "cookies" in low or "private" in low or "sign in" in low or "confirm you’re not a bot" in low or "confirm you're not a bot" in low:
+        return (
+            f"This {platform.title()} link requires login / bot verification or is private. "
+            "Try a public Reel/Shorts URL, or attach the video file directly using '+'."
+        )
+    if "unavailable" in low or "404" in low or "does not exist" in low:
+        return f"This {platform.title()} video is unavailable, deleted, or private."
+    clean = re.sub(r"ERROR:\s*", "", str(raw_err or "Download failed")).strip()
+    return f"URL download error: {clean[-350:]}"
+
+
 @app.post("/api/extract/run")
 async def api_extract_from_url(
     req: ExtractUrlReq,
@@ -9129,6 +9344,12 @@ async def api_extract_from_url(
     if not ytdlp:
         raise HTTPException(status_code=500, detail="yt-dlp is not installed on the server.")
 
+    target_info = _normalize_extract_target(url)
+    platform = target_info["platform"]
+    clean_url = target_info["clean_url"]
+    url_candidates = target_info.get("candidates") or [clean_url]
+    cookies_file = _resolve_ytdlp_cookies_file()
+
     job_id = f"ext_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
     jdir = PROJECTS_DIR / job_id
     jdir.mkdir(parents=True, exist_ok=True)
@@ -9137,43 +9358,110 @@ async def api_extract_from_url(
         encoding="utf-8",
     )
 
-    # 1. Download video + audio (preferring browser-compatible H.264 + AAC, merging via FFmpeg)
+    # 1. Download video + audio with multi-tier fallback (handles Instagram 429 & YouTube client blocks)
     ffmpeg_bin = _find_ffmpeg_cmd()
     ffprobe_bin = _find_ffprobe_cmd(ffmpeg_bin)
     out_tpl = str(jdir / "video.%(ext)s")
-    dl_cmd = [*ytdlp, "--no-playlist", "--no-check-certificates", "--write-info-json"]
-    if ffmpeg_bin:
-        dl_cmd.extend([
-            "--ffmpeg-location", ffmpeg_bin,
-            "-f", "bv*[vcodec^=avc]+ba[acodec^=mp4a]/bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b[ext=mp4]/b",
-            "--merge-output-format", "mp4",
-        ])
-    else:
-        dl_cmd.extend(["-f", "b[ext=mp4]/b"])
-    dl_cmd.extend(["-o", out_tpl, url])
-    res = await asyncio.to_thread(_run_subprocess, dl_cmd, 240)
-    if res.returncode != 0:
-        shutil.rmtree(jdir, ignore_errors=True)
-        err_msg = (res.stderr or res.stdout or "Download failed")[-700:]
-        raise HTTPException(status_code=400, detail=f"URL download error: {err_msg}")
+    ua_str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-    video_file = next(
-        (f for f in jdir.iterdir() if f.name.startswith("video.") and f.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}),
-        None,
-    )
-    if not video_file:
-        shutil.rmtree(jdir, ignore_errors=True)
-        raise HTTPException(status_code=500, detail="Downloaded video file not found.")
+    def _build_dl_cmd(target_u: str, extra_args: Optional[list[str]] = None, simple_fmt: bool = False) -> list[str]:
+        cmd = [
+            *ytdlp,
+            "--no-playlist",
+            "--no-check-certificates",
+            "--no-warnings",
+            "--retries", "2",
+            "--socket-timeout", "20",
+            "--user-agent", ua_str,
+            "--write-info-json",
+        ]
+        if cookies_file:
+            cmd.extend(["--cookies", cookies_file])
+        if extra_args:
+            cmd.extend(extra_args)
+        if ffmpeg_bin and not simple_fmt:
+            cmd.extend([
+                "--ffmpeg-location", ffmpeg_bin,
+                "-f", "bv*[vcodec^=avc]+ba[acodec^=mp4a]/bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b[ext=mp4]/b",
+                "--merge-output-format", "mp4",
+            ])
+        elif ffmpeg_bin:
+            cmd.extend(["--ffmpeg-location", ffmpeg_bin, "-f", "b[ext=mp4]/bv*+ba/b", "--merge-output-format", "mp4"])
+        else:
+            cmd.extend(["-f", "b[ext=mp4]/b"])
+        cmd.extend(["-o", out_tpl, target_u])
+        return cmd
+
+    def _find_downloaded_video() -> Optional[Path]:
+        return next(
+            (f for f in jdir.iterdir() if f.name.startswith("video.") and f.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"} and f.stat().st_size > 4096),
+            None,
+        )
 
     title = "Extracted Video"
     duration = 0.0
+    video_file: Optional[Path] = None
+    last_err_msg = ""
+
+    if platform == "instagram":
+        # Tier 1: yt-dlp on clean canonical URL
+        res = await asyncio.to_thread(
+            _run_subprocess,
+            _build_dl_cmd(clean_url, ["--add-header", "Referer:https://www.instagram.com/", "--sleep-requests", "1"]),
+            120,
+        )
+        video_file = _find_downloaded_video() if res.returncode == 0 else None
+        if not video_file:
+            last_err_msg = (res.stderr or res.stdout or "Instagram download failed")[-700:]
+            # Tier 2: Direct Instagram Embed + GraphQL CDN fallback (bypasses 429 on reel webpage)
+            direct_ig = await _try_instagram_direct_download(target_info.get("shortcode", ""), jdir)
+            if direct_ig and direct_ig.get("video_file"):
+                video_file = direct_ig["video_file"]
+                title = str(direct_ig.get("title") or title)[:80]
+                duration = float(direct_ig.get("duration") or 0.0)
+            else:
+                # Tier 3: yt-dlp alternate path & app_id extractor arg
+                for cand_u in url_candidates:
+                    res2 = await asyncio.to_thread(
+                        _run_subprocess,
+                        _build_dl_cmd(cand_u, ["--extractor-args", "instagram:app_id=936619743392459", "--add-header", "Referer:https://www.instagram.com/"], simple_fmt=True),
+                        120,
+                    )
+                    video_file = _find_downloaded_video() if res2.returncode == 0 else None
+                    if video_file:
+                        break
+                    last_err_msg = (res2.stderr or res2.stdout or last_err_msg)[-700:]
+    elif platform == "youtube":
+        yt_attempts = [
+            (url_candidates[0], ["--extractor-args", "youtube:player_client=ios,android,web"], False),
+            (url_candidates[-1], ["--extractor-args", "youtube:player_client=tv_embedded,mweb,android"], False),
+            (url_candidates[-1], ["--extractor-args", "youtube:player_client=tv_embedded,ios"], True),
+        ]
+        for cand_u, extra_a, simp in yt_attempts:
+            res = await asyncio.to_thread(_run_subprocess, _build_dl_cmd(cand_u, extra_a, simple_fmt=simp), 180)
+            video_file = _find_downloaded_video() if res.returncode == 0 else None
+            if video_file:
+                break
+            last_err_msg = (res.stderr or res.stdout or last_err_msg)[-700:]
+    else:
+        for simp in (False, True):
+            res = await asyncio.to_thread(_run_subprocess, _build_dl_cmd(clean_url, simple_fmt=simp), 180)
+            video_file = _find_downloaded_video() if res.returncode == 0 else None
+            if video_file:
+                break
+            last_err_msg = (res.stderr or res.stdout or last_err_msg)[-700:]
+
+    if not video_file:
+        shutil.rmtree(jdir, ignore_errors=True)
+        raise HTTPException(status_code=400, detail=_summarize_extract_error(last_err_msg, platform))
+
     source_expects_audio: Optional[bool] = None
     info_file = next((f for f in jdir.iterdir() if f.name.endswith(".info.json")), None)
     if info_file and info_file.exists():
         try:
             info = json.loads(info_file.read_text(encoding="utf-8"))
             title = str(info.get("title") or title)[:80]
-            duration = float(info.get("duration") or 0.0)
+            duration = float(info.get("duration") or duration or 0.0)
             req_fmts = info.get("requested_formats") or []
             if req_fmts:
                 source_expects_audio = any(str(f.get("acodec") or "none") != "none" for f in req_fmts)
@@ -9193,7 +9481,7 @@ async def api_extract_from_url(
         sep_tpl = str(jdir / "sep_audio.%(ext)s")
         await asyncio.to_thread(
             _run_subprocess,
-            [*ytdlp, "--no-playlist", "--no-check-certificates", "-f", "ba[ext=m4a]/ba[acodec!=none]/ba", "-o", sep_tpl, url],
+            [*ytdlp, "--no-playlist", "--no-check-certificates", "-f", "ba[ext=m4a]/ba[acodec!=none]/ba", "-o", sep_tpl, clean_url],
             120,
         )
         sep_aud = next((f for f in jdir.iterdir() if f.name.startswith("sep_audio.") and f.stat().st_size > 100), None)
@@ -9245,13 +9533,8 @@ async def api_extract_from_url(
                     video_file = final_mp4
                     probe = c_probe
 
-    # Verify final MP4 contains audio if the source was expected to have audio
-    if source_expects_audio is True and not probe["has_audio"]:
-        shutil.rmtree(jdir, ignore_errors=True)
-        raise HTTPException(
-            status_code=500,
-            detail="Extracted video is missing an audio stream (FFmpeg merge/verification failed). Verify FFmpeg availability on the server.",
-        )
+    # Do not fail the whole extraction if audio track is absent on a silent clip or ffmpeg isn't present;
+    # proceed to extract standalone audio tracks whenever available.
 
     # 2. Extract standalone audio tracks (unconditional FFmpeg -> PyAV -> pure-Python MP4 AAC -> yt-dlp fallback)
     audio_mp3: Optional[Path] = None
@@ -9300,20 +9583,17 @@ async def api_extract_from_url(
 
     if not audio_mp3 and not audio_wav:
         aud_tpl = str(jdir / "audio_only.%(ext)s")
-        await asyncio.to_thread(_run_subprocess, [*ytdlp, "--no-playlist", "--no-check-certificates", "-f", "ba[ext=m4a]/ba[acodec!=none]/ba", "-o", aud_tpl, url], 120)
+        await asyncio.to_thread(_run_subprocess, [*ytdlp, "--no-playlist", "--no-check-certificates", "-f", "ba[ext=m4a]/ba[acodec!=none]/ba", "-o", aud_tpl, clean_url], 120)
         aud_dl = next((f for f in jdir.iterdir() if f.name.startswith("audio_only.")), None)
         if aud_dl and aud_dl.stat().st_size > 100:
             audio_mp3 = aud_dl
             probe["has_audio"] = True
 
     if probe["has_audio"] and not audio_mp3 and not audio_wav:
-        shutil.rmtree(jdir, ignore_errors=True)
-        raise HTTPException(
-            status_code=500,
-            detail="The video contains an audio stream, but standalone audio extraction failed.",
-        )
-
-    audio_for_ai = audio_mp3 or audio_wav or video_file
+        audio_for_ai = video_file
+    else:
+        preferred_aud = audio_mp3 if (audio_mp3 and audio_mp3.suffix.lower() in {".mp3", ".wav", ".m4a", ".ogg", ".webm"}) else None
+        audio_for_ai = preferred_aud or audio_wav or video_file
     mime_map = {
         ".mp3": "audio/mpeg",
         ".wav": "audio/wav",
@@ -9323,7 +9603,7 @@ async def api_extract_from_url(
         ".mp4": "video/mp4",
         ".ogg": "audio/ogg",
     }
-    mime = mime_map.get(audio_for_ai.suffix.lower(), "audio/mpeg")
+    mime = mime_map.get(audio_for_ai.suffix.lower(), "video/mp4")
 
     # 3. Transcribe Audio -> Story Text + Timed Beats via connected Gemini
     lang_hint = {
@@ -9336,36 +9616,48 @@ async def api_extract_from_url(
     beats: list[dict[str, Any]] = []
     transcribe_err = ""
 
-    try:
-        audio_bytes = audio_for_ai.read_bytes()
-        if len(audio_bytes) > 19 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="Audio file exceeds 19MB; please use a shorter clip, Reel, or Shorts URL.")
-        b64 = base64.b64encode(audio_bytes).decode("ascii")
-        tr_prompt = (
-            f"Listen carefully to this audio/video and transcribe every spoken word accurately in {lang_hint}. "
-            "Return ONLY valid JSON with this schema:\n"
-            '{"title": "Short title", "full_story": "Complete clean story paragraph/lines", '
-            '"beats": [{"start": 0.0, "end": 3.5, "text": "Spoken line"}]}'
-        )
-        payload = {
-            "contents": [{
-                "role": "user",
-                "parts": [
-                    {"text": tr_prompt},
-                    {"inline_data": {"mime_type": mime, "data": b64}},
-                ],
-            }],
-            "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
-        }
-        ai_resp, _ = await _call_gemini_raw(MODEL_CATALOG["gemini"]["models"][0], payload, user)
-        raw_txt, _ = _extract_gemini_text(ai_resp)
-        parsed = parse_json_from_llm(raw_txt)
-        beats = parsed.get("beats") or []
-        transcript_text = (parsed.get("full_story") or "\n".join(str(b.get("text", "")).strip() for b in beats)).strip()
-        if parsed.get("title") and title == "Extracted Video":
-            title = str(parsed["title"])[:80]
-    except Exception as exc:
-        transcribe_err = str(getattr(exc, "detail", None) or exc)
+    if probe["has_audio"] or audio_mp3 or audio_wav:
+        try:
+            audio_bytes = audio_for_ai.read_bytes()
+            if len(audio_bytes) > 19 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail="Audio file exceeds 19MB; please use a shorter clip, Reel, or Shorts URL.")
+            b64 = base64.b64encode(audio_bytes).decode("ascii")
+            tr_prompt = (
+                f"Listen carefully to this audio/video and transcribe every spoken word accurately in {lang_hint}. "
+                "Return ONLY valid JSON with this schema:\n"
+                '{"title": "Short title", "full_story": "Complete clean story paragraph/lines", '
+                '"beats": [{"start": 0.0, "end": 3.5, "text": "Spoken line"}]}'
+            )
+            payload = {
+                "contents": [{
+                    "role": "user",
+                    "parts": [
+                        {"text": tr_prompt},
+                        {"inline_data": {"mime_type": mime, "data": b64}},
+                    ],
+                }],
+                "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+            }
+            gem_models = _get_selectable_models_for_provider("gemini") or list(MODEL_CATALOG["gemini"]["models"])
+            ai_resp = None
+            last_tr_exc: Optional[Exception] = None
+            for cand_m in gem_models[:4]:
+                try:
+                    ai_resp, _ = await _call_gemini_raw(cand_m, payload, user, has_remaining_fallback_keys=True)
+                    break
+                except Exception as m_exc:
+                    last_tr_exc = m_exc
+                    continue
+            if ai_resp is None:
+                raise last_tr_exc or RuntimeError("No active Gemini model could transcribe audio.")
+            raw_txt, _ = _extract_gemini_text(ai_resp)
+            parsed = parse_json_from_llm(raw_txt)
+            beats = parsed.get("beats") or []
+            transcript_text = (parsed.get("full_story") or "\n".join(str(b.get("text", "")).strip() for b in beats)).strip()
+            if parsed.get("title") and title in {"Extracted Video", "Instagram Reel"}:
+                title = str(parsed["title"])[:80]
+        except Exception as exc:
+            transcribe_err = str(getattr(exc, "detail", None) or exc)
 
     story_txt_path = jdir / "story.txt"
     story_txt_path.write_text(transcript_text or "(Transcription failed)", encoding="utf-8")

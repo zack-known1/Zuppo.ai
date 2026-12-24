@@ -689,6 +689,18 @@
     const status = Number(opts.status || 0);
     const ctx = String(opts.context || '').toLowerCase();
 
+    if (ctx === 'extract' || /youtube|instagram|reel|yt-dlp|transcrib|url download/i.test(low)) {
+      if (/429|too many requests|rate[- ]?limit/i.test(low)) {
+        return {
+          title: '⚠ Why Did This Error Occur? — Instagram / Source Rate Limit',
+          explain: 'Instagram or the video platform temporarily rate-limited automated requests from the server (HTTP 429). Wait a moment and retry, try another public Reel/Shorts link, or download the video and attach it directly using +.'
+        };
+      }
+      return {
+        title: '⚠ Why Did This Error Occur? — URL Extraction Failed',
+        explain: 'Could not extract media from the provided YouTube or Instagram Reel URL. The link may be private, deleted, login-gated, or blocked by the platform. Try a different public Reel or Shorts link, or attach the video directly using +.'
+      };
+    }
     if (status === 429 || /429|quota|rate limit|resource_exhausted|too many requests|exhausted/i.test(low)) {
       return {
         title: '⚠ Why Did This Error Occur? — API / Rate Limit',
@@ -717,12 +729,6 @@
       return {
         title: '⚠ Why Did This Error Occur? — Input / Media Requirement',
         explain: 'Required story or prompt instructions are missing, or cloning attached media requires a Gemini/Vision-capable model to be selected.'
-      };
-    }
-    if (ctx === 'extract' || /youtube|instagram|reel|yt-dlp|transcrib/i.test(low)) {
-      return {
-        title: '⚠ Why Did This Error Occur? — URL Extraction Failed',
-        explain: 'Could not extract media from the provided YouTube or Instagram Reel URL. The link may be private, deleted, age-restricted, or blocked by the platform. Try a different public Reel or Shorts link.'
       };
     }
     if (ctx === 'export' || /webcodecs|mediarecorder|encoding|mp4|export/i.test(low)) {
