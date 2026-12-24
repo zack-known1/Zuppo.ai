@@ -762,6 +762,75 @@ html, body {
   place-items: center;
 }
 
+.sidebar-hdr-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.settings-dd-wrap {
+  position: relative;
+}
+
+.sidebar-settings-btn {
+  height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e2e8f0;
+  background: #151c2e;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.sidebar-settings-btn:hover {
+  border-color: rgba(56, 189, 248, 0.58);
+  background: #1b243b;
+}
+
+.composer-settings-dropdown {
+  position: absolute;
+  top: calc(100% + 7px);
+  right: -36px;
+  width: min(312px, 86vw);
+  z-index: 90;
+  background: #0f172a;
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  border-radius: 14px;
+  padding: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.68);
+}
+
+.composer-settings-dropdown.hidden {
+  display: none !important;
+}
+
+.settings-dd-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.settings-dd-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+  letter-spacing: 0.02em;
+}
+
+.settings-dd-footer {
+  padding-top: 4px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
 .composer-shell {
   margin-top: 0;
   flex: 1;
@@ -1282,15 +1351,15 @@ textarea#storyPromptInput:focus {
    ========================================================================= */
 .ai-chat-feed {
   flex: 1 1 auto;
-  min-height: 135px;
+  min-height: 180px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding: 6px 4px 6px 2px;
+  gap: 10px;
+  padding: 8px 6px;
   border-radius: 12px;
-  background: rgba(6, 9, 17, 0.52);
-  border: 1px solid rgba(148, 163, 184, 0.13);
+  background: rgba(6, 9, 17, 0.42);
+  border: 1px solid rgba(148, 163, 184, 0.1);
 }
 
 .ai-chat-feed::-webkit-scrollbar {

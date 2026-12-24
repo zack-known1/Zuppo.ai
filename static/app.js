@@ -152,8 +152,7 @@
   }
 
   function autoResizePrompt() {
-    autoResizeTextarea($('storyTextInput'), 46, 125);
-    autoResizeTextarea($('storyPromptInput'), 44, 110);
+    autoResizeTextarea($('storyPromptInput'), 44, 130);
   }
 
   // =========================================================================
@@ -214,8 +213,8 @@
       btn.onclick = () => {
         if (state.isGenerating || state.isChatting) return;
         if (kind === 'new') {
-          if ($('storyTextInput') && rec.story) $('storyTextInput').value = rec.story;
-          if ($('storyPromptInput')) $('storyPromptInput').value = rec.prompt || '';
+          const combined = [rec.story, rec.prompt].filter(Boolean).join('\n\n');
+          if ($('storyPromptInput')) $('storyPromptInput').value = combined;
           state.modeOverride = 'new';
           updateDetectedIntentUI();
           autoResizePrompt();
@@ -383,7 +382,6 @@
   async function sendAiChatMessage(customText = null) {
     if (state.isChatting || state.isGenerating) return;
     const promptEl = $('storyPromptInput');
-    const story = ($('storyTextInput')?.value || '').trim();
     const rawFromInput = (promptEl?.value || '').trim();
     const msgText = (customText !== null ? String(customText) : rawFromInput).trim();
     if (!msgText) {
@@ -412,7 +410,7 @@
           provider,
           model,
           lang: $('storyLangSelect')?.value || 'english',
-          story,
+          story: '',
           prompt: customText === null ? '' : rawFromInput,
           active_run_id: state.hasActiveVideo && state.activeRunId ? state.activeRunId : null,
           history: state.chatHistory.slice(-8)
@@ -490,21 +488,18 @@
   function detectGenerationIntent() {
     if (state.modeOverride) return state.modeOverride;
     if (state.attachedMediaRefs.length > 0) return 'clone';
-    const story = ($('storyTextInput')?.value || '').trim();
     const prompt = ($('storyPromptInput')?.value || '').trim();
     const lowP = prompt.toLowerCase();
-    const cloneBasis = (story.length < 40 ? `${prompt} ${story}` : prompt).toLowerCase();
-    if (/\bclone\b|clone this|clone video|clone kr|clone kar|remake video|match attached|copy this video|exact same video|same to same|same background|same location|same dialogue|same dialouge|same animation|same video|sab same|copy krna|copy karna|same voice|same scene/.test(cloneBasis)) {
+    if (prompt.length < 180 && /\bclone\b|clone this|clone video|clone kr|clone kar|remake video|match attached|copy this video|exact same video|same to same|same background|same location|same dialogue|same dialouge|same animation|same video|sab same|copy krna|copy karna|same voice|same scene/.test(lowP)) {
       return 'clone';
     }
     if (state.hasActiveVideo && state.activeRunId) {
       const asksNew = /\b(new story|new video|brand new|create a story|different story|start over|story banao|kahani banao|story dedo|kahani dedo)\b/i.test(lowP);
-      const storyChanged = Boolean(story && story !== state.lastGeneratedStory);
-      if (asksNew || storyChanged) return 'new';
-      const hasNewStory = story.length > 0 && !/^(fix|change|replace|swap|update|edit)\b/i.test(story);
-      if (hasNewStory && !state.lastGeneratedStory) return 'new';
-      const asksEdit = /\b(change scene|in scene|scene \d+|clip \d+|fix scene|fix text|change background|add rain|make it faster|make it slower|speed up|slow down|yellow box|subtitle|give him|give her|put a|change character|replace character|swap character)\b/i.test(lowP);
-      if (asksEdit && (!story || story === state.lastGeneratedStory)) return 'edit';
+      const isSubstantialNewStory = prompt.length >= 90 && prompt !== state.lastGeneratedPrompt && !/^(fix|change|replace|swap|update|edit)\b/i.test(lowP);
+      if (asksNew || isSubstantialNewStory) return 'new';
+      const asksEdit = /\b(change scene|in scene|scene \d+|clip \d+|fix scene|fix text|change background|add rain|make it faster|make it slower|speed up|slow down|yellow box|subtitle|give him|give her|put a|change character|replace character|swap character)\b/i.test(lowP)
+        || (/^(fix|change|replace|swap|update|edit)\b/i.test(lowP) && prompt.length < 160);
+      if (asksEdit) return 'edit';
     }
     return 'new';
   }
@@ -573,13 +568,8 @@
   function setComposerMode(mode, focusTarget = true) {
     const eff = ['new', 'edit', 'clone', 'auto'].includes(mode) ? mode : 'auto';
     if (eff === 'new') {
-      const curStory = ($('storyTextInput')?.value || '').trim();
       const curPrompt = ($('storyPromptInput')?.value || '').trim();
-      if (
-        (curStory && curStory === state.lastGeneratedStory && (!curPrompt || curPrompt === state.lastGeneratedPrompt)) ||
-        (!curStory && curPrompt && curPrompt === state.lastGeneratedPrompt)
-      ) {
-        if ($('storyTextInput')) $('storyTextInput').value = '';
+      if (curPrompt && curPrompt === state.lastGeneratedPrompt) {
         if ($('storyPromptInput')) $('storyPromptInput').value = '';
         autoResizePrompt();
       }
@@ -592,15 +582,12 @@
     }
     state.modeOverride = eff === 'auto' ? null : eff;
     updateDetectedIntentUI();
-    checkConflictBadge();
     if (focusTarget) {
       togglePromptSidebar(true);
       if (eff === 'clone' && !state.attachedMediaRefs.length) {
         $('attachRefMediaInput')?.click();
-      } else if (eff === 'edit' || eff === 'clone') {
-        $('storyPromptInput')?.focus();
       } else {
-        ($('storyTextInput') || $('storyPromptInput'))?.focus();
+        $('storyPromptInput')?.focus();
       }
     }
   }
@@ -624,60 +611,36 @@
     $('overrideNewModeBtn').onclick = () => setComposerMode('new', true);
   }
 
-  function checkConflictBadge() {
-    const badge = $('storyConflictWarn');
-    if (!badge) return;
-    if (detectGenerationIntent() !== 'new') {
-      badge.classList.add('hidden');
-      return;
-    }
-    const s = ($('storyTextInput')?.value || '').toLowerCase();
-    const p = ($('storyPromptInput')?.value || '').toLowerCase();
-    if (s.length < 20 || p.length < 18) {
-      badge.classList.add('hidden');
-      return;
-    }
-    const groups = {
-      monkey: ['monkey', 'ape'],
-      office: ['boss', 'office', 'resume', 'manager'],
-      woodcutter: ['woodcutter', 'axe', 'river'],
-      thief: ['thief', 'stolen', 'watch', 'detective'],
-      cafe: ['tea', 'coffee', 'stall', 'bakery'],
-      forest: ['lion', 'bear', 'jungle', 'forest']
-    };
-    const sTags = Object.keys(groups).filter(k => groups[k].some(w => s.includes(w)));
-    const pTags = Object.keys(groups).filter(k => groups[k].some(w => p.includes(w)));
-    const extra = pTags.filter(t => !sTags.includes(t));
-    if (sTags.length && extra.length >= 2) {
-      badge.textContent = `⚠ Possible Story vs Instructions mismatch: Story governs plot and Instructions govern visuals/style/duration.`;
-      badge.classList.remove('hidden');
-    } else {
-      badge.classList.add('hidden');
-    }
+  function checkConflictBadge() {}
+
+  if ($('storyPromptInput')) {
+    $('storyPromptInput').addEventListener('input', () => {
+      if (state.modeOverride === 'edit' && $('storyPromptInput').value.trim().length >= 90 && $('storyPromptInput').value.trim() !== state.lastGeneratedPrompt) {
+        state.modeOverride = null;
+      }
+      updateDetectedIntentUI();
+    });
   }
-  ['storyTextInput', 'storyPromptInput'].forEach(id => {
-    if ($(id)) {
-      $(id).addEventListener('input', () => {
-        if (id === 'storyTextInput' && state.modeOverride === 'edit' && $(id).value.trim() && $(id).value.trim() !== state.lastGeneratedStory) {
-          state.modeOverride = null;
-        }
-        updateDetectedIntentUI();
-        checkConflictBadge();
-      });
-    }
-  });
+  if ($('composerSettingsBtn') && $('composerSettingsDropdown')) {
+    $('composerSettingsBtn').onclick = e => {
+      e.stopPropagation();
+      $('composerSettingsDropdown').classList.toggle('hidden');
+    };
+    document.addEventListener('click', e => {
+      if ($('composerSettingsDropdown') && !e.target.closest('#composerSettingsWrap')) {
+        $('composerSettingsDropdown').classList.add('hidden');
+      }
+    });
+  }
   try {
     localStorage.removeItem('zuppo_project_history_v1');
     localStorage.removeItem('zuppo_prompt_draft');
     localStorage.removeItem('zuppo_pinned_chars_v1');
   } catch {}
   if ($('clearAiChatBtn')) {
-    $('clearAiChatBtn').onclick = () => resetAiDirectorFeed();
-  }
-  if ($('toggleStoryBoxBtn') && $('storyPasteBlock')) {
-    $('toggleStoryBoxBtn').onclick = () => {
-      const collapsed = $('storyPasteBlock').classList.toggle('is-collapsed');
-      $('toggleStoryBoxBtn').textContent = collapsed ? '▸' : '▾';
+    $('clearAiChatBtn').onclick = () => {
+      $('composerSettingsDropdown')?.classList.add('hidden');
+      resetAiDirectorFeed();
     };
   }
   if ($('askAiChatBtn')) {
@@ -1893,18 +1856,16 @@
     }
 
     restorePromptDraft();
-    ['storyTextInput', 'storyPromptInput'].forEach((tid) => {
-      const el = $(tid);
-      if (el) {
-        if (!el.dataset.boundResize) {
-          el.dataset.boundResize = '1';
-          el.addEventListener('input', () => {
-            savePromptDraft();
-            autoResizePrompt();
-          });
-        }
+    if ($('storyPromptInput')) {
+      const el = $('storyPromptInput');
+      if (!el.dataset.boundResize) {
+        el.dataset.boundResize = '1';
+        el.addEventListener('input', () => {
+          savePromptDraft();
+          autoResizePrompt();
+        });
       }
-    });
+    }
     autoResizePrompt();
     await Promise.all([loadModelCatalog(), loadRunsHistory(), loadQuickLinks(), loadPublicSocialShowcase()]);
     maybeRunFirstTimeOnboarding(user);
@@ -2191,8 +2152,7 @@
   if ($('railNewPromptBtn')) {
     $('railNewPromptBtn').onclick = () => {
       togglePromptSidebar(true);
-      if ($('storyTextInput')) $('storyTextInput').focus();
-      else if ($('storyPromptInput')) $('storyPromptInput').focus();
+      $('storyPromptInput')?.focus();
     };
   }
   if ($('closePromptSidebarBtn')) {
@@ -2375,11 +2335,8 @@
     };
   }
 
-  // Paste screenshot directly into Story or Prompt textarea
-  ['storyTextInput', 'storyPromptInput'].forEach(tid => {
-    const el = $(tid);
-    if (!el) return;
-    el.addEventListener('paste', e => {
+  if ($('storyPromptInput')) {
+    $('storyPromptInput').addEventListener('paste', e => {
       const items = e.clipboardData && e.clipboardData.items;
       if (!items) return;
       const files = [];
@@ -2391,7 +2348,7 @@
       }
       if (files.length) addReferenceFiles(files);
     });
-  });
+  }
 
   if ($('composerDropZone')) {
     const dz = $('composerDropZone');
@@ -2410,11 +2367,9 @@
   $('samplePromptSelect').onchange = () => {
     const key = $('samplePromptSelect').value;
     if (key && SAMPLE_PROMPTS[key]) {
-      if ($('storyTextInput')) $('storyTextInput').value = SAMPLE_PROMPTS[key];
-      else $('storyPromptInput').value = SAMPLE_PROMPTS[key];
+      if ($('storyPromptInput')) $('storyPromptInput').value = SAMPLE_PROMPTS[key];
       state.modeOverride = 'new';
       updateDetectedIntentUI();
-      savePromptDraft();
       autoResizePrompt();
     }
     $('samplePromptSelect').value = '';
@@ -3329,40 +3284,27 @@
 
   async function runGeneration(resumeRunId = null, resumePct = 80) {
     if (state.isGenerating) return;
-    let story = ($('storyTextInput')?.value || '').trim();
-    const prompt = ($('storyPromptInput')?.value || '').trim();
+    const unifiedText = ($('storyPromptInput')?.value || '').trim();
     const effMode = detectGenerationIntent();
     state.mode = effMode;
     state.lastCheckpointRunId = '';
 
-    if (
-      !resumeRunId &&
-      effMode === 'new' &&
-      state.hasActiveVideo &&
-      story &&
-      story === state.lastGeneratedStory &&
-      prompt &&
-      prompt !== state.lastGeneratedPrompt &&
-      /\b(new story|new video|brand new|create a story|different story|start over|story banao|kahani banao|story dedo|kahani dedo)\b/i.test(prompt)
-    ) {
-      story = '';
-      if ($('storyTextInput')) $('storyTextInput').value = '';
-      autoResizePrompt();
-    }
+    const story = effMode === 'edit' ? '' : unifiedText;
+    const prompt = effMode === 'edit' ? unifiedText : '';
 
     if (!resumeRunId) {
       if (effMode === 'edit' && (!state.hasActiveVideo || !state.activeRunId)) {
         setStatusLog($('promptStatusLog'), 'Generate or load a video first before editing an active video.', 'error');
         return;
       }
-      if (effMode === 'edit' && prompt.length < 3 && story.length < 3) {
+      if (effMode === 'edit' && unifiedText.length < 3) {
         setStatusLog($('promptStatusLog'), 'Type your edit instruction (e.g., "Change Scene 2 background to a sunny park").', 'error');
         $('storyPromptInput')?.focus();
         return;
       }
-      if (effMode !== 'edit' && story.length < 4 && prompt.length < 4 && !state.attachedMediaRefs.length) {
-        setStatusLog($('promptStatusLog'), 'Please paste a story, enter an instruction, or attach reference media.', 'error');
-        ($('storyTextInput') || $('storyPromptInput')).focus();
+      if (effMode !== 'edit' && unifiedText.length < 4 && !state.attachedMediaRefs.length) {
+        setStatusLog($('promptStatusLog'), 'Please write your story or prompt instructions, or attach reference media.', 'error');
+        $('storyPromptInput')?.focus();
         return;
       }
     }
@@ -3504,8 +3446,8 @@
         return;
       }
 
-      state.lastGeneratedStory = story;
-      state.lastGeneratedPrompt = prompt;
+      state.lastGeneratedStory = unifiedText;
+      state.lastGeneratedPrompt = unifiedText;
       if (effMode === 'new' || effMode === 'clone') {
         state.selectedClipUid = '';
         state.playheadSec = 0;
@@ -3608,20 +3550,17 @@
     $('centerStopGenBtn').onclick = () => cancelActiveGeneration();
   }
 
-  ['storyTextInput', 'storyPromptInput'].forEach(tid => {
-    const el = $(tid);
-    if (el) {
-      el.addEventListener('keydown', e => {
-        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-          e.preventDefault();
-          if (!state.isGenerating) runGeneration();
-        } else if (tid === 'storyPromptInput' && e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-          e.preventDefault();
-          if (!state.isGenerating && !state.isChatting) sendAiChatMessage();
-        }
-      });
-    }
-  });
+  if ($('storyPromptInput')) {
+    $('storyPromptInput').addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        if (!state.isGenerating) runGeneration();
+      } else if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        if (!state.isGenerating && !state.isChatting) sendAiChatMessage();
+      }
+    });
+  }
 
   async function loadRunsHistory() {
     try {
@@ -3901,14 +3840,12 @@
   $('extSendToPromptBtn').onclick = () => {
     const txt = $('extStoryTextarea').value.trim();
     if (txt) {
-      if ($('storyTextInput')) $('storyTextInput').value = txt;
-      else $('storyPromptInput').value = txt;
+      if ($('storyPromptInput')) $('storyPromptInput').value = txt;
       state.modeOverride = 'new';
       updateDetectedIntentUI();
-      savePromptDraft();
       autoResizePrompt();
       $('urlExtractorModal').classList.add('hidden');
-      setStatusLog($('promptStatusLog'), '✓ Extracted story added to Story Paste Area — write instructions below and click → to generate!', 'ok');
+      setStatusLog($('promptStatusLog'), '✓ Extracted story added to prompt — add style instructions or click → to generate!', 'ok');
     }
   };
 
