@@ -1680,12 +1680,345 @@
     return missingThumbCount > 0;
   }
 
+  function makeDemoThumbSvg(bg1, bg2, signText, badgeTxt, emojiChar) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="${bg1}"/>
+          <stop offset="100%" stop-color="${bg2}"/>
+        </linearGradient>
+      </defs>
+      <rect width="640" height="360" fill="url(#g)"/>
+      <circle cx="145" cy="120" r="88" fill="rgba(255,255,255,0.08)"/>
+      <circle cx="520" cy="270" r="110" fill="rgba(255,255,255,0.07)"/>
+      <rect x="340" y="92" width="235" height="140" rx="14" fill="rgba(17,18,22,0.72)" stroke="rgba(255,255,255,0.22)" stroke-width="3"/>
+      <text x="457" y="158" text-anchor="middle" fill="#fde68a" font-family="Inter,Segoe UI,sans-serif" font-size="28" font-weight="800">${signText}</text>
+      <text x="457" y="196" text-anchor="middle" fill="#e4e4e7" font-family="Inter,Segoe UI,sans-serif" font-size="16" font-weight="600">${badgeTxt}</text>
+      <text x="175" y="220" text-anchor="middle" font-size="118">${emojiChar}</text>
+    </svg>`;
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }
+
+  const BUILTIN_HOME_VIDEO_TYPES = [
+    {
+      id: 'demo_moral',
+      category: 'Moral Story',
+      title: 'Amazing Cartoon Story | Never Give Up!',
+      duration: '0:45',
+      platform: 'youtube',
+      bg1: '#14532d',
+      bg2: '#0f172a',
+      emoji: '🦊',
+      subtitleLine: 'Honesty and courage always shine brightest in the forest.',
+      thumb_url: makeDemoThumbSvg('#166534', '#0f172a', 'Never Give Up!', 'Moral Story • 2D/3D', '🦊'),
+      instagram_url: 'https://www.youtube.com/@zuppo.ai4'
+    },
+    {
+      id: 'demo_princess',
+      category: 'Kids Fairytale',
+      title: 'Princess & The Enchanted Garden',
+      duration: '0:52',
+      platform: 'youtube',
+      bg1: '#581c87',
+      bg2: '#1e1b4b',
+      emoji: '👸',
+      subtitleLine: 'In the glowing garden, kindness unlocked the magic crown.',
+      thumb_url: makeDemoThumbSvg('#6b21a8', '#1e1b4b', 'Magic Kingdom', 'Fairytale • Kids Story', '👸'),
+      instagram_url: 'https://www.youtube.com/@zuppo.ai4'
+    },
+    {
+      id: 'demo_panda',
+      category: 'Animal Comedy',
+      title: 'Sleepy Panda & The Bamboo Feast',
+      duration: '0:38',
+      platform: 'instagram',
+      bg1: '#065f46',
+      bg2: '#18181b',
+      emoji: '🐼',
+      subtitleLine: 'One clumsy panda, three tall bamboos, and non-stop laughs!',
+      thumb_url: makeDemoThumbSvg('#047857', '#18181b', 'Bamboo Feast', 'Animal Comedy • Reel', '🐼'),
+      instagram_url: 'https://www.instagram.com/zuppo.ai4/'
+    },
+    {
+      id: 'demo_kitten',
+      category: 'Funny Short',
+      title: 'Clever Kitten Outsmarts The Chef',
+      duration: '0:41',
+      platform: 'instagram',
+      bg1: '#9a3412',
+      bg2: '#1c1917',
+      emoji: '🐱',
+      subtitleLine: 'Who stole the warm milk? Catch the mischievous little kitten!',
+      thumb_url: makeDemoThumbSvg('#c2410c', '#18181b', 'Kitty Heist', 'Funny Short • 9:16', '🐱'),
+      instagram_url: 'https://www.instagram.com/zuppo.ai4/'
+    },
+    {
+      id: 'demo_adventure',
+      category: 'Adventure Quest',
+      title: 'Island Mystery & Hidden Treasure',
+      duration: '0:58',
+      platform: 'youtube',
+      bg1: '#0369a1',
+      bg2: '#172554',
+      emoji: '🧭',
+      subtitleLine: 'Following the golden compass across the sunny island waves.',
+      thumb_url: makeDemoThumbSvg('#0284c7', '#172554', 'Island Quest', 'Adventure • 4K Ready', '🧭'),
+      instagram_url: 'https://www.youtube.com/@zuppo.ai4'
+    }
+  ];
+
+  let homeShowcaseIdx = 0;
+  let homePlayerPlaying = false;
+  let homeCanvasRaf = null;
+  let homeDemoStartTs = 0;
+
+  function stopHomeDemoAnimation() {
+    homePlayerPlaying = false;
+    if (homeCanvasRaf) {
+      cancelAnimationFrame(homeCanvasRaf);
+      homeCanvasRaf = null;
+    }
+    if ($('homePlayerPlayBtn')) $('homePlayerPlayBtn').classList.remove('is-playing');
+    if ($('homePlayerBarPlayBtn')) $('homePlayerBarPlayBtn').textContent = '▶';
+  }
+
+  function getHomeShowcasePool() {
+    const plat = showcaseState.platform || 'all';
+    const liveValid = (showcaseState.videos || [])
+      .filter(v => isSafeExternalUrl(v?.instagram_url))
+      .map((v, idx) => ({
+        ...v,
+        category: v.category || (String(v.platform || '').toLowerCase() === 'instagram' ? 'Instagram Reel' : 'YouTube Short'),
+        subtitleLine: v.subtitleLine || `${v.title || 'AI Story Video'} • Watch full video on channel`
+      }));
+    const merged = [...liveValid];
+    for (const demo of BUILTIN_HOME_VIDEO_TYPES) {
+      if (merged.length >= 6) break;
+      merged.push(demo);
+    }
+    if (plat === 'youtube' || plat === 'instagram') {
+      const filtered = merged.filter(v => String(v.platform || '').toLowerCase() === plat);
+      if (filtered.length >= 4) return filtered;
+      const extras = BUILTIN_HOME_VIDEO_TYPES.filter(d => !filtered.some(x => x.id === d.id));
+      return [...filtered, ...extras].slice(0, 5);
+    }
+    return merged;
+  }
+
+  function startHomeCanvasStory(vid) {
+    const mediaBox = $('homePlayerMedia');
+    if (!mediaBox) return;
+    stopHomeDemoAnimation();
+    mediaBox.innerHTML = '';
+    const canvas = document.createElement('canvas');
+    canvas.width = 960;
+    canvas.height = 540;
+    mediaBox.appendChild(canvas);
+    const ctx = canvas.getContext('2d');
+    homePlayerPlaying = true;
+    homeDemoStartTs = performance.now();
+    if ($('homePlayerPlayBtn')) $('homePlayerPlayBtn').classList.add('is-playing');
+    if ($('homePlayerBarPlayBtn')) $('homePlayerBarPlayBtn').textContent = '⏸';
+
+    const bg1 = vid.bg1 || '#1e1b4b';
+    const bg2 = vid.bg2 || '#111216';
+    const emoji = vid.emoji || '🎬';
+    const sub = vid.subtitleLine || vid.title || 'AI Story Preview';
+    const durationSec = 18;
+
+    const step = now => {
+      if (!homePlayerPlaying || $('homeAuthView')?.classList.contains('hidden')) return;
+      const elapsed = ((now - homeDemoStartTs) / 1000) % durationSec;
+      const pct = (elapsed / durationSec) * 100;
+      if ($('homePlayerProgressFill')) $('homePlayerProgressFill').style.width = `${pct.toFixed(1)}%`;
+      const curS = Math.floor(elapsed);
+      if ($('homePlayerTimeLbl')) $('homePlayerTimeLbl').textContent = `0:${String(curS).padStart(2, '0')} / ${vid.duration || '0:45'}`;
+
+      const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+      grad.addColorStop(0, bg1);
+      grad.addColorStop(1, bg2);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Animated soft clouds / stars
+      for (let i = 0; i < 6; i++) {
+        const cx = ((i * 190 + elapsed * (22 + i * 5)) % (canvas.width + 140)) - 70;
+        const cy = 95 + (i % 3) * 65;
+        ctx.fillStyle = 'rgba(255,255,255,0.06)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 42 + (i % 3) * 18, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Ground
+      ctx.fillStyle = 'rgba(0,0,0,0.32)';
+      ctx.fillRect(0, 415, canvas.width, 125);
+
+      // Bouncing animated story character
+      const charX = 220 + Math.sin(elapsed * 1.4) * 55;
+      const charY = 275 + Math.abs(Math.sin(elapsed * 4.2)) * -24;
+      ctx.font = '148px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(emoji, charX, charY);
+
+      // Speech / story card
+      ctx.fillStyle = 'rgba(17, 18, 22, 0.78)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(410, 150, 470, 190, 20);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#c084fc';
+      ctx.font = '700 20px Inter, Segoe UI, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(String(vid.category || 'AI Story').toUpperCase(), 442, 195);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 28px Inter, Segoe UI, sans-serif';
+      ctx.fillText(String(vid.title || '').slice(0, 30), 442, 240);
+
+      ctx.fillStyle = '#d4d4d8';
+      ctx.font = '500 20px Inter, Segoe UI, sans-serif';
+      ctx.fillText(String(sub).slice(0, 44), 442, 290);
+
+      // Bottom subtitle pill
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.beginPath();
+      ctx.roundRect(140, 435, 680, 46, 12);
+      ctx.fill();
+      ctx.fillStyle = '#fde68a';
+      ctx.font = '600 21px Inter, Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(sub, 480, 459);
+
+      homeCanvasRaf = requestAnimationFrame(step);
+    };
+    homeCanvasRaf = requestAnimationFrame(step);
+  }
+
+  function playCurrentHomeShowcaseVideo() {
+    const pool = getHomeShowcasePool();
+    if (!pool.length) return;
+    const vid = pool[homeShowcaseIdx % pool.length];
+    const mediaBox = $('homePlayerMedia');
+    if (!mediaBox) return;
+
+    if (homePlayerPlaying) {
+      renderHomeShowcaseStage();
+      return;
+    }
+
+    const ytId = String(vid.platform || '').toLowerCase() === 'youtube' ? extractYouTubeId(vid.instagram_url) : '';
+    if (vid.preview_video_url && isSafeMediaUrl(vid.preview_video_url)) {
+      stopHomeDemoAnimation();
+      mediaBox.innerHTML = '';
+      const vEl = document.createElement('video');
+      vEl.src = vid.preview_video_url;
+      vEl.autoplay = true;
+      vEl.controls = true;
+      vEl.playsInline = true;
+      mediaBox.appendChild(vEl);
+      homePlayerPlaying = true;
+      if ($('homePlayerPlayBtn')) $('homePlayerPlayBtn').classList.add('is-playing');
+      if ($('homePlayerBarPlayBtn')) $('homePlayerBarPlayBtn').textContent = '⏸';
+    } else if (ytId) {
+      stopHomeDemoAnimation();
+      mediaBox.innerHTML = '';
+      const ifr = document.createElement('iframe');
+      ifr.src = `https://www.youtube.com/embed/${encodeURIComponent(ytId)}?autoplay=1&rel=0`;
+      ifr.allow = 'autoplay; encrypted-media; picture-in-picture';
+      ifr.allowFullscreen = true;
+      mediaBox.appendChild(ifr);
+      homePlayerPlaying = true;
+      if ($('homePlayerPlayBtn')) $('homePlayerPlayBtn').classList.add('is-playing');
+      if ($('homePlayerBarPlayBtn')) $('homePlayerBarPlayBtn').textContent = '⏸';
+    } else {
+      startHomeCanvasStory(vid);
+    }
+  }
+
+  function renderHomeShowcaseStage() {
+    stopHomeDemoAnimation();
+    const pool = getHomeShowcasePool();
+    const grid = $('homeShowcaseVideosGrid');
+    if (!pool.length) return;
+    if (homeShowcaseIdx >= pool.length) homeShowcaseIdx = 0;
+    if (homeShowcaseIdx < 0) homeShowcaseIdx = pool.length - 1;
+    const vid = pool[homeShowcaseIdx];
+    const vPlat = String(vid.platform || 'youtube').toLowerCase();
+    const ytId = vPlat === 'youtube' ? extractYouTubeId(vid.instagram_url) : '';
+    const resolvedThumb = (vid.thumb_url && isSafeMediaUrl(vid.thumb_url))
+      ? vid.thumb_url
+      : (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : '');
+
+    if ($('homePlayerTitle')) $('homePlayerTitle').textContent = vid.title || 'Featured Story Video';
+    if ($('homePlayerPlatIco')) $('homePlayerPlatIco').innerHTML = getSocialBrandSvg(vPlat);
+    if ($('homePlayerPlatText')) $('homePlayerPlatText').textContent = vPlat === 'instagram' ? 'Instagram' : 'YouTube';
+    if ($('homePlayerTimeLbl')) $('homePlayerTimeLbl').textContent = `0:00 / ${vid.duration || '0:45'}`;
+    if ($('homePlayerCatPill')) $('homePlayerCatPill').textContent = vid.category || (vPlat === 'instagram' ? 'Reel' : 'Story');
+    if ($('homePlayerProgressFill')) $('homePlayerProgressFill').style.width = '16%';
+    if ($('homePlayerWatchLink')) {
+      $('homePlayerWatchLink').href = isSafeExternalUrl(vid.instagram_url) ? vid.instagram_url : 'https://www.youtube.com/@zuppo.ai4';
+    }
+
+    const mediaBox = $('homePlayerMedia');
+    if (mediaBox) {
+      mediaBox.innerHTML = '';
+      if (resolvedThumb) {
+        const img = document.createElement('img');
+        img.src = resolvedThumb;
+        img.alt = vid.title || 'Video preview';
+        img.referrerPolicy = 'no-referrer';
+        mediaBox.appendChild(img);
+      } else {
+        const cleanDiv = document.createElement('div');
+        cleanDiv.className = `showcase-vid-clean-bg ${vPlat === 'youtube' ? 'is-yt' : 'is-ig'}`;
+        mediaBox.appendChild(cleanDiv);
+      }
+    }
+
+    if (grid) {
+      grid.innerHTML = '';
+      pool.forEach((item, idx) => {
+        const iPlat = String(item.platform || 'youtube').toLowerCase();
+        const iYt = iPlat === 'youtube' ? extractYouTubeId(item.instagram_url) : '';
+        const iThumb = (item.thumb_url && isSafeMediaUrl(item.thumb_url))
+          ? item.thumb_url
+          : (iYt ? `https://i.ytimg.com/vi/${iYt}/hqdefault.jpg` : '');
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `home-thumb-item${idx === homeShowcaseIdx ? ' active' : ''}`;
+        btn.title = `${item.category ? item.category + ': ' : ''}${item.title || 'Video'}`;
+        if (iThumb) {
+          const tImg = document.createElement('img');
+          tImg.src = iThumb;
+          tImg.alt = item.title || 'Thumbnail';
+          tImg.referrerPolicy = 'no-referrer';
+          btn.appendChild(tImg);
+        }
+        const lbl = document.createElement('div');
+        lbl.className = 'home-thumb-lbl';
+        lbl.textContent = item.category || item.title || 'Video';
+        btn.appendChild(lbl);
+        btn.onclick = () => {
+          homeShowcaseIdx = idx;
+          renderHomeShowcaseStage();
+        };
+        grid.appendChild(btn);
+      });
+    }
+  }
+
   function renderShowcaseVideosLoop() {
     const missing1 = renderShowcaseVideosInto($('showcaseVideosGrid'), $('showcasePrevLoopBtn'), $('showcaseNextLoopBtn'));
-    const missing2 = renderShowcaseVideosInto($('homeShowcaseVideosGrid'), $('homeShowcasePrevBtn'), $('homeShowcaseNextBtn'));
+    renderHomeShowcaseStage();
     const homeVisible = $('homeAuthView') && !$('homeAuthView').classList.contains('hidden');
     const modalOpen = $('socialShowcaseModal') && !$('socialShowcaseModal').classList.contains('hidden');
-    if ((homeVisible || modalOpen) && (missing1 || missing2) && !socialThumbRetryTimer) {
+    if ((homeVisible || modalOpen) && missing1 && !socialThumbRetryTimer) {
       socialThumbRetryTimer = setTimeout(() => {
         socialThumbRetryTimer = null;
         const stillHome = $('homeAuthView') && !$('homeAuthView').classList.contains('hidden');
@@ -1720,6 +2053,7 @@
       card.onclick = () => {
         showcaseState.platform = pKey === 'youtube' || pKey === 'instagram' ? pKey : showcaseState.platform;
         showcaseState.offset = 0;
+        homeShowcaseIdx = 0;
         renderShowcasePlatformTabs();
         renderShowcaseVideosLoop();
       };
@@ -1773,16 +2107,48 @@
 
   if ($('showcasePrevLoopBtn')) $('showcasePrevLoopBtn').onclick = () => stepShowcaseLoop(-3);
   if ($('showcaseNextLoopBtn')) $('showcaseNextLoopBtn').onclick = () => stepShowcaseLoop(3);
-  if ($('homeShowcasePrevBtn')) $('homeShowcasePrevBtn').onclick = () => stepShowcaseLoop(-3);
-  if ($('homeShowcaseNextBtn')) $('homeShowcaseNextBtn').onclick = () => stepShowcaseLoop(3);
+  if ($('homeShowcasePrevBtn')) {
+    $('homeShowcasePrevBtn').onclick = () => {
+      const len = getHomeShowcasePool().length || 1;
+      homeShowcaseIdx = (homeShowcaseIdx - 1 + len) % len;
+      renderHomeShowcaseStage();
+    };
+  }
+  if ($('homeShowcaseNextBtn')) {
+    $('homeShowcaseNextBtn').onclick = () => {
+      const len = getHomeShowcasePool().length || 1;
+      homeShowcaseIdx = (homeShowcaseIdx + 1) % len;
+      renderHomeShowcaseStage();
+    };
+  }
+  if ($('homePlayerPlayBtn')) $('homePlayerPlayBtn').onclick = () => playCurrentHomeShowcaseVideo();
+  if ($('homePlayerBarPlayBtn')) $('homePlayerBarPlayBtn').onclick = () => playCurrentHomeShowcaseVideo();
+  if ($('homeThumbScrollNextBtn') && $('homeShowcaseVideosGrid')) {
+    $('homeThumbScrollNextBtn').onclick = () => {
+      $('homeShowcaseVideosGrid').scrollBy({ left: 260, behavior: 'smooth' });
+    };
+  }
+  if ($('homePlayerShareBtn')) {
+    $('homePlayerShareBtn').onclick = async () => {
+      const url = $('homePlayerWatchLink')?.href || window.location.href;
+      try { await navigator.clipboard.writeText(url); } catch {}
+    };
+  }
+  if ($('homeNavFeatBtn') && $('homeFeaturesBar')) {
+    $('homeNavFeatBtn').onclick = () => $('homeFeaturesBar').scrollIntoView({ behavior: 'smooth' });
+  }
+  if ($('homeNavHelpBtn')) {
+    $('homeNavHelpBtn').onclick = () => $('waFloatChatBox')?.classList.remove('hidden');
+  }
+  if ($('openWaAccessIdBtn')) {
+    $('openWaAccessIdBtn').onclick = () => $('waFloatChatBox')?.classList.remove('hidden');
+  }
 
   function renderSocialShowcase(meta, links, featuredVideos = []) {
     const titleTxt = meta?.title || 'Follow on Social Media';
     const subTxt = meta?.subtitle || 'Watch our latest AI videos & reels directly from our official channels.';
     if ($('studioShowcaseTitle')) $('studioShowcaseTitle').textContent = titleTxt;
     if ($('studioShowcaseSubtitle')) $('studioShowcaseSubtitle').textContent = subTxt;
-    if ($('homeShowcaseTitle')) $('homeShowcaseTitle').textContent = titleTxt;
-    if ($('homeShowcaseSubtitle')) $('homeShowcaseSubtitle').textContent = subTxt;
     showcaseState.links = Array.isArray(links) ? links : [];
     showcaseState.videos = Array.isArray(featuredVideos) ? featuredVideos : [];
     renderShowcasePlatformTabs();
@@ -1969,6 +2335,7 @@
       return;
     }
     state.user = user;
+    stopHomeDemoAnimation();
     hideAccessGate();
     $('homeAuthView').classList.add('hidden');
     $('studioView').classList.remove('hidden');
@@ -4108,6 +4475,8 @@
   }
 
   initFloatingWhatsappWidget();
+  renderShowcasePlatformTabs();
+  renderHomeShowcaseStage();
   loadPublicSocialShowcase();
   checkAuthAndBoot();
 })();

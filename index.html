@@ -4,35 +4,93 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261224_8" />
+  <link rel="stylesheet" href="static/style.css?v=20261224_9" />
 </head>
 <body>
   <!-- =====================================================================
        VIEW 1: HOME PAGE (REAL GOOGLE OAUTH LOGIN ONLY)
        ===================================================================== -->
   <section class="home-auth-view" id="homeAuthView">
+    <!-- TOP HEADER BAR -->
+    <header class="home-topbar">
+      <div class="home-brand-left">
+        <div class="home-brand-badge" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+        </div>
+        <span class="home-brand-name">Zuppo.ai</span>
+        <span class="home-brand-tag">Turn Ideas Into Stunning Videos ✨</span>
+      </div>
+      <nav class="home-top-nav" aria-label="Landing navigation">
+        <button type="button" class="home-nav-pill active" id="homeNavHomeBtn">Home</button>
+        <button type="button" class="home-nav-pill" id="homeNavFeatBtn">⚡ Features</button>
+        <button type="button" class="home-nav-pill" id="homeNavHelpBtn">? Help</button>
+      </nav>
+    </header>
+
     <div class="home-split-shell">
-      <!-- LEFT: ALWAYS-VISIBLE SOCIAL SHOWCASE (LOGIN PAGE ONLY) -->
+      <!-- LEFT: WIDESCREEN SHOWCASE PLAYER + 5 SCROLLABLE VIDEO TYPES -->
       <div class="home-showcase-pane">
-        <div class="showcase-hdr-row">
-          <div>
-            <h2 class="showcase-hdr-title" id="homeShowcaseTitle">Follow on Social Media</h2>
-            <p class="showcase-hdr-sub" id="homeShowcaseSubtitle">Watch our latest AI videos &amp; reels directly from our official channels.</p>
+        <div class="home-player-stage" id="homePlayerStage">
+          <div class="home-player-top-overlay">
+            <div class="home-player-title-row">
+              <span class="home-player-plat-ico" id="homePlayerPlatIco"></span>
+              <span class="home-player-title" id="homePlayerTitle">Moral Story | Never Give Up!</span>
+              <span class="home-player-verified" title="Official Zuppo.ai Story">✓</span>
+            </div>
+            <div class="home-player-top-acts">
+              <a class="home-player-top-link" id="homePlayerWatchLink" href="https://www.youtube.com/@zuppo.ai4" target="_blank" rel="noopener noreferrer" title="Open Channel">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                <span>Watch</span>
+              </a>
+              <button type="button" class="home-player-top-link" id="homePlayerShareBtn" title="Copy channel link">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+                <span>Share</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="home-player-media" id="homePlayerMedia"></div>
+
+          <button type="button" class="home-player-arrow left" id="homeShowcasePrevBtn" title="Previous video">‹</button>
+          <button type="button" class="home-player-center-play" id="homePlayerPlayBtn" title="Play / Pause Preview">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+          </button>
+          <button type="button" class="home-player-arrow right" id="homeShowcaseNextBtn" title="Next video">›</button>
+
+          <div class="home-player-controls">
+            <div class="home-player-progress-track">
+              <div class="home-player-progress-fill" id="homePlayerProgressFill"></div>
+            </div>
+            <div class="home-player-ctrl-row">
+              <div class="home-player-ctrl-left">
+                <button type="button" class="home-ctrl-ico" id="homePlayerBarPlayBtn" title="Play / Pause">▶</button>
+                <span class="home-player-time" id="homePlayerTimeLbl">0:00 / 0:45</span>
+                <span class="home-player-cat-pill" id="homePlayerCatPill">Moral Story</span>
+              </div>
+              <div class="home-player-ctrl-right">
+                <span class="home-ctrl-badge">HD</span>
+                <span class="home-ctrl-plat-lbl" id="homePlayerPlatText">YouTube</span>
+              </div>
+            </div>
           </div>
         </div>
-        <div class="showcase-platform-bar" id="homeShowcaseLinks"></div>
-        <div class="showcase-loop-stage">
-          <button type="button" class="showcase-loop-nav" id="homeShowcasePrevBtn" title="Previous 3 Videos">‹</button>
-          <div class="showcase-videos-grid" id="homeShowcaseVideosGrid"></div>
-          <button type="button" class="showcase-loop-nav" id="homeShowcaseNextBtn" title="Next 3 Videos">›</button>
+
+        <div class="home-thumb-bar-row">
+          <div class="home-thumb-strip" id="homeShowcaseVideosGrid"></div>
+          <button type="button" class="home-thumb-scroll-btn" id="homeThumbScrollNextBtn" title="Scroll more videos">›</button>
         </div>
+
+        <div class="home-channel-pills" id="homeShowcaseLinks"></div>
       </div>
 
-      <!-- RIGHT: CLEAN GOOGLE VERIFICATION -->
+      <!-- RIGHT: WELCOME TO ZUPPO.AI GOOGLE LOGIN CARD -->
       <div class="home-login-pane">
         <div class="auth-hero-card">
-          <div class="hero-logo">🎬</div>
-          <h1>Sign in with Google</h1>
+          <div class="home-card-play-logo" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+          </div>
+          <h1>Welcome to <span class="brand-accent-txt">Zuppo.ai</span></h1>
+          <p class="auth-card-sub">Sign in to create, edit and download amazing videos with AI.</p>
 
           <div class="auth-err-box hidden" id="homeAuthError"></div>
 
@@ -46,6 +104,12 @@
             <span>Continue with Google</span>
           </button>
 
+          <div class="auth-or-divider"><span>Verified Access</span></div>
+
+          <button type="button" class="auth-get-id-btn" id="openWaAccessIdBtn">
+            <span>Get Unique Access ID on WhatsApp →</span>
+          </button>
+
           <div class="auth-legal-links">
             <a href="/privacy">Privacy Policy</a>
             <span>•</span>
@@ -54,6 +118,26 @@
         </div>
       </div>
     </div>
+
+    <!-- BOTTOM FEATURE STRIP -->
+    <footer class="home-features-bar" id="homeFeaturesBar">
+      <div class="home-feat-item">
+        <span class="home-feat-ico">⚡</span>
+        <span>AI-Powered<br/>Video Generation</span>
+      </div>
+      <div class="home-feat-item">
+        <span class="home-feat-ico">🎬</span>
+        <span>Multiple Aspect Ratios<br/>(16:9 / 9:16)</span>
+      </div>
+      <div class="home-feat-item">
+        <span class="home-feat-ico">⚡</span>
+        <span>Fast &amp; Easy<br/>to Use</span>
+      </div>
+      <div class="home-feat-item">
+        <span class="home-feat-ico">🛡️</span>
+        <span>Secure &amp; Private</span>
+      </div>
+    </footer>
 
     <!-- FLOATING DRAGGABLE WHATSAPP CHAT WIDGET (LOGIN PAGE CORNER) -->
     <div class="wa-float-widget" id="waFloatWidget">
@@ -998,6 +1082,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261224_8"></script>
+  <script src="static/app.js?v=20261224_9"></script>
 </body>
 </html>
