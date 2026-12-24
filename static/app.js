@@ -2215,6 +2215,10 @@
     const willCollapse = forceOpen !== null ? !forceOpen : !sb.classList.contains('collapsed');
     sb.classList.toggle('collapsed', willCollapse);
     if (rz) rz.classList.toggle('hidden', willCollapse);
+    if ($('closePromptSidebarBtn')) {
+      $('closePromptSidebarBtn').textContent = willCollapse ? '›' : '✕';
+      $('closePromptSidebarBtn').title = willCollapse ? 'Open AI Chat Sidebar' : 'Close AI Chat Sidebar';
+    }
     if (!willCollapse) {
       requestAnimationFrame(() => autoResizePrompt());
     }
@@ -2230,7 +2234,7 @@
     };
   }
   if ($('closePromptSidebarBtn')) {
-    $('closePromptSidebarBtn').onclick = () => togglePromptSidebar(false);
+    $('closePromptSidebarBtn').onclick = () => togglePromptSidebar();
   }
 
   if ($('leftResizer') && $('leftPromptSidebar')) {
@@ -2445,6 +2449,7 @@
       state.modeOverride = 'new';
       updateDetectedIntentUI();
       autoResizePrompt();
+      $('composerSettingsDropdown')?.classList.add('hidden');
     }
     $('samplePromptSelect').value = '';
   };
@@ -2452,6 +2457,7 @@
   $('historySelect').onchange = async () => {
     const rid = $('historySelect').value;
     if (!rid) return;
+    $('composerSettingsDropdown')?.classList.add('hidden');
     const found = state.runs.find(r => r.run_id === rid);
     if (found) loadPreviewRun(found);
     try {

@@ -9193,7 +9193,7 @@ async def preview_run_html(run_id: str, request: Request):
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Video Preview</title>
   <style>
-    html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; background: #06090f; overflow: hidden; }}
+    html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; background: #0d0e10; overflow: hidden; }}
   </style>
 </head>
 <body oncontextmenu="return false;">

@@ -716,6 +716,77 @@
         <div class="rail-sep hidden" id="adminRailLinksSep"></div>
         <div class="rail-admin-links hidden" id="adminRailLinks" aria-label="Admin Quick Sites"></div>
 
+        <div class="settings-dd-wrap rail-settings-wrap" id="composerSettingsWrap">
+          <button class="rail-shortcut-btn" id="composerSettingsBtn" type="button" title="Settings (Samples, History, Mode, Ratio, Language, Duration, Handle, Style)">
+            <span class="rail-ico">⚙</span>
+            <span class="rail-lbl">Settings</span>
+          </button>
+          <div class="composer-settings-dropdown hidden" id="composerSettingsDropdown">
+            <div class="settings-dd-section">
+              <div class="settings-dd-lbl">Samples • History</div>
+              <div class="composer-dropdowns">
+                <select id="samplePromptSelect" class="mini-select" title="Load a sample story">
+                  <option value="">Samples</option>
+                  <option value="woodcutter">Woodcutter</option>
+                  <option value="teaStall">Tea Stall</option>
+                  <option value="twoFriends">Two Friends</option>
+                </select>
+                <select id="historySelect" class="mini-select" title="Previous videos">
+                  <option value="">History (0)</option>
+                </select>
+              </div>
+            </div>
+            <div class="settings-dd-section">
+              <div class="detected-intent-row" id="detectedIntentRow">
+                <span class="detected-intent-pill" id="detectedIntentBadge" title="Click to switch mode manually">Auto: New Story</span>
+                <button type="button" class="detected-override-btn hidden" id="overrideNewModeBtn" title="Switch back to creating a brand-new video">New Video</button>
+              </div>
+            </div>
+            <div class="settings-dd-section">
+              <div class="settings-dd-lbl">Ratio • Language • Duration • Handle</div>
+              <div class="composer-options">
+                <select id="storyAspectSelect" class="opt-select opt-ratio" title="Video Aspect Ratio">
+                  <option value="9:16" selected>9:16</option>
+                  <option value="16:9">16:9</option>
+                  <option value="1:1">1:1</option>
+                  <option value="4:5">4:5</option>
+                </select>
+                <select id="storyLangSelect" class="opt-select opt-lang" title="Subtitle Language">
+                  <option value="english" selected>English</option>
+                  <option value="hinglish">Hinglish</option>
+                  <option value="hindi">Hindi</option>
+                </select>
+                <input type="text" id="storyDurationInput" list="durationPresets" class="opt-dur" placeholder="Auto (≤1m)" title="Max video length: 1 min (60 sec). Example: 30 sec, 45 sec, 1 min" />
+                <datalist id="durationPresets">
+                  <option value="15 sec"></option>
+                  <option value="30 sec"></option>
+                  <option value="45 sec"></option>
+                  <option value="1 min"></option>
+                </datalist>
+                <input type="text" id="storyHandleInput" class="opt-handle" value="@zuppo.ai4" title="Watermark Handle" />
+              </div>
+            </div>
+            <div class="settings-dd-section">
+              <div class="style-tier-row" id="styleTierRow" role="group" aria-label="Character Style">
+                <span class="style-tier-lbl">Style</span>
+                <div class="style-tier-pills">
+                  <button type="button" class="tier-pill active" id="tierClassicBtn" data-tier="2d_classic" title="2D Classic Cartoon (Free • 5 downloads/day)">
+                    <span>2D Classic</span>
+                    <span class="tier-tag free-tag">FREE</span>
+                  </button>
+                  <button type="button" class="tier-pill" id="tierPremiumBtn" data-tier="premium" title="Premium Full-Body Characters (10 downloads/day)">
+                    <span>Premium</span>
+                    <span class="tier-tag pro-badge" id="tierProBadge">PRO</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="settings-dd-footer">
+              <button type="button" class="btn secondary sm" id="clearAiChatBtn" style="width:100%;">🗑 Clear Chat</button>
+            </div>
+          </div>
+        </div>
+
         <div class="user-menu-wrap">
           <button class="user-avatar-btn" id="userAvatarBtn" type="button" title="Profile, Guide &amp; Settings">
             <span id="userAvatar">M</span>
@@ -733,7 +804,7 @@
         </div>
       </nav>
 
-      <!-- LEFT PANEL: ROOMY SIDEBAR WITH TOP DROPDOWNS & UNIFIED SMART PROMPT COMPOSER -->
+      <!-- LEFT PANEL: CLEAN GEMINI CHAT & UNIFIED PROMPT COMPOSER -->
       <aside class="left-panel" id="leftPromptSidebar">
         <div class="sidebar-top-hdr">
           <div class="gemini-brand-hdr">
@@ -749,72 +820,7 @@
             </svg>
             <span>Gemini</span>
           </div>
-          <div class="sidebar-hdr-actions">
-            <select id="samplePromptSelect" class="mini-select mini-select-compact" title="Load a sample story">
-              <option value="">Samples</option>
-              <option value="woodcutter">Woodcutter</option>
-              <option value="teaStall">Tea Stall</option>
-              <option value="twoFriends">Two Friends</option>
-            </select>
-            <select id="historySelect" class="mini-select mini-select-compact" title="Previous videos">
-              <option value="">History (0)</option>
-            </select>
-            <button class="icon-btn sidebar-plus-btn" id="newAiChatBtn" type="button" title="New Chat">+</button>
-            <div class="settings-dd-wrap" id="composerSettingsWrap">
-              <button class="icon-btn sidebar-settings-btn" id="composerSettingsBtn" type="button" title="Video Settings (Mode, Ratio, Language, Duration, Handle, Style)">⚙</button>
-              <div class="composer-settings-dropdown hidden" id="composerSettingsDropdown">
-                <div class="settings-dd-section">
-                  <div class="detected-intent-row" id="detectedIntentRow">
-                    <span class="detected-intent-pill" id="detectedIntentBadge" title="Click to switch mode manually">Auto: New Story</span>
-                    <button type="button" class="detected-override-btn hidden" id="overrideNewModeBtn" title="Switch back to creating a brand-new video">New Video</button>
-                  </div>
-                </div>
-                <div class="settings-dd-section">
-                  <div class="settings-dd-lbl">Ratio • Language • Duration • Handle</div>
-                  <div class="composer-options">
-                    <select id="storyAspectSelect" class="opt-select opt-ratio" title="Video Aspect Ratio">
-                      <option value="9:16" selected>9:16</option>
-                      <option value="16:9">16:9</option>
-                      <option value="1:1">1:1</option>
-                      <option value="4:5">4:5</option>
-                    </select>
-                    <select id="storyLangSelect" class="opt-select opt-lang" title="Subtitle Language">
-                      <option value="english" selected>English</option>
-                      <option value="hinglish">Hinglish</option>
-                      <option value="hindi">Hindi</option>
-                    </select>
-                    <input type="text" id="storyDurationInput" list="durationPresets" class="opt-dur" placeholder="Auto (≤1m)" title="Max video length: 1 min (60 sec). Example: 30 sec, 45 sec, 1 min" />
-                    <datalist id="durationPresets">
-                      <option value="15 sec"></option>
-                      <option value="30 sec"></option>
-                      <option value="45 sec"></option>
-                      <option value="1 min"></option>
-                    </datalist>
-                    <input type="text" id="storyHandleInput" class="opt-handle" value="@zuppo.ai4" title="Watermark Handle" />
-                  </div>
-                </div>
-                <div class="settings-dd-section">
-                  <div class="style-tier-row" id="styleTierRow" role="group" aria-label="Character Style">
-                    <span class="style-tier-lbl">Style</span>
-                    <div class="style-tier-pills">
-                      <button type="button" class="tier-pill active" id="tierClassicBtn" data-tier="2d_classic" title="2D Classic Cartoon (Free • 5 downloads/day)">
-                        <span>2D Classic</span>
-                        <span class="tier-tag free-tag">FREE</span>
-                      </button>
-                      <button type="button" class="tier-pill" id="tierPremiumBtn" data-tier="premium" title="Premium Full-Body Characters (10 downloads/day)">
-                        <span>Premium</span>
-                        <span class="tier-tag pro-badge" id="tierProBadge">PRO</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                <div class="settings-dd-footer">
-                  <button type="button" class="btn secondary sm" id="clearAiChatBtn" style="width:100%;">🗑 Clear Chat</button>
-                </div>
-              </div>
-            </div>
-            <button class="icon-btn sidebar-close-btn" id="closePromptSidebarBtn" type="button" title="Hide Sidebar">✕</button>
-          </div>
+          <button class="icon-btn sidebar-plus-btn" id="newAiChatBtn" type="button" title="New Chat">+</button>
         </div>
 
         <div class="composer-shell" id="composerDropZone">
@@ -863,6 +869,7 @@
 
       <!-- RIGHT PANEL: LIVE VIDEO PREVIEW + EDITOR -->
       <main class="right-panel">
+        <button class="outer-sidebar-toggle-btn" id="closePromptSidebarBtn" type="button" title="Close AI Chat Sidebar">✕</button>
         <div class="export-bar hidden" id="exportBar">
           <span id="exportBarText">Encoding MP4...</span>
           <div class="export-track"><div class="export-fill" id="exportBarFill"></div></div>
@@ -910,6 +917,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261224_5"></script>
+  <script src="static/app.js?v=20261224_6"></script>
 </body>
 </html>
