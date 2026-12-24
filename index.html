@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261224_13" />
+  <link rel="stylesheet" href="static/style.css?v=20261224_14" />
 </head>
 <body>
   <!-- =====================================================================
@@ -12,23 +12,28 @@
        ===================================================================== -->
   <section class="home-auth-view" id="homeAuthView">
     <div class="home-split-shell">
-      <!-- LEFT 60%: LOGO + AUTO-SCROLLING MULTI-RATIO VIDEO PREVIEWS (NO TOOL UI) -->
+      <!-- LEFT 60%: SOLID LOGO HEADER + SCROLLING VIDEO PREVIEWS BELOW HEADER -->
       <div class="home-showcase-pane">
-        <div class="home-brand-left">
-          <div class="header-logo" aria-hidden="true">🎬</div>
-          <div class="header-brand-text">
-            <span class="header-title">Zuppo AI</span>
-            <span class="header-subtitle">Video Studio</span>
+        <div class="home-left-header">
+          <div class="home-brand-left">
+            <div class="header-logo" aria-hidden="true">🎬</div>
+            <div class="header-brand-text">
+              <span class="header-title">Zuppo AI</span>
+              <span class="header-subtitle">Video Studio</span>
+            </div>
           </div>
         </div>
 
-        <div class="home-video-collage" id="homeVideoCollage">
-          <div class="home-collage-col" id="homeCollageLeft"></div>
-          <div class="home-collage-col home-collage-col-alt" id="homeCollageRight"></div>
+        <div class="home-collage-viewport">
+          <div class="home-video-collage" id="homeVideoCollage">
+            <div class="home-collage-col" id="homeCollageLeft"></div>
+            <div class="home-collage-col" id="homeCollageRight"></div>
+            <div class="home-collage-col" id="homeCollageThird"></div>
+          </div>
+          <div class="home-fade-top" aria-hidden="true"></div>
+          <div class="home-fade-bottom" aria-hidden="true"></div>
+          <div class="home-fade-right" aria-hidden="true"></div>
         </div>
-        <div class="home-fade-top" aria-hidden="true"></div>
-        <div class="home-fade-bottom" aria-hidden="true"></div>
-        <div class="home-fade-right" aria-hidden="true"></div>
       </div>
 
       <!-- RIGHT 35%: SEAMLESS LOGIN AREA (SHIFTED HIGHER, GOOGLE + EMAIL/PASSWORD) -->
@@ -1022,6 +1027,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261224_13"></script>
+  <script src="static/app.js?v=20261224_14"></script>
 </body>
 </html>

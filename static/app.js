@@ -1576,7 +1576,7 @@
   function isSafeMediaUrl(rawUrl) {
     const s = String(rawUrl || '').trim();
     if (!s) return false;
-    if (s.startsWith('/api/public/social-thumb/')) return true;
+    if (s.startsWith('/api/public/social-thumb/') || s.startsWith('/static/showcase/')) return true;
     if (s.startsWith('data:image/svg+xml,')) return true;
     return isSafeExternalUrl(s);
   }
@@ -1783,6 +1783,7 @@
         </g>`;
     }
 
+    const escXml = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
       <defs>
         <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
@@ -1793,9 +1794,9 @@
       <rect width="640" height="360" fill="url(#g)"/>
       ${sceneSvg}
       <rect x="18" y="18" width="142" height="28" rx="14" fill="rgba(17,18,22,0.72)"/>
-      <text x="89" y="37" text-anchor="middle" fill="#fde68a" font-family="Inter,Segoe UI,sans-serif" font-size="13" font-weight="800">${badgeTxt}</text>
+      <text x="89" y="37" text-anchor="middle" fill="#fde68a" font-family="Inter,Segoe UI,sans-serif" font-size="13" font-weight="800">${escXml(badgeTxt)}</text>
       <rect x="0" y="294" width="640" height="66" fill="rgba(12,13,16,0.58)"/>
-      <text x="320" y="330" text-anchor="middle" fill="#ffffff" font-family="Inter,Segoe UI,sans-serif" font-size="19" font-weight="700">${titleTxt}</text>
+      <text x="320" y="330" text-anchor="middle" fill="#ffffff" font-family="Inter,Segoe UI,sans-serif" font-size="19" font-weight="700">${escXml(titleTxt)}</text>
     </svg>`;
     return `data:image/svg+xml,${encodeURIComponent(svg)}`;
   }
@@ -1812,90 +1813,26 @@
   }
 
   const BUILTIN_HOME_VIDEO_TYPES = [
-    {
-      id: 'demo_moral',
-      sceneKind: 'village',
-      category: 'Moral Story',
-      title: 'Woodcutter & Brave Fox Story',
-      duration: '0:45',
-      platform: 'youtube',
-      bg1: '#0ea5e9',
-      bg2: '#0f172a',
-      emoji: '🦊',
-      subtitleLine: 'Honesty and courage always shine brightest in the forest.',
-      thumb_url: makeDemoThumbSvg('#0284c7', '#0f172a', 'village', 'Woodcutter & Brave Fox Story', 'MORAL STORY'),
-      instagram_url: 'https://www.youtube.com/@zuppo.ai4'
-    },
-    {
-      id: 'demo_princess',
-      sceneKind: 'castle',
-      category: 'Kids Fairytale',
-      title: 'Princess & The Enchanted Castle',
-      duration: '0:52',
-      platform: 'youtube',
-      bg1: '#6d28d9',
-      bg2: '#1e1b4b',
-      emoji: '👸',
-      subtitleLine: 'In the glowing garden, kindness unlocked the magic crown.',
-      thumb_url: makeDemoThumbSvg('#5b21b6', '#1e1b4b', 'castle', 'Princess & Enchanted Castle', 'FAIRYTALE'),
-      instagram_url: 'https://www.youtube.com/@zuppo.ai4'
-    },
-    {
-      id: 'demo_panda',
-      sceneKind: 'panda',
-      category: 'Animal Comedy',
-      title: 'Sleepy Panda & Bamboo Feast',
-      duration: '0:38',
-      platform: 'instagram',
-      bg1: '#059669',
-      bg2: '#18181b',
-      emoji: '🐼',
-      subtitleLine: 'One clumsy panda, tall bamboos, and non-stop laughs!',
-      thumb_url: makeDemoThumbSvg('#047857', '#18181b', 'panda', 'Sleepy Panda & Bamboo Feast', '9:16 REEL'),
-      instagram_url: 'https://www.instagram.com/zuppo.ai4/'
-    },
-    {
-      id: 'demo_tea',
-      sceneKind: 'tea',
-      category: 'Comedy Story',
-      title: 'Two Friends & Village Tea Stall',
-      duration: '0:41',
-      platform: 'instagram',
-      bg1: '#c2410c',
-      bg2: '#1c1917',
-      emoji: '☕',
-      subtitleLine: 'Salt in the chai on opening day turned into pure comedy!',
-      thumb_url: makeDemoThumbSvg('#b45309', '#1c1917', 'tea', 'Village Tea Stall Comedy', 'COMEDY STORY'),
-      instagram_url: 'https://www.instagram.com/zuppo.ai4/'
-    },
-    {
-      id: 'demo_space',
-      sceneKind: 'space',
-      category: 'Kids Sci-Fi',
-      title: 'Rocket Rescue Across Galaxy',
-      duration: '0:50',
-      platform: 'youtube',
-      bg1: '#4338ca',
-      bg2: '#090d16',
-      emoji: '🚀',
-      subtitleLine: 'Blasting past ringed planets on a daring rescue quest!',
-      thumb_url: makeDemoThumbSvg('#3730a3', '#090d16', 'space', 'Rocket Rescue Across Galaxy', 'ANIMATED SCI-FI'),
-      instagram_url: 'https://www.youtube.com/@zuppo.ai4'
-    },
-    {
-      id: 'demo_adventure',
-      sceneKind: 'adventure',
-      category: 'Adventure Quest',
-      title: 'Island Mystery & Hidden Treasure',
-      duration: '0:58',
-      platform: 'youtube',
-      bg1: '#0369a1',
-      bg2: '#172554',
-      emoji: '🧭',
-      subtitleLine: 'Following the golden compass across sunny island waves.',
-      thumb_url: makeDemoThumbSvg('#0369a1', '#172554', 'adventure', 'Island Mystery & Treasure', 'ADVENTURE'),
-      instagram_url: 'https://www.youtube.com/@zuppo.ai4'
-    }
+    { id: 'zup_01', sceneKind: 'space', category: 'Gaming Reel', title: 'Gamer Level Max Story', platform: 'instagram', thumb_url: '/static/showcase/reel_01.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Level Max gaming comedy generated in Zuppo AI.' },
+    { id: 'zup_02', sceneKind: 'castle', category: 'Emotional', title: 'Jitna Bada — Heartbreak Story', platform: 'instagram', thumb_url: '/static/showcase/reel_02.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Relatable animated Hinglish story reel.' },
+    { id: 'zup_03', sceneKind: 'village', category: 'Sad Drama', title: 'Rain & Tears Short Story', platform: 'instagram', thumb_url: '/static/showcase/reel_03.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Rain atmosphere & expressive 2D characters.' },
+    { id: 'zup_04', sceneKind: 'panda', category: 'Animal Story', title: 'Ek Billi Thi — Cute Story', platform: 'instagram', thumb_url: '/static/showcase/reel_04.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Cute animal character story for Shorts & Reels.' },
+    { id: 'zup_05', sceneKind: 'village', category: 'Moral Story', title: 'Woodcutter & Forest Moral', platform: 'youtube', thumb_url: '/static/showcase/reel_05.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Lekin woh ped nahi kaat sakta — moral tale.' },
+    { id: 'zup_06', sceneKind: 'tea', category: 'Daily Life', title: 'Subah 5 Baje Routine', platform: 'youtube', thumb_url: '/static/showcase/reel_06.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Morning alarm & funny village routine.' },
+    { id: 'zup_07', sceneKind: 'tea', category: 'Comedy', title: 'Tailor & Cloth Shop', platform: 'instagram', thumb_url: '/static/showcase/reel_07.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Hilarious tailor shop cartoon reel.' },
+    { id: 'zup_08', sceneKind: 'village', category: 'Friends Reel', title: 'Doston Ki Park Baatein', platform: 'instagram', thumb_url: '/static/showcase/reel_08.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Two friends chatting on a park bench.' },
+    { id: 'zup_09', sceneKind: 'space', category: 'Action Fact', title: 'Steel Se Bhi Strong', platform: 'youtube', thumb_url: '/static/showcase/reel_09.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Spider web strength animated explainer.' },
+    { id: 'zup_10', sceneKind: 'village', category: 'Adventure', title: 'Fauji Aur Bandar Story', platform: 'youtube', thumb_url: '/static/showcase/reel_10.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Border camp adventure with clever monkey.' },
+    { id: 'zup_11', sceneKind: 'panda', category: 'Nature Story', title: 'Madhumakkhi Ki Kahani', platform: 'instagram', thumb_url: '/static/showcase/reel_11.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Honeybee animated story & facts.' },
+    { id: 'zup_12', sceneKind: 'tea', category: 'Office Comedy', title: 'Monday Student vs Employee', platform: 'instagram', thumb_url: '/static/showcase/reel_12.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Monday morning relatable cartoon reel.' },
+    { id: 'zup_13', sceneKind: 'space', category: 'Sci-Fi Lore', title: 'Doom = Villain Story', platform: 'youtube', thumb_url: '/static/showcase/reel_13.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Dark superhero explainer animation.' },
+    { id: 'zup_14', sceneKind: 'village', category: 'Fun Facts', title: 'How Chicken Evolved', platform: 'youtube', thumb_url: '/static/showcase/reel_14.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Animated farm & evolution story.' },
+    { id: 'zup_15', sceneKind: 'space', category: 'Superhero', title: 'Heroes Squad Lineup', platform: 'youtube', thumb_url: '/static/showcase/reel_15.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Multi-character superhero reel.' },
+    { id: 'zup_16', sceneKind: 'castle', category: 'Romantic', title: 'Moonlit Night Trio', platform: 'instagram', thumb_url: '/static/showcase/reel_16.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'City night story with expressive cast.' },
+    { id: 'zup_17', sceneKind: 'space', category: 'Creator Tip', title: 'YouTube Shorts Creator', platform: 'youtube', thumb_url: '/static/showcase/reel_17.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Viral Shorts creator journey story.' },
+    { id: 'zup_18', sceneKind: 'tea', category: 'Showdown', title: 'Sabziyan Cutting Contest', platform: 'instagram', thumb_url: '/static/showcase/reel_18.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Chef competition animated comedy.' },
+    { id: 'zup_19', sceneKind: 'castle', category: 'Mystery', title: 'Detective Dimag Mansion', platform: 'youtube', thumb_url: '/static/showcase/reel_19.jpg', instagram_url: 'https://www.youtube.com/@zuppo.ai4', subtitleLine: 'Detective clues outside a grand mansion.' },
+    { id: 'zup_20', sceneKind: 'castle', category: 'Horror Comedy', title: 'Bhoot Aur Dar Ki Raat', platform: 'instagram', thumb_url: '/static/showcase/reel_20.jpg', instagram_url: 'https://www.instagram.com/zuppo.ai4/', subtitleLine: 'Spooky night ghost comedy reel.' }
   ];
 
   let homeShowcaseIdx = 0;
@@ -1914,26 +1851,18 @@
   }
 
   function getHomeShowcasePool() {
-    const plat = showcaseState.platform || 'all';
-    const liveValid = (showcaseState.videos || [])
-      .filter(v => isSafeExternalUrl(v?.instagram_url))
-      .map((v, idx) => ({
+    const liveWithMedia = (showcaseState.videos || [])
+      .filter(v => {
+        if (!isSafeExternalUrl(v?.instagram_url)) return false;
+        const yt = String(v.platform || '').toLowerCase() === 'youtube' ? extractYouTubeId(v.instagram_url) : '';
+        return Boolean((v.thumb_url && isSafeMediaUrl(v.thumb_url)) || (v.preview_video_url && isSafeMediaUrl(v.preview_video_url)) || yt);
+      })
+      .map(v => ({
         ...v,
         category: v.category || (String(v.platform || '').toLowerCase() === 'instagram' ? 'Instagram Reel' : 'YouTube Short'),
-        subtitleLine: v.subtitleLine || `${v.title || 'AI Story Video'} • Watch full video on channel`
+        subtitleLine: v.subtitleLine || `${v.title || 'AI Story Video'} • Watch on channel`
       }));
-    const merged = [...liveValid];
-    for (const demo of BUILTIN_HOME_VIDEO_TYPES) {
-      if (merged.length >= 6) break;
-      merged.push(demo);
-    }
-    if (plat === 'youtube' || plat === 'instagram') {
-      const filtered = merged.filter(v => String(v.platform || '').toLowerCase() === plat);
-      if (filtered.length >= 4) return filtered;
-      const extras = BUILTIN_HOME_VIDEO_TYPES.filter(d => !filtered.some(x => x.id === d.id));
-      return [...filtered, ...extras].slice(0, 5);
-    }
-    return merged;
+    return [...liveWithMedia, ...BUILTIN_HOME_VIDEO_TYPES];
   }
 
   function startCollageCardAnimation(cardEl, vid) {
@@ -2097,22 +2026,28 @@
   let collageScrollState = {
     rafId: null,
     lastTs: 0,
-    leftY: 0,
-    rightY: 60
+    offsets: [0, 75, 35]
   };
 
   function startCollageScrollEngine() {
     if (collageScrollState.rafId) return;
     const collage = $('homeVideoCollage');
-    const leftCol = $('homeCollageLeft');
-    const rightCol = $('homeCollageRight');
-    if (!collage || !leftCol || !rightCol) return;
+    const cols = [$('homeCollageLeft'), $('homeCollageRight'), $('homeCollageThird')];
+    if (!collage || !cols[0] || !cols[1]) return;
 
     const wrapOffset = (val, halfH) => {
       if (!halfH || halfH <= 0) return 0;
       return ((val % halfH) + halfH) % halfH;
     };
 
+    const applyTransforms = () => {
+      cols.forEach((col, i) => {
+        if (!col) return;
+        col.style.transform = `translate3d(0, -${collageScrollState.offsets[i].toFixed(2)}px, 0)`;
+      });
+    };
+
+    const speeds = [24, 19, 28];
     const tick = now => {
       collageScrollState.rafId = requestAnimationFrame(tick);
       if ($('homeAuthView')?.classList.contains('hidden')) return;
@@ -2123,14 +2058,12 @@
       const dt = collageScrollState.lastTs ? Math.min(0.05, (now - collageScrollState.lastTs) / 1000) : 0.016;
       collageScrollState.lastTs = now;
 
-      const lHalf = leftCol.firstElementChild ? leftCol.firstElementChild.offsetHeight : 0;
-      const rHalf = rightCol.firstElementChild ? rightCol.firstElementChild.offsetHeight : 0;
-      // Continuous auto-scroll (never pauses on mouse hover)
-      collageScrollState.leftY = wrapOffset(collageScrollState.leftY + 26 * dt, lHalf);
-      collageScrollState.rightY = wrapOffset(collageScrollState.rightY + 20 * dt, rHalf);
-
-      leftCol.style.transform = `translate3d(0, -${collageScrollState.leftY.toFixed(2)}px, 0)`;
-      rightCol.style.transform = `translate3d(0, -${collageScrollState.rightY.toFixed(2)}px, 0)`;
+      cols.forEach((col, i) => {
+        if (!col || !col.firstElementChild) return;
+        const halfH = col.firstElementChild.offsetHeight;
+        collageScrollState.offsets[i] = wrapOffset(collageScrollState.offsets[i] + speeds[i] * dt, halfH);
+      });
+      applyTransforms();
     };
     collageScrollState.rafId = requestAnimationFrame(tick);
 
@@ -2138,12 +2071,12 @@
       collage.dataset.wheelBound = '1';
       collage.addEventListener('wheel', e => {
         e.preventDefault();
-        const lHalf = leftCol.firstElementChild ? leftCol.firstElementChild.offsetHeight : 0;
-        const rHalf = rightCol.firstElementChild ? rightCol.firstElementChild.offsetHeight : 0;
-        collageScrollState.leftY = wrapOffset(collageScrollState.leftY + e.deltaY * 0.75, lHalf);
-        collageScrollState.rightY = wrapOffset(collageScrollState.rightY + e.deltaY * 0.75, rHalf);
-        leftCol.style.transform = `translate3d(0, -${collageScrollState.leftY.toFixed(2)}px, 0)`;
-        rightCol.style.transform = `translate3d(0, -${collageScrollState.rightY.toFixed(2)}px, 0)`;
+        cols.forEach((col, i) => {
+          if (!col || !col.firstElementChild) return;
+          const halfH = col.firstElementChild.offsetHeight;
+          collageScrollState.offsets[i] = wrapOffset(collageScrollState.offsets[i] + e.deltaY * 0.78, halfH);
+        });
+        applyTransforms();
       }, { passive: false });
     }
   }
@@ -2151,27 +2084,32 @@
   function renderHomeShowcaseStage() {
     stopHomeDemoAnimation();
     $('homeVideoCollage')?.classList.remove('has-playing');
-    const leftCol = $('homeCollageLeft');
-    const rightCol = $('homeCollageRight');
-    if (!leftCol || !rightCol) return;
-    leftCol.innerHTML = '';
-    rightCol.innerHTML = '';
+    const c1 = $('homeCollageLeft');
+    const c2 = $('homeCollageRight');
+    const c3 = $('homeCollageThird');
+    if (!c1 || !c2) return;
+    c1.innerHTML = '';
+    c2.innerHTML = '';
+    if (c3) c3.innerHTML = '';
 
     const pool = getHomeShowcasePool();
-    const leftItems = [];
-    const rightItems = [];
-    pool.slice(0, 6).forEach((vid, i) => {
-      if (i === 1 || i === 3 || (i > 4 && i % 2 === 1)) rightItems.push(vid);
-      else leftItems.push(vid);
+    const colsData = [[], [], []];
+    pool.forEach((vid, idx) => {
+      colsData[idx % (c3 ? 3 : 2)].push(vid);
     });
-    if (!leftItems.length) leftItems.push(...BUILTIN_HOME_VIDEO_TYPES.slice(0, 3));
-    if (!rightItems.length) rightItems.push(...BUILTIN_HOME_VIDEO_TYPES.slice(3, 6));
 
-    const leftRatios = ['ratio-wide', 'ratio-wide', 'ratio-square'];
-    const rightRatios = ['ratio-wide', 'ratio-tall', 'ratio-wide'];
-    // Duplicate track groups so vertical auto-scroll & mouse-wheel loop seamlessly forever
-    leftCol.append(buildCollageTrack(leftItems, leftRatios), buildCollageTrack(leftItems, leftRatios));
-    rightCol.append(buildCollageTrack(rightItems, rightRatios), buildCollageTrack(rightItems, rightRatios));
+    const colRatios = [
+      ['ratio-tall', 'ratio-square', 'ratio-tall', 'ratio-wide'],
+      ['ratio-square', 'ratio-tall', 'ratio-wide', 'ratio-tall'],
+      ['ratio-tall', 'ratio-wide', 'ratio-tall', 'ratio-square']
+    ];
+    [c1, c2, c3].forEach((colEl, idx) => {
+      if (!colEl || !colsData[idx].length) return;
+      colEl.append(
+        buildCollageTrack(colsData[idx], colRatios[idx]),
+        buildCollageTrack(colsData[idx], colRatios[idx])
+      );
+    });
     startCollageScrollEngine();
   }
 
