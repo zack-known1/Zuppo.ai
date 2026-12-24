@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261224_10" />
+  <link rel="stylesheet" href="static/style.css?v=20261224_11" />
 </head>
 <body>
   <!-- =====================================================================
@@ -12,7 +12,9 @@
        ===================================================================== -->
   <section class="home-auth-view" id="homeAuthView">
     <div class="home-split-shell">
-      <!-- LEFT HALF: ZUPPO AI LOGO + HEADLINE + TOOL SHOWCASE MOCKUP (LOGIN PAGE ONLY) -->
+      <div class="home-cloud-veil" aria-hidden="true"></div>
+
+      <!-- LEFT 65%: LOGO + HEADLINE + MULTIPLE VIDEO PREVIEWS COLLAGE (NO TOOL UI) -->
       <div class="home-showcase-pane">
         <div class="home-brand-left">
           <div class="header-logo" aria-hidden="true">🎬</div>
@@ -24,97 +26,20 @@
 
         <h2 class="home-hero-headline">Great to meet you here.</h2>
 
-        <!-- ZUPPO AI TOOL SHOWCASE MOCKUP (SCROLLABLE 5 VIDEO TYPES + LIVE PLAYER + TIMELINE) -->
-        <div class="home-tool-mockup">
-          <div class="home-mock-rail" aria-hidden="true">
-            <div class="home-mock-rail-dot">🎬</div>
-            <div class="home-mock-rail-ico active">✨</div>
-            <div class="home-mock-rail-ico">🛠</div>
-            <div class="home-mock-rail-ico">🎯</div>
-            <div class="home-mock-rail-ico">👤</div>
-            <div class="home-mock-rail-ico">⚙</div>
-          </div>
-
-          <div class="home-mock-workspace">
-            <div class="home-mock-toprow">
-              <div class="home-mock-channels" id="homeShowcaseLinks"></div>
-              <div class="home-mock-export-pill">1080p / 4K Export ▾</div>
-            </div>
-
-            <div class="home-mock-stage-grid">
-              <!-- SCROLLABLE 5 VIDEO TYPES GALLERY -->
-              <div class="home-mock-gallery-col">
-                <div class="home-mock-gallery-hdr">
-                  <span>Story Videos</span>
-                  <button type="button" class="home-thumb-scroll-btn" id="homeThumbScrollNextBtn" title="Scroll more videos">›</button>
-                </div>
-                <div class="home-thumb-strip" id="homeShowcaseVideosGrid"></div>
-              </div>
-
-              <!-- LIVE WIDESCREEN PLAYABLE VIDEO PREVIEW -->
-              <div class="home-player-stage" id="homePlayerStage">
-                <div class="home-player-top-overlay">
-                  <div class="home-player-title-row">
-                    <span class="home-player-plat-ico" id="homePlayerPlatIco"></span>
-                    <span class="home-player-title" id="homePlayerTitle">Amazing Cartoon Story | Never Give Up!</span>
-                    <span class="home-player-verified" title="Official Zuppo AI Story">✓</span>
-                  </div>
-                  <div class="home-player-top-acts">
-                    <a class="home-player-top-link" id="homePlayerWatchLink" href="https://www.youtube.com/@zuppo.ai4" target="_blank" rel="noopener noreferrer" title="Watch on Channel">
-                      <span>Watch ↗</span>
-                    </a>
-                    <button type="button" class="home-player-top-link" id="homePlayerShareBtn" title="Copy channel link">Share</button>
-                  </div>
-                </div>
-
-                <div class="home-player-media" id="homePlayerMedia"></div>
-
-                <button type="button" class="home-player-arrow left" id="homeShowcasePrevBtn" title="Previous video">‹</button>
-                <button type="button" class="home-player-center-play" id="homePlayerPlayBtn" title="Play / Pause Preview">
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7 4 20 12 7 20 7 4"/></svg>
-                </button>
-                <button type="button" class="home-player-arrow right" id="homeShowcaseNextBtn" title="Next video">›</button>
-
-                <div class="home-player-controls">
-                  <div class="home-player-progress-track">
-                    <div class="home-player-progress-fill" id="homePlayerProgressFill"></div>
-                  </div>
-                  <div class="home-player-ctrl-row">
-                    <div class="home-player-ctrl-left">
-                      <button type="button" class="home-ctrl-ico" id="homePlayerBarPlayBtn" title="Play / Pause">▶</button>
-                      <span class="home-player-time" id="homePlayerTimeLbl">0:00 / 0:45</span>
-                      <span class="home-player-cat-pill" id="homePlayerCatPill">Moral Story</span>
-                    </div>
-                    <div class="home-player-ctrl-right">
-                      <span class="home-ctrl-badge">4K</span>
-                      <span class="home-ctrl-plat-lbl" id="homePlayerPlatText">YouTube</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- BOTTOM TIMELINE PREVIEW BAR -->
-            <div class="home-mock-timeline" aria-hidden="true">
-              <div class="home-mock-clips">
-                <div class="home-mock-clip is-active">01 • Intro Scene</div>
-                <div class="home-mock-clip">02 • Story Action</div>
-                <div class="home-mock-clip">03 • Climax &amp; Moral</div>
-              </div>
-              <div class="home-mock-wave"></div>
-            </div>
-          </div>
+        <div class="home-video-collage" id="homeVideoCollage">
+          <div class="home-collage-col" id="homeCollageLeft"></div>
+          <div class="home-collage-col" id="homeCollageRight"></div>
         </div>
       </div>
 
-      <!-- RIGHT HALF: CLEAN BLACK LOGIN OR SIGN UP PANE (NO FACEBOOK) -->
+      <!-- RIGHT 35%: SEAMLESS LOGIN AREA (SHIFTED HIGHER, GOOGLE + EMAIL/PASSWORD) -->
       <div class="home-login-pane">
         <div class="auth-hero-card">
           <h1>Login or Sign Up</h1>
 
           <div class="auth-err-box hidden" id="homeAuthError"></div>
 
-          <button class="google-signin-btn" id="googleLoginBtn">
+          <button class="google-signin-btn" id="googleLoginBtn" type="button">
             <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true">
               <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
               <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
@@ -126,9 +51,20 @@
 
           <div class="auth-or-divider"><span>OR</span></div>
 
-          <button type="button" class="auth-get-id-btn" id="openWaAccessIdBtn">
-            <span>Get Unique Access ID on WhatsApp</span>
-          </button>
+          <form class="auth-email-form" id="emailAuthForm">
+            <div class="auth-field-group">
+              <label for="loginEmailInput">Email Address</label>
+              <input type="email" id="loginEmailInput" autocomplete="email" placeholder="Enter your email address" required />
+            </div>
+            <div class="auth-field-group">
+              <label for="loginPasswordInput">Password</label>
+              <div class="auth-pw-wrap">
+                <input type="password" id="loginPasswordInput" autocomplete="current-password" placeholder="Enter your password" minlength="6" required />
+                <button type="button" class="auth-pw-eye" id="toggleLoginPwBtn" title="Show/Hide Password">👁</button>
+              </div>
+            </div>
+            <button type="submit" class="auth-get-id-btn" id="emailLoginSubmitBtn">Continue with Email</button>
+          </form>
 
           <div class="auth-legal-links">
             <span>By continuing, you agree to our</span>
@@ -136,6 +72,10 @@
             <span>and</span>
             <a href="/privacy">Privacy Policy</a>
           </div>
+
+          <button type="button" class="auth-wa-text-link" id="openWaAccessIdBtn">
+            Need a Unique Access ID? Chat on WhatsApp →
+          </button>
         </div>
       </div>
     </div>
@@ -1083,6 +1023,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261224_10"></script>
+  <script src="static/app.js?v=20261224_11"></script>
 </body>
 </html>

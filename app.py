@@ -509,7 +509,7 @@ def save_tokens_store(store: dict[str, Any]) -> None:
 
 
 def load_access_store() -> dict[str, Any]:
-    default = {"passes": {}, "email_to_code": {}, "verified_sessions": {}, "deleted_codes": [], "premium_codes": {}}
+    default = {"passes": {}, "email_to_code": {}, "email_accounts": {}, "verified_sessions": {}, "deleted_codes": [], "premium_codes": {}}
     with _STORE_LOCK:
         _ensure_remote_hydrated()
         for cand in (ACCESS_FILE, ACCESS_FILE.with_name(f"{ACCESS_FILE.name}.bak")):
@@ -520,6 +520,7 @@ def load_access_store() -> dict[str, Any]:
                 if isinstance(data, dict):
                     data.setdefault("passes", {})
                     data.setdefault("email_to_code", {})
+                    data.setdefault("email_accounts", {})
                     data.setdefault("verified_sessions", {})
                     data.setdefault("deleted_codes", [])
                     data.setdefault("premium_codes", {})
@@ -1837,6 +1838,69 @@ async def terms_of_service():
 </body>
 </html>"""
     )
+
+
+class EmailAuthReq(BaseModel):
+    email: str
+    password: str
+
+
+def _hash_password_pbkdf2(password: str, salt_hex: Optional[str] = None) -> tuple[str, str]:
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000).hex()
+    return salt.hex(), digest
+
+
+@app.post("/api/auth/email")
+async def api_email_auth(req: EmailAuthReq, request: Request, response: Response):
+    email = str(req.email or "").strip().lower()
+    pw = str(req.password or "")
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    if len(pw) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+
+    store = load_access_store()
+    accounts = store.setdefault("email_accounts", {})
+    existing = accounts.get(email)
+    if isinstance(existing, dict) and existing.get("salt") and existing.get("hash"):
+        _, check_hash = _hash_password_pbkdf2(pw, str(existing["salt"]))
+        if not hmac.compare_digest(check_hash, str(existing["hash"])):
+            raise HTTPException(status_code=401, detail="Invalid email or password.")
+        display_name = str(existing.get("name") or email.split("@")[0].replace(".", " ").title())
+        existing["last_login_at"] = datetime.now().isoformat(timespec="seconds")
+    else:
+        salt_hex, pw_hash = _hash_password_pbkdf2(pw)
+        display_name = email.split("@")[0].replace(".", " ").replace("_", " ").title() or "User"
+        accounts[email] = {
+            "email": email,
+            "name": display_name,
+            "salt": salt_hex,
+            "hash": pw_hash,
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+            "last_login_at": datetime.now().isoformat(timespec="seconds"),
+        }
+    save_access_store(store)
+
+    user = {
+        "sid": secrets.token_urlsafe(18),
+        "email": email,
+        "name": display_name,
+        "picture": "",
+        "auth_type": "email",
+        "iat": int(time.time()),
+    }
+    set_session_cookie(response, user, secure=is_https_request(request))
+    pass_rec = _resolve_user_pass_record(request, user)
+    verified = bool(pass_rec and not _is_pass_expired(pass_rec))
+    quota = _get_pass_quota_info(pass_rec) if verified else None
+    return {
+        "ok": True,
+        "authenticated": True,
+        "access_verified": verified,
+        "user": sanitize_public_user(user),
+        "quota": quota,
+    }
 
 
 @app.get("/api/auth/status")

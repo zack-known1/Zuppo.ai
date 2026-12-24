@@ -1805,212 +1805,171 @@
     return merged;
   }
 
-  function startHomeCanvasStory(vid) {
-    const mediaBox = $('homePlayerMedia');
+  function startCollageCardAnimation(cardEl, vid) {
+    const mediaBox = cardEl.querySelector('.home-collage-media');
     if (!mediaBox) return;
+
+    // Stop any other running collage animation
+    document.querySelectorAll('.home-collage-card.is-playing').forEach(el => {
+      if (el !== cardEl) el.classList.remove('is-playing');
+    });
     stopHomeDemoAnimation();
-    mediaBox.innerHTML = '';
-    const canvas = document.createElement('canvas');
-    canvas.width = 960;
-    canvas.height = 540;
-    mediaBox.appendChild(canvas);
-    const ctx = canvas.getContext('2d');
-    homePlayerPlaying = true;
-    homeDemoStartTs = performance.now();
-    if ($('homePlayerPlayBtn')) $('homePlayerPlayBtn').classList.add('is-playing');
-    if ($('homePlayerBarPlayBtn')) $('homePlayerBarPlayBtn').textContent = '⏸';
 
-    const bg1 = vid.bg1 || '#1e1b4b';
-    const bg2 = vid.bg2 || '#111216';
-    const emoji = vid.emoji || '🎬';
-    const sub = vid.subtitleLine || vid.title || 'AI Story Preview';
-    const durationSec = 18;
-
-    const step = now => {
-      if (!homePlayerPlaying || $('homeAuthView')?.classList.contains('hidden')) return;
-      const elapsed = ((now - homeDemoStartTs) / 1000) % durationSec;
-      const pct = (elapsed / durationSec) * 100;
-      if ($('homePlayerProgressFill')) $('homePlayerProgressFill').style.width = `${pct.toFixed(1)}%`;
-      const curS = Math.floor(elapsed);
-      if ($('homePlayerTimeLbl')) $('homePlayerTimeLbl').textContent = `0:${String(curS).padStart(2, '0')} / ${vid.duration || '0:45'}`;
-
-      const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-      grad.addColorStop(0, bg1);
-      grad.addColorStop(1, bg2);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      // Animated soft clouds / stars
-      for (let i = 0; i < 6; i++) {
-        const cx = ((i * 190 + elapsed * (22 + i * 5)) % (canvas.width + 140)) - 70;
-        const cy = 95 + (i % 3) * 65;
-        ctx.fillStyle = 'rgba(255,255,255,0.06)';
-        ctx.beginPath();
-        ctx.arc(cx, cy, 42 + (i % 3) * 18, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Ground
-      ctx.fillStyle = 'rgba(0,0,0,0.32)';
-      ctx.fillRect(0, 415, canvas.width, 125);
-
-      // Bouncing animated story character
-      const charX = 220 + Math.sin(elapsed * 1.4) * 55;
-      const charY = 275 + Math.abs(Math.sin(elapsed * 4.2)) * -24;
-      ctx.font = '148px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(emoji, charX, charY);
-
-      // Speech / story card
-      ctx.fillStyle = 'rgba(17, 18, 22, 0.78)';
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(410, 150, 470, 190, 20);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#c084fc';
-      ctx.font = '700 20px Inter, Segoe UI, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(String(vid.category || 'AI Story').toUpperCase(), 442, 195);
-
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '700 28px Inter, Segoe UI, sans-serif';
-      ctx.fillText(String(vid.title || '').slice(0, 30), 442, 240);
-
-      ctx.fillStyle = '#d4d4d8';
-      ctx.font = '500 20px Inter, Segoe UI, sans-serif';
-      ctx.fillText(String(sub).slice(0, 44), 442, 290);
-
-      // Bottom subtitle pill
-      ctx.fillStyle = 'rgba(0,0,0,0.75)';
-      ctx.beginPath();
-      ctx.roundRect(140, 435, 680, 46, 12);
-      ctx.fill();
-      ctx.fillStyle = '#fde68a';
-      ctx.font = '600 21px Inter, Segoe UI, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(sub, 480, 459);
-
-      homeCanvasRaf = requestAnimationFrame(step);
-    };
-    homeCanvasRaf = requestAnimationFrame(step);
-  }
-
-  function playCurrentHomeShowcaseVideo() {
-    const pool = getHomeShowcasePool();
-    if (!pool.length) return;
-    const vid = pool[homeShowcaseIdx % pool.length];
-    const mediaBox = $('homePlayerMedia');
-    if (!mediaBox) return;
-
-    if (homePlayerPlaying) {
+    if (cardEl.classList.contains('is-playing')) {
       renderHomeShowcaseStage();
       return;
     }
 
     const ytId = String(vid.platform || '').toLowerCase() === 'youtube' ? extractYouTubeId(vid.instagram_url) : '';
     if (vid.preview_video_url && isSafeMediaUrl(vid.preview_video_url)) {
-      stopHomeDemoAnimation();
       mediaBox.innerHTML = '';
       const vEl = document.createElement('video');
       vEl.src = vid.preview_video_url;
       vEl.autoplay = true;
+      vEl.loop = true;
+      vEl.muted = false;
       vEl.controls = true;
       vEl.playsInline = true;
+      vEl.onclick = ev => ev.stopPropagation();
       mediaBox.appendChild(vEl);
-      homePlayerPlaying = true;
-      if ($('homePlayerPlayBtn')) $('homePlayerPlayBtn').classList.add('is-playing');
-      if ($('homePlayerBarPlayBtn')) $('homePlayerBarPlayBtn').textContent = '⏸';
-    } else if (ytId) {
-      stopHomeDemoAnimation();
+      cardEl.classList.add('is-playing');
+      return;
+    }
+    if (ytId) {
       mediaBox.innerHTML = '';
       const ifr = document.createElement('iframe');
       ifr.src = `https://www.youtube.com/embed/${encodeURIComponent(ytId)}?autoplay=1&rel=0`;
       ifr.allow = 'autoplay; encrypted-media; picture-in-picture';
       ifr.allowFullscreen = true;
       mediaBox.appendChild(ifr);
-      homePlayerPlaying = true;
-      if ($('homePlayerPlayBtn')) $('homePlayerPlayBtn').classList.add('is-playing');
-      if ($('homePlayerBarPlayBtn')) $('homePlayerBarPlayBtn').textContent = '⏸';
-    } else {
-      startHomeCanvasStory(vid);
+      cardEl.classList.add('is-playing');
+      return;
     }
+
+    mediaBox.innerHTML = '';
+    const canvas = document.createElement('canvas');
+    const isTall = cardEl.classList.contains('ratio-tall');
+    canvas.width = isTall ? 450 : 640;
+    canvas.height = isTall ? 690 : 360;
+    mediaBox.appendChild(canvas);
+    const ctx = canvas.getContext('2d');
+    homePlayerPlaying = true;
+    homeDemoStartTs = performance.now();
+    cardEl.classList.add('is-playing');
+
+    const bg1 = vid.bg1 || '#1e1b4b';
+    const bg2 = vid.bg2 || '#111216';
+    const emoji = vid.emoji || '🎬';
+    const sub = vid.subtitleLine || vid.title || 'AI Story Preview';
+
+    const step = now => {
+      if (!homePlayerPlaying || !cardEl.classList.contains('is-playing') || $('homeAuthView')?.classList.contains('hidden')) return;
+      const elapsed = (now - homeDemoStartTs) / 1000;
+      const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+      grad.addColorStop(0, bg1);
+      grad.addColorStop(1, bg2);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      for (let i = 0; i < 4; i++) {
+        const cx = ((i * 180 + elapsed * (24 + i * 6)) % (canvas.width + 100)) - 50;
+        const cy = 60 + i * (isTall ? 95 : 55);
+        ctx.fillStyle = 'rgba(255,255,255,0.06)';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 38, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const bounceY = Math.abs(Math.sin(elapsed * 4.2)) * -18;
+      ctx.font = `${isTall ? 112 : 96}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(emoji, canvas.width * 0.5 + Math.sin(elapsed * 1.6) * 28, canvas.height * 0.44 + bounceY);
+
+      ctx.fillStyle = 'rgba(17,18,22,0.82)';
+      ctx.beginPath();
+      ctx.roundRect(24, canvas.height - 86, canvas.width - 48, 52, 10);
+      ctx.fill();
+      ctx.fillStyle = '#fde68a';
+      ctx.font = '600 16px Inter, Segoe UI, sans-serif';
+      ctx.fillText(sub.slice(0, isTall ? 34 : 52), canvas.width * 0.5, canvas.height - 60);
+
+      homeCanvasRaf = requestAnimationFrame(step);
+    };
+    homeCanvasRaf = requestAnimationFrame(step);
   }
 
-  function renderHomeShowcaseStage() {
-    stopHomeDemoAnimation();
-    const pool = getHomeShowcasePool();
-    const grid = $('homeShowcaseVideosGrid');
-    if (!pool.length) return;
-    if (homeShowcaseIdx >= pool.length) homeShowcaseIdx = 0;
-    if (homeShowcaseIdx < 0) homeShowcaseIdx = pool.length - 1;
-    const vid = pool[homeShowcaseIdx];
+  function buildCollageCard(vid, ratioClass) {
     const vPlat = String(vid.platform || 'youtube').toLowerCase();
     const ytId = vPlat === 'youtube' ? extractYouTubeId(vid.instagram_url) : '';
     const resolvedThumb = (vid.thumb_url && isSafeMediaUrl(vid.thumb_url))
       ? vid.thumb_url
       : (ytId ? `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg` : '');
 
-    if ($('homePlayerTitle')) $('homePlayerTitle').textContent = vid.title || 'Featured Story Video';
-    if ($('homePlayerPlatIco')) $('homePlayerPlatIco').innerHTML = getSocialBrandSvg(vPlat);
-    if ($('homePlayerPlatText')) $('homePlayerPlatText').textContent = vPlat === 'instagram' ? 'Instagram' : 'YouTube';
-    if ($('homePlayerTimeLbl')) $('homePlayerTimeLbl').textContent = `0:00 / ${vid.duration || '0:45'}`;
-    if ($('homePlayerCatPill')) $('homePlayerCatPill').textContent = vid.category || (vPlat === 'instagram' ? 'Reel' : 'Story');
-    if ($('homePlayerProgressFill')) $('homePlayerProgressFill').style.width = '16%';
-    if ($('homePlayerWatchLink')) {
-      $('homePlayerWatchLink').href = isSafeExternalUrl(vid.instagram_url) ? vid.instagram_url : 'https://www.youtube.com/@zuppo.ai4';
+    const card = document.createElement('div');
+    card.className = `home-collage-card ${ratioClass}`;
+    card.title = `${vid.title || 'Story Preview'} — Click to play`;
+
+    const media = document.createElement('div');
+    media.className = 'home-collage-media';
+    if (resolvedThumb) {
+      const img = document.createElement('img');
+      img.src = resolvedThumb;
+      img.alt = vid.title || 'Video preview';
+      img.referrerPolicy = 'no-referrer';
+      media.appendChild(img);
+    } else {
+      const bg = document.createElement('div');
+      bg.className = `showcase-vid-clean-bg ${vPlat === 'youtube' ? 'is-yt' : 'is-ig'}`;
+      media.appendChild(bg);
     }
 
-    const mediaBox = $('homePlayerMedia');
-    if (mediaBox) {
-      mediaBox.innerHTML = '';
-      if (resolvedThumb) {
-        const img = document.createElement('img');
-        img.src = resolvedThumb;
-        img.alt = vid.title || 'Video preview';
-        img.referrerPolicy = 'no-referrer';
-        mediaBox.appendChild(img);
+    const playBtn = document.createElement('div');
+    playBtn.className = 'home-collage-play';
+    playBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="7 4 20 12 7 20 7 4"/></svg>';
+
+    const overlay = document.createElement('div');
+    overlay.className = 'home-collage-overlay';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'home-collage-title';
+    titleEl.textContent = vid.title || 'AI Story Video';
+    const tagEl = document.createElement('div');
+    tagEl.className = 'home-collage-tag';
+    tagEl.textContent = vid.category || (ratioClass === 'ratio-tall' ? '9:16 Reel' : '16:9 Video');
+    overlay.append(titleEl, tagEl);
+
+    card.append(media, playBtn, overlay);
+    card.onclick = () => startCollageCardAnimation(card, vid);
+    return card;
+  }
+
+  function renderHomeShowcaseStage() {
+    stopHomeDemoAnimation();
+    const leftCol = $('homeCollageLeft');
+    const rightCol = $('homeCollageRight');
+    if (!leftCol || !rightCol) return;
+    leftCol.innerHTML = '';
+    rightCol.innerHTML = '';
+
+    const pool = getHomeShowcasePool();
+    // Staggered multi-ratio layout matching reference:
+    // Left column: wide, wide, square | Right column: wide, tall 9:16 Reel (+ any extra wide/tall)
+    const leftRatios = ['ratio-wide', 'ratio-wide', 'ratio-square'];
+    const rightRatios = ['ratio-wide', 'ratio-tall', 'ratio-wide'];
+    let lIdx = 0;
+    let rIdx = 0;
+    pool.slice(0, 6).forEach((vid, i) => {
+      const putRight = i === 1 || i === 3 || (i > 4 && i % 2 === 1);
+      if (putRight) {
+        const rc = rightRatios[rIdx % rightRatios.length];
+        rIdx++;
+        rightCol.appendChild(buildCollageCard(vid, rc));
       } else {
-        const cleanDiv = document.createElement('div');
-        cleanDiv.className = `showcase-vid-clean-bg ${vPlat === 'youtube' ? 'is-yt' : 'is-ig'}`;
-        mediaBox.appendChild(cleanDiv);
+        const lc = leftRatios[lIdx % leftRatios.length];
+        lIdx++;
+        leftCol.appendChild(buildCollageCard(vid, lc));
       }
-    }
-
-    if (grid) {
-      grid.innerHTML = '';
-      pool.forEach((item, idx) => {
-        const iPlat = String(item.platform || 'youtube').toLowerCase();
-        const iYt = iPlat === 'youtube' ? extractYouTubeId(item.instagram_url) : '';
-        const iThumb = (item.thumb_url && isSafeMediaUrl(item.thumb_url))
-          ? item.thumb_url
-          : (iYt ? `https://i.ytimg.com/vi/${iYt}/hqdefault.jpg` : '');
-
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `home-thumb-item${idx === homeShowcaseIdx ? ' active' : ''}`;
-        btn.title = `${item.category ? item.category + ': ' : ''}${item.title || 'Video'}`;
-        if (iThumb) {
-          const tImg = document.createElement('img');
-          tImg.src = iThumb;
-          tImg.alt = item.title || 'Thumbnail';
-          tImg.referrerPolicy = 'no-referrer';
-          btn.appendChild(tImg);
-        }
-        const lbl = document.createElement('div');
-        lbl.className = 'home-thumb-lbl';
-        lbl.textContent = item.category || item.title || 'Video';
-        btn.appendChild(lbl);
-        btn.onclick = () => {
-          homeShowcaseIdx = idx;
-          renderHomeShowcaseStage();
-        };
-        grid.appendChild(btn);
-      });
-    }
+    });
   }
 
   function renderShowcaseVideosLoop() {
@@ -2444,6 +2403,40 @@
     $('homeAuthError').classList.add('hidden');
     window.location.href = '/api/auth/google/login?redirect=1';
   };
+
+  if ($('toggleLoginPwBtn') && $('loginPasswordInput')) {
+    $('toggleLoginPwBtn').onclick = () => {
+      const inp = $('loginPasswordInput');
+      inp.type = inp.type === 'password' ? 'text' : 'password';
+    };
+  }
+
+  if ($('emailAuthForm')) {
+    $('emailAuthForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      const email = ($('loginEmailInput')?.value || '').trim();
+      const password = $('loginPasswordInput')?.value || '';
+      const errBox = $('homeAuthError');
+      const btn = $('emailLoginSubmitBtn');
+      if (errBox) errBox.classList.add('hidden');
+      if (btn) { btn.disabled = true; btn.textContent = 'Signing in...'; }
+      try {
+        await apiJson('/api/auth/email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password })
+        });
+        await checkAuthAndBoot();
+      } catch (err) {
+        if (errBox) {
+          errBox.textContent = err.message || 'Sign in failed.';
+          errBox.classList.remove('hidden');
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Continue with Email'; }
+      }
+    });
+  }
 
   $('logoutBtn').onclick = async () => {
     $('userDropdown').classList.add('hidden');
