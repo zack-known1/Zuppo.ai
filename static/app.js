@@ -2030,6 +2030,22 @@
         });
         applyTransforms();
       }, { passive: false });
+      let touchLastY = 0;
+      collage.addEventListener('touchstart', e => {
+        if (e.touches && e.touches[0]) touchLastY = e.touches[0].clientY;
+      }, { passive: true });
+      collage.addEventListener('touchmove', e => {
+        if (!e.touches || !e.touches[0]) return;
+        const curY = e.touches[0].clientY;
+        const dy = touchLastY - curY;
+        touchLastY = curY;
+        cols.forEach((col, i) => {
+          if (!col || !col.firstElementChild) return;
+          const halfH = col.firstElementChild.offsetHeight;
+          collageScrollState.offsets[i] = wrapOffset(collageScrollState.offsets[i] + dy * 1.05, halfH);
+        });
+        applyTransforms();
+      }, { passive: true });
     }
   }
 
@@ -2196,6 +2212,23 @@
   }
   if ($('openWaAccessIdBtn')) {
     $('openWaAccessIdBtn').onclick = () => $('waFloatChatBox')?.classList.remove('hidden');
+  }
+  if ($('mobileAuthCloseBtn')) {
+    $('mobileAuthCloseBtn').onclick = () => {
+      $('homeAuthView')?.classList.add('mobile-auth-dismissed');
+    };
+  }
+  if ($('mobileHomeLoginBtn')) {
+    $('mobileHomeLoginBtn').onclick = () => {
+      $('homeAuthView')?.classList.remove('mobile-auth-dismissed');
+    };
+  }
+  if ($('homeLoginPane')) {
+    $('homeLoginPane').addEventListener('click', e => {
+      if (e.target === $('homeLoginPane') && window.innerWidth <= 980) {
+        $('homeAuthView')?.classList.add('mobile-auth-dismissed');
+      }
+    });
   }
 
   function renderSocialShowcase(meta, links, featuredVideos = []) {
@@ -2379,7 +2412,7 @@
     state.accessVerified = false;
     state.isAdmin = false;
     hideAccessGate();
-    $('homeAuthView').classList.remove('hidden');
+    $('homeAuthView').classList.remove('hidden', 'mobile-auth-dismissed');
     $('studioView').classList.add('hidden');
   }
 
@@ -4477,6 +4510,7 @@
     const quickInp = $('waFloatQuickMsg');
     const sendBtn = $('loginWhatsappBtn');
     if (!widget || !chatBox || !toggleBtn) return;
+    if (window.innerWidth <= 980) chatBox.classList.add('hidden');
 
     const baseDefaultMsg = 'Hello Admin, I want to purchase a Zuppo AI Video Studio account (Unique ID / Premium Plan). Please share details.';
     function syncWaHref() {

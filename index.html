@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261224_16" />
+  <link rel="stylesheet" href="static/style.css?v=20261224_17" />
 </head>
 <body>
   <!-- =====================================================================
@@ -22,6 +22,7 @@
               <span class="header-subtitle">Video Studio</span>
             </div>
           </div>
+          <button type="button" class="mobile-home-login-btn" id="mobileHomeLoginBtn">Log in</button>
         </div>
 
         <div class="home-collage-viewport">
@@ -37,8 +38,11 @@
       </div>
 
       <!-- RIGHT 35%: SEAMLESS LOGIN AREA (SHIFTED HIGHER, GOOGLE + EMAIL/PASSWORD) -->
-      <div class="home-login-pane">
+      <div class="home-login-pane" id="homeLoginPane">
         <div class="auth-hero-card">
+          <button type="button" class="mobile-auth-close-btn" id="mobileAuthCloseBtn" title="Close" aria-label="Close login popup">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
           <h1>Login or Sign Up</h1>
 
           <div class="auth-err-box hidden" id="homeAuthError"></div>
@@ -1027,6 +1031,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261224_16"></script>
+  <script src="static/app.js?v=20261224_17"></script>
 </body>
 </html>
