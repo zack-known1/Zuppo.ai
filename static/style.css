@@ -50,34 +50,53 @@ html, body {
   height: 100%;
   background: #17181b;
   display: grid;
-  grid-template-columns: 65fr 35fr;
+  grid-template-columns: 60fr 40fr;
   align-items: stretch;
   overflow: hidden;
 }
 
-/* Subtle feathered mist ONLY at the 65/35 boundary so there is no hard line, keeping videos crisp */
-.home-cloud-veil {
-  position: fixed;
-  top: -8%;
-  bottom: -8%;
-  left: 61%;
-  width: 9%;
-  pointer-events: none;
-  z-index: 4;
-  background: radial-gradient(ellipse at 50% 50%, rgba(23, 24, 27, 0.72) 0%, rgba(23, 24, 27, 0.35) 55%, transparent 85%);
-  filter: blur(20px);
-}
-
 .home-showcase-pane {
   position: relative;
-  background: transparent;
+  background: #17181b;
   border: none;
-  padding: 0 18px 0 32px;
+  padding: 0 28px 0 32px;
   display: flex;
   flex-direction: column;
   height: 100%;
   min-width: 0;
   overflow: hidden;
+}
+
+.home-fade-top,
+.home-fade-bottom,
+.home-fade-right {
+  position: absolute;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.home-fade-top {
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 76px;
+  background: linear-gradient(180deg, #17181b 0%, rgba(23, 24, 27, 0.72) 48%, rgba(23, 24, 27, 0) 100%);
+}
+
+.home-fade-bottom {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 76px;
+  background: linear-gradient(0deg, #17181b 0%, rgba(23, 24, 27, 0.72) 48%, rgba(23, 24, 27, 0) 100%);
+}
+
+.home-fade-right {
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 110px;
+  background: linear-gradient(90deg, rgba(23, 24, 27, 0) 0%, rgba(23, 24, 27, 0.68) 52%, #17181b 100%);
 }
 
 .home-brand-left {
@@ -88,7 +107,7 @@ html, body {
   align-items: center;
   gap: 10px;
   z-index: 12;
-  background: rgba(23, 24, 27, 0.72);
+  background: rgba(23, 24, 27, 0.78);
   backdrop-filter: blur(10px);
   padding: 6px 12px 6px 6px;
   border-radius: 14px;
@@ -105,15 +124,7 @@ html, body {
   gap: 14px;
   align-items: start;
   overflow: hidden;
-  padding-right: 10px;
-  -webkit-mask-image:
-    linear-gradient(180deg, transparent 0%, #000 9%, #000 91%, transparent 100%),
-    linear-gradient(90deg, #000 0%, #000 92%, rgba(0, 0, 0, 0.45) 97%, transparent 100%);
-  -webkit-mask-composite: source-in;
-  mask-image:
-    linear-gradient(180deg, transparent 0%, #000 9%, #000 91%, transparent 100%),
-    linear-gradient(90deg, #000 0%, #000 92%, rgba(0, 0, 0, 0.45) 97%, transparent 100%);
-  mask-composite: intersect;
+  padding-right: 6px;
 }
 
 .home-collage-col {
@@ -121,22 +132,6 @@ html, body {
   flex-direction: column;
   min-width: 0;
   will-change: transform;
-  animation: collageScrollUp 34s linear infinite;
-}
-
-.home-collage-col-alt {
-  animation-duration: 42s;
-  animation-delay: -6s;
-}
-
-.home-video-collage:hover .home-collage-col,
-.home-video-collage.has-playing .home-collage-col {
-  animation-play-state: paused;
-}
-
-@keyframes collageScrollUp {
-  0% { transform: translateY(0); }
-  100% { transform: translateY(-50%); }
 }
 
 .home-collage-track-group {
@@ -151,15 +146,14 @@ html, body {
   width: 100%;
   border-radius: 14px;
   overflow: hidden;
-  background: #121316;
+  background: #141518;
   cursor: pointer;
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.48);
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+  transition: transform 0.18s ease;
 }
 
 .home-collage-card:hover {
-  transform: translateY(-2px) scale(1.01);
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
+  transform: scale(1.012);
 }
 
 .home-collage-card.ratio-wide {
@@ -260,9 +254,9 @@ html, body {
 
 .home-login-pane {
   position: relative;
-  z-index: 6;
-  background: transparent;
-  padding: 0 36px 5vh 16px;
+  z-index: 8;
+  background: #17181b;
+  padding: 0 38px 5vh 18px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -272,7 +266,7 @@ html, body {
 }
 
 .auth-hero-card {
-  width: min(350px, 100%);
+  width: min(360px, 100%);
   background: transparent;
   border: none;
   border-radius: 0;
@@ -453,7 +447,7 @@ html, body {
     height: auto;
     overflow: visible;
   }
-  .home-cloud-veil {
+  .home-fade-right {
     display: none;
   }
   .home-showcase-pane {
@@ -467,8 +461,6 @@ html, body {
   .home-video-collage {
     padding-right: 0;
     height: 360px;
-    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
-    mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
   }
   .home-login-pane {
     padding: 18px 20px 36px;

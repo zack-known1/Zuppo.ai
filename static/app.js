@@ -1681,96 +1681,210 @@
     return missingThumbCount > 0;
   }
 
-  function makeDemoThumbSvg(bg1, bg2, signText, badgeTxt, emojiChar) {
+  function makeDemoThumbSvg(bg1, bg2, sceneKind, titleTxt, badgeTxt) {
+    let sceneSvg = '';
+    if (sceneKind === 'village') {
+      sceneSvg = `
+        <path d="M0 245 Q180 210 360 242 T640 232 L640 360 L0 360 Z" fill="#15803d" opacity="0.72"/>
+        <path d="M0 278 Q220 250 420 282 T640 268 L640 360 L0 360 Z" fill="#065f46"/>
+        <path d="M235 280 Q320 315 265 360 L375 360 Q410 315 330 275 Z" fill="#38bdf8" opacity="0.82"/>
+        <g transform="translate(65,148)">
+          <rect x="0" y="34" width="96" height="66" rx="6" fill="#fef3c7"/>
+          <polygon points="-10,38 48,-6 106,38" fill="#ea580c"/>
+          <rect x="34" y="62" width="24" height="38" rx="3" fill="#78350f"/>
+        </g>
+        <g transform="translate(198,136)">
+          <circle cx="48" cy="48" r="24" fill="#f3c49a"/>
+          <path d="M25 46 Q48 14 72 46" fill="#1e1b18"/>
+          <circle cx="40" cy="48" r="3" fill="#111"/>
+          <circle cx="56" cy="48" r="3" fill="#111"/>
+          <path d="M41 58 Q48 64 55 58" stroke="#9a3412" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+          <rect x="26" y="72" width="44" height="62" rx="14" fill="#ef4444"/>
+          <line x1="66" y1="86" x2="104" y2="54" stroke="#92400e" stroke-width="6" stroke-linecap="round"/>
+          <polygon points="98,44 120,40 112,62" fill="#facc15"/>
+        </g>
+        <g transform="translate(390,154)">
+          <ellipse cx="48" cy="70" rx="30" ry="38" fill="#f97316"/>
+          <circle cx="48" cy="36" r="22" fill="#fb923c"/>
+          <polygon points="28,22 36,4 44,20" fill="#ea580c"/>
+          <polygon points="52,20 60,4 68,22" fill="#ea580c"/>
+          <circle cx="41" cy="34" r="3" fill="#111"/>
+          <circle cx="55" cy="34" r="3" fill="#111"/>
+        </g>`;
+    } else if (sceneKind === 'castle') {
+      sceneSvg = `
+        <circle cx="110" cy="74" r="2" fill="#fff"/><circle cx="185" cy="52" r="2.5" fill="#fde68a"/>
+        <circle cx="490" cy="68" r="2" fill="#fff"/><circle cx="560" cy="110" r="2" fill="#fde68a"/>
+        <path d="M0 282 Q240 245 640 278 L640 360 L0 360 Z" fill="#3b0764" opacity="0.8"/>
+        <g transform="translate(390,96)">
+          <rect x="18" y="60" width="130" height="120" fill="#4c1d95" rx="4"/>
+          <polygon points="10,62 42,10 74,62" fill="#db2777"/>
+          <polygon points="92,62 124,10 156,62" fill="#db2777"/>
+          <rect x="64" y="114" width="38" height="66" rx="18" fill="#1e1b4b"/>
+          <circle cx="83" cy="86" r="10" fill="#fde047"/>
+        </g>
+        <g transform="translate(175,134)">
+          <circle cx="48" cy="48" r="23" fill="#f7cfb0"/>
+          <path d="M24 54 Q48 12 72 54" fill="#92400e"/>
+          <polygon points="34,26 40,12 48,22 56,12 62,26" fill="#facc15"/>
+          <circle cx="40" cy="48" r="3" fill="#111"/><circle cx="56" cy="48" r="3" fill="#111"/>
+          <polygon points="22,140 74,140 62,74 34,74" fill="#ec4899"/>
+        </g>`;
+    } else if (sceneKind === 'panda') {
+      sceneSvg = `
+        <rect x="74" y="20" width="16" height="340" rx="6" fill="#16a34a"/>
+        <rect x="128" y="0" width="14" height="360" rx="6" fill="#15803d"/>
+        <rect x="515" y="10" width="18" height="350" rx="6" fill="#16a34a"/>
+        <path d="M0 284 Q300 245 640 282 L640 360 L0 360 Z" fill="#14532d"/>
+        <g transform="translate(230,118)">
+          <ellipse cx="90" cy="126" rx="54" ry="58" fill="#ffffff"/>
+          <ellipse cx="52" cy="134" rx="16" ry="30" fill="#18181b"/>
+          <ellipse cx="128" cy="134" rx="16" ry="30" fill="#18181b"/>
+          <circle cx="90" cy="64" r="46" fill="#ffffff"/>
+          <circle cx="56" cy="28" r="16" fill="#18181b"/>
+          <circle cx="124" cy="28" r="16" fill="#18181b"/>
+          <ellipse cx="73" cy="62" rx="12" ry="15" fill="#18181b"/>
+          <ellipse cx="107" cy="62" rx="12" ry="15" fill="#18181b"/>
+          <circle cx="74" cy="60" r="4" fill="#ffffff"/><circle cx="106" cy="60" r="4" fill="#ffffff"/>
+          <ellipse cx="90" cy="78" rx="8" ry="5" fill="#18181b"/>
+        </g>`;
+    } else if (sceneKind === 'tea') {
+      sceneSvg = `
+        <path d="M0 285 L640 285 L640 360 L0 360 Z" fill="#27272a"/>
+        <g transform="translate(150,92)">
+          <rect x="16" y="42" width="280" height="150" rx="8" fill="#451a03"/>
+          <polygon points="0,46 312,46 296,8 16,8" fill="#f59e0b"/>
+          <rect x="44" y="88" width="224" height="22" rx="4" fill="#fef3c7"/>
+          <text x="156" y="104" text-anchor="middle" fill="#b45309" font-family="Inter,sans-serif" font-size="14" font-weight="800">ZUPPO CHAI STALL</text>
+          <circle cx="105" cy="145" r="20" fill="#f3c49a"/>
+          <circle cx="205" cy="145" r="20" fill="#eab890"/>
+        </g>`;
+    } else if (sceneKind === 'space') {
+      sceneSvg = `
+        <circle cx="95" cy="80" r="2.5" fill="#fff"/><circle cx="220" cy="48" r="2" fill="#fde68a"/>
+        <circle cx="510" cy="70" r="34" fill="#8b5cf6" opacity="0.85"/>
+        <ellipse cx="510" cy="70" rx="64" ry="14" fill="none" stroke="#c4b5fd" stroke-width="4" transform="rotate(-18 510 70)"/>
+        <g transform="translate(260,82) rotate(14)">
+          <path d="M40 0 C65 36 65 96 40 130 C15 96 15 36 40 0 Z" fill="#f8fafc"/>
+          <path d="M40 0 C54 20 58 34 40 36 C22 34 26 20 40 0 Z" fill="#ef4444"/>
+          <circle cx="40" cy="64" r="14" fill="#38bdf8" stroke="#1e293b" stroke-width="4"/>
+          <polygon points="18,96 2,126 24,118" fill="#f97316"/>
+          <polygon points="62,96 78,126 56,118" fill="#f97316"/>
+          <polygon points="28,130 40,168 52,130" fill="#facc15"/>
+        </g>`;
+    } else {
+      sceneSvg = `
+        <path d="M0 245 Q180 215 360 250 T640 240 L640 360 L0 360 Z" fill="#0369a1" opacity="0.8"/>
+        <circle cx="500" cy="88" r="42" fill="#fde047" opacity="0.85"/>
+        <g transform="translate(215,134)">
+          <circle cx="48" cy="48" r="24" fill="#f5c79e"/>
+          <path d="M24 44 Q48 14 72 44" fill="#1e293b"/>
+          <rect x="26" y="74" width="44" height="58" rx="12" fill="#3b82f6"/>
+        </g>`;
+    }
+
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
       <defs>
         <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stop-color="${bg1}"/>
           <stop offset="100%" stop-color="${bg2}"/>
         </linearGradient>
-        <radialGradient id="sun" cx="82%" cy="20%" r="36%">
-          <stop offset="0%" stop-color="rgba(253,224,71,0.45)"/>
-          <stop offset="100%" stop-color="rgba(253,224,71,0)"/>
-        </radialGradient>
       </defs>
       <rect width="640" height="360" fill="url(#g)"/>
-      <rect width="640" height="360" fill="url(#sun)"/>
-      <path d="M0 280 Q160 230 320 272 T640 258 L640 360 L0 360 Z" fill="rgba(0,0,0,0.28)"/>
-      <path d="M0 310 Q210 275 430 305 T640 295 L640 360 L0 360 Z" fill="rgba(0,0,0,0.38)"/>
-      <circle cx="115" cy="92" r="46" fill="rgba(255,255,255,0.09)"/>
-      <rect x="315" y="78" width="275" height="162" rx="18" fill="rgba(17,18,22,0.72)" stroke="rgba(255,255,255,0.24)" stroke-width="2.5"/>
-      <text x="452" y="148" text-anchor="middle" fill="#fde68a" font-family="Inter,Segoe UI,sans-serif" font-size="30" font-weight="800">${signText}</text>
-      <text x="452" y="190" text-anchor="middle" fill="#f4f4f5" font-family="Inter,Segoe UI,sans-serif" font-size="16" font-weight="600">${badgeTxt}</text>
-      <text x="165" y="218" text-anchor="middle" font-size="136">${emojiChar}</text>
+      ${sceneSvg}
+      <rect x="18" y="18" width="142" height="28" rx="14" fill="rgba(17,18,22,0.72)"/>
+      <text x="89" y="37" text-anchor="middle" fill="#fde68a" font-family="Inter,Segoe UI,sans-serif" font-size="13" font-weight="800">${badgeTxt}</text>
+      <rect x="0" y="294" width="640" height="66" fill="rgba(12,13,16,0.58)"/>
+      <text x="320" y="330" text-anchor="middle" fill="#ffffff" font-family="Inter,Segoe UI,sans-serif" font-size="19" font-weight="700">${titleTxt}</text>
     </svg>`;
     return `data:image/svg+xml,${encodeURIComponent(svg)}`;
   }
 
   function makeSvgCardFallback(vid, isTall) {
+    const sc = vid.sceneKind || (String(vid.platform || '').toLowerCase() === 'instagram' ? 'panda' : 'village');
     return makeDemoThumbSvg(
       vid.bg1 || (String(vid.platform || '').toLowerCase() === 'instagram' ? '#701a75' : '#1e3a8a'),
       vid.bg2 || '#111216',
-      (vid.category || 'AI Story').slice(0, 14),
-      (vid.title || 'Zuppo AI Video').slice(0, isTall ? 18 : 26),
-      vid.emoji || '🎬'
+      sc,
+      (vid.title || 'Zuppo AI Story').slice(0, isTall ? 24 : 34),
+      (vid.category || 'AI Story').slice(0, 15)
     );
   }
 
   const BUILTIN_HOME_VIDEO_TYPES = [
     {
       id: 'demo_moral',
+      sceneKind: 'village',
       category: 'Moral Story',
-      title: 'Amazing Cartoon Story | Never Give Up!',
+      title: 'Woodcutter & Brave Fox Story',
       duration: '0:45',
       platform: 'youtube',
-      bg1: '#14532d',
+      bg1: '#0ea5e9',
       bg2: '#0f172a',
       emoji: '🦊',
       subtitleLine: 'Honesty and courage always shine brightest in the forest.',
-      thumb_url: makeDemoThumbSvg('#166534', '#0f172a', 'Never Give Up!', 'Moral Story • 2D/3D', '🦊'),
+      thumb_url: makeDemoThumbSvg('#0284c7', '#0f172a', 'village', 'Woodcutter & Brave Fox Story', 'MORAL STORY'),
       instagram_url: 'https://www.youtube.com/@zuppo.ai4'
     },
     {
       id: 'demo_princess',
+      sceneKind: 'castle',
       category: 'Kids Fairytale',
-      title: 'Princess & The Enchanted Garden',
+      title: 'Princess & The Enchanted Castle',
       duration: '0:52',
       platform: 'youtube',
-      bg1: '#581c87',
+      bg1: '#6d28d9',
       bg2: '#1e1b4b',
       emoji: '👸',
       subtitleLine: 'In the glowing garden, kindness unlocked the magic crown.',
-      thumb_url: makeDemoThumbSvg('#6b21a8', '#1e1b4b', 'Magic Kingdom', 'Fairytale • Kids Story', '👸'),
+      thumb_url: makeDemoThumbSvg('#5b21b6', '#1e1b4b', 'castle', 'Princess & Enchanted Castle', 'FAIRYTALE'),
       instagram_url: 'https://www.youtube.com/@zuppo.ai4'
     },
     {
       id: 'demo_panda',
+      sceneKind: 'panda',
       category: 'Animal Comedy',
-      title: 'Sleepy Panda & The Bamboo Feast',
+      title: 'Sleepy Panda & Bamboo Feast',
       duration: '0:38',
       platform: 'instagram',
-      bg1: '#065f46',
+      bg1: '#059669',
       bg2: '#18181b',
       emoji: '🐼',
-      subtitleLine: 'One clumsy panda, three tall bamboos, and non-stop laughs!',
-      thumb_url: makeDemoThumbSvg('#047857', '#18181b', 'Bamboo Feast', 'Animal Comedy • Reel', '🐼'),
+      subtitleLine: 'One clumsy panda, tall bamboos, and non-stop laughs!',
+      thumb_url: makeDemoThumbSvg('#047857', '#18181b', 'panda', 'Sleepy Panda & Bamboo Feast', '9:16 REEL'),
       instagram_url: 'https://www.instagram.com/zuppo.ai4/'
     },
     {
-      id: 'demo_kitten',
-      category: 'Funny Short',
-      title: 'Clever Kitten Outsmarts The Chef',
+      id: 'demo_tea',
+      sceneKind: 'tea',
+      category: 'Comedy Story',
+      title: 'Two Friends & Village Tea Stall',
       duration: '0:41',
       platform: 'instagram',
-      bg1: '#9a3412',
+      bg1: '#c2410c',
       bg2: '#1c1917',
-      emoji: '🐱',
-      subtitleLine: 'Who stole the warm milk? Catch the mischievous little kitten!',
-      thumb_url: makeDemoThumbSvg('#c2410c', '#18181b', 'Kitty Heist', 'Funny Short • 9:16', '🐱'),
+      emoji: '☕',
+      subtitleLine: 'Salt in the chai on opening day turned into pure comedy!',
+      thumb_url: makeDemoThumbSvg('#b45309', '#1c1917', 'tea', 'Village Tea Stall Comedy', 'COMEDY STORY'),
       instagram_url: 'https://www.instagram.com/zuppo.ai4/'
+    },
+    {
+      id: 'demo_space',
+      sceneKind: 'space',
+      category: 'Kids Sci-Fi',
+      title: 'Rocket Rescue Across Galaxy',
+      duration: '0:50',
+      platform: 'youtube',
+      bg1: '#4338ca',
+      bg2: '#090d16',
+      emoji: '🚀',
+      subtitleLine: 'Blasting past ringed planets on a daring rescue quest!',
+      thumb_url: makeDemoThumbSvg('#3730a3', '#090d16', 'space', 'Rocket Rescue Across Galaxy', 'ANIMATED SCI-FI'),
+      instagram_url: 'https://www.youtube.com/@zuppo.ai4'
     },
     {
       id: 'demo_adventure',
+      sceneKind: 'adventure',
       category: 'Adventure Quest',
       title: 'Island Mystery & Hidden Treasure',
       duration: '0:58',
@@ -1778,8 +1892,8 @@
       bg1: '#0369a1',
       bg2: '#172554',
       emoji: '🧭',
-      subtitleLine: 'Following the golden compass across the sunny island waves.',
-      thumb_url: makeDemoThumbSvg('#0284c7', '#172554', 'Island Quest', 'Adventure • 4K Ready', '🧭'),
+      subtitleLine: 'Following the golden compass across sunny island waves.',
+      thumb_url: makeDemoThumbSvg('#0369a1', '#172554', 'adventure', 'Island Mystery & Treasure', 'ADVENTURE'),
       instagram_url: 'https://www.youtube.com/@zuppo.ai4'
     }
   ];
@@ -1980,6 +2094,60 @@
     return grp;
   }
 
+  let collageScrollState = {
+    rafId: null,
+    lastTs: 0,
+    leftY: 0,
+    rightY: 60
+  };
+
+  function startCollageScrollEngine() {
+    if (collageScrollState.rafId) return;
+    const collage = $('homeVideoCollage');
+    const leftCol = $('homeCollageLeft');
+    const rightCol = $('homeCollageRight');
+    if (!collage || !leftCol || !rightCol) return;
+
+    const wrapOffset = (val, halfH) => {
+      if (!halfH || halfH <= 0) return 0;
+      return ((val % halfH) + halfH) % halfH;
+    };
+
+    const tick = now => {
+      collageScrollState.rafId = requestAnimationFrame(tick);
+      if ($('homeAuthView')?.classList.contains('hidden')) return;
+      if (collage.classList.contains('has-playing')) {
+        collageScrollState.lastTs = now;
+        return;
+      }
+      const dt = collageScrollState.lastTs ? Math.min(0.05, (now - collageScrollState.lastTs) / 1000) : 0.016;
+      collageScrollState.lastTs = now;
+
+      const lHalf = leftCol.firstElementChild ? leftCol.firstElementChild.offsetHeight : 0;
+      const rHalf = rightCol.firstElementChild ? rightCol.firstElementChild.offsetHeight : 0;
+      // Continuous auto-scroll (never pauses on mouse hover)
+      collageScrollState.leftY = wrapOffset(collageScrollState.leftY + 26 * dt, lHalf);
+      collageScrollState.rightY = wrapOffset(collageScrollState.rightY + 20 * dt, rHalf);
+
+      leftCol.style.transform = `translate3d(0, -${collageScrollState.leftY.toFixed(2)}px, 0)`;
+      rightCol.style.transform = `translate3d(0, -${collageScrollState.rightY.toFixed(2)}px, 0)`;
+    };
+    collageScrollState.rafId = requestAnimationFrame(tick);
+
+    if (!collage.dataset.wheelBound) {
+      collage.dataset.wheelBound = '1';
+      collage.addEventListener('wheel', e => {
+        e.preventDefault();
+        const lHalf = leftCol.firstElementChild ? leftCol.firstElementChild.offsetHeight : 0;
+        const rHalf = rightCol.firstElementChild ? rightCol.firstElementChild.offsetHeight : 0;
+        collageScrollState.leftY = wrapOffset(collageScrollState.leftY + e.deltaY * 0.75, lHalf);
+        collageScrollState.rightY = wrapOffset(collageScrollState.rightY + e.deltaY * 0.75, rHalf);
+        leftCol.style.transform = `translate3d(0, -${collageScrollState.leftY.toFixed(2)}px, 0)`;
+        rightCol.style.transform = `translate3d(0, -${collageScrollState.rightY.toFixed(2)}px, 0)`;
+      }, { passive: false });
+    }
+  }
+
   function renderHomeShowcaseStage() {
     stopHomeDemoAnimation();
     $('homeVideoCollage')?.classList.remove('has-playing');
@@ -1997,13 +2165,14 @@
       else leftItems.push(vid);
     });
     if (!leftItems.length) leftItems.push(...BUILTIN_HOME_VIDEO_TYPES.slice(0, 3));
-    if (!rightItems.length) rightItems.push(...BUILTIN_HOME_VIDEO_TYPES.slice(3, 5));
+    if (!rightItems.length) rightItems.push(...BUILTIN_HOME_VIDEO_TYPES.slice(3, 6));
 
     const leftRatios = ['ratio-wide', 'ratio-wide', 'ratio-square'];
     const rightRatios = ['ratio-wide', 'ratio-tall', 'ratio-wide'];
-    // Duplicate track groups so vertical auto-scroll loops seamlessly forever
+    // Duplicate track groups so vertical auto-scroll & mouse-wheel loop seamlessly forever
     leftCol.append(buildCollageTrack(leftItems, leftRatios), buildCollageTrack(leftItems, leftRatios));
     rightCol.append(buildCollageTrack(rightItems, rightRatios), buildCollageTrack(rightItems, rightRatios));
+    startCollageScrollEngine();
   }
 
   function renderShowcaseVideosLoop() {
