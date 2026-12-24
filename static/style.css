@@ -167,6 +167,15 @@ html, body {
   transform: scale(1.014);
 }
 
+.home-collage-card.is-static-preview {
+  cursor: default;
+}
+
+.home-collage-card.is-static-preview:hover .home-collage-play {
+  background: rgba(20, 21, 25, 0.72);
+  transform: translate(-50%, -50%);
+}
+
 .home-collage-card.ratio-wide {
   aspect-ratio: 16 / 9.8;
 }

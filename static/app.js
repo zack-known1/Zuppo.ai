@@ -1860,6 +1860,13 @@
     const mediaBox = cardEl.querySelector('.home-collage-media');
     if (!mediaBox) return;
 
+    const ytId = String(vid.platform || '').toLowerCase() === 'youtube' ? extractYouTubeId(vid.instagram_url) : '';
+    const hasVideo = Boolean((vid.preview_video_url && isSafeMediaUrl(vid.preview_video_url)) || ytId);
+    if (!hasVideo) {
+      // Static showcase preview image: do nothing on click so image never disappears or turns black
+      return;
+    }
+
     // Stop any other running collage animation
     document.querySelectorAll('.home-collage-card.is-playing').forEach(el => {
       if (el !== cardEl) el.classList.remove('is-playing');
@@ -1871,7 +1878,7 @@
       return;
     }
 
-    const ytId = String(vid.platform || '').toLowerCase() === 'youtube' ? extractYouTubeId(vid.instagram_url) : '';
+    $('homeVideoCollage')?.classList.add('has-playing');
     if (vid.preview_video_url && isSafeMediaUrl(vid.preview_video_url)) {
       mediaBox.innerHTML = '';
       const vEl = document.createElement('video');
@@ -1894,60 +1901,7 @@
       ifr.allowFullscreen = true;
       mediaBox.appendChild(ifr);
       cardEl.classList.add('is-playing');
-      return;
     }
-
-    mediaBox.innerHTML = '';
-    const canvas = document.createElement('canvas');
-    const isTall = cardEl.classList.contains('ratio-tall');
-    canvas.width = isTall ? 450 : 640;
-    canvas.height = isTall ? 690 : 360;
-    mediaBox.appendChild(canvas);
-    const ctx = canvas.getContext('2d');
-    homePlayerPlaying = true;
-    homeDemoStartTs = performance.now();
-    cardEl.classList.add('is-playing');
-
-    const bg1 = vid.bg1 || '#1e1b4b';
-    const bg2 = vid.bg2 || '#111216';
-    const emoji = vid.emoji || '🎬';
-    const sub = vid.subtitleLine || vid.title || 'AI Story Preview';
-
-    const step = now => {
-      if (!homePlayerPlaying || !cardEl.classList.contains('is-playing') || $('homeAuthView')?.classList.contains('hidden')) return;
-      const elapsed = (now - homeDemoStartTs) / 1000;
-      const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-      grad.addColorStop(0, bg1);
-      grad.addColorStop(1, bg2);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      for (let i = 0; i < 4; i++) {
-        const cx = ((i * 180 + elapsed * (24 + i * 6)) % (canvas.width + 100)) - 50;
-        const cy = 60 + i * (isTall ? 95 : 55);
-        ctx.fillStyle = 'rgba(255,255,255,0.06)';
-        ctx.beginPath();
-        ctx.arc(cx, cy, 38, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      const bounceY = Math.abs(Math.sin(elapsed * 4.2)) * -18;
-      ctx.font = `${isTall ? 112 : 96}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(emoji, canvas.width * 0.5 + Math.sin(elapsed * 1.6) * 28, canvas.height * 0.44 + bounceY);
-
-      ctx.fillStyle = 'rgba(17,18,22,0.82)';
-      ctx.beginPath();
-      ctx.roundRect(24, canvas.height - 86, canvas.width - 48, 52, 10);
-      ctx.fill();
-      ctx.fillStyle = '#fde68a';
-      ctx.font = '600 16px Inter, Segoe UI, sans-serif';
-      ctx.fillText(sub.slice(0, isTall ? 34 : 52), canvas.width * 0.5, canvas.height - 60);
-
-      homeCanvasRaf = requestAnimationFrame(step);
-    };
-    homeCanvasRaf = requestAnimationFrame(step);
   }
 
   function buildCollageCard(vid, ratioClass) {
@@ -1959,7 +1913,9 @@
 
     const card = document.createElement('div');
     card.className = `home-collage-card ${ratioClass}`;
-    card.title = `${vid.title || 'Story Preview'} — Click to play`;
+    const hasVideo = Boolean((vid.preview_video_url && isSafeMediaUrl(vid.preview_video_url)) || ytId);
+    if (!hasVideo) card.classList.add('is-static-preview');
+    card.title = vid.title || 'Story Preview';
 
     const media = document.createElement('div');
     media.className = 'home-collage-media';
@@ -1974,8 +1930,13 @@
       media.appendChild(vEl);
     } else {
       const img = document.createElement('img');
-      img.src = resolvedThumb || fallbackArt;
+      const bustedThumb = resolvedThumb && resolvedThumb.startsWith('/static/showcase/')
+        ? `${resolvedThumb}?v=20261224_16`
+        : resolvedThumb;
+      img.src = bustedThumb || fallbackArt;
       img.alt = vid.title || 'Video preview';
+      img.loading = 'eager';
+      img.decoding = 'async';
       img.referrerPolicy = 'no-referrer';
       img.onerror = () => {
         if (img.src !== fallbackArt) img.src = fallbackArt;
@@ -1999,7 +1960,7 @@
 
     card.append(media, playBtn, overlay);
     card.onclick = () => {
-      $('homeVideoCollage')?.classList.add('has-playing');
+      if (!hasVideo) return;
       startCollageCardAnimation(card, vid);
     };
     return card;
