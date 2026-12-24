@@ -67,6 +67,32 @@ from engine_builder import (
     verify_stage2_module_in_node,
 )
 
+def _load_local_dotenv() -> None:
+    env_path = Path(__file__).resolve().parent / ".env"
+    if not env_path.is_file():
+        return
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            k, v = line.split("=", 1)
+            key = k.strip()
+            if not key:
+                continue
+            val = v.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                val = val[1:-1]
+            os.environ.setdefault(key, val)
+    except Exception:
+        pass
+
+
+_load_local_dotenv()
+
+
 def _resolve_data_dir() -> Path:
     env_dir = (os.environ.get("STUDIO_DATA_DIR") or "").strip()
     if env_dir:
@@ -203,7 +229,35 @@ _STORE_LOCK = threading.RLock()
 _REMOTE_HYDRATED = False
 
 
+_REMOTE_SYNC_LOCK = threading.Lock()
+_REMOTE_LATEST_PAYLOADS: dict[str, str] = {}
+
+
+def _supabase_credentials() -> tuple[str, str, str]:
+    url = (os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
+    key = (
+        os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+        or os.environ.get("SUPABASE_SECRET_KEY")
+        or ""
+    ).strip()
+    table = (os.environ.get("SUPABASE_STORE_TABLE") or "studio_store").strip() or "studio_store"
+    return url, key, table
+
+
+def _supabase_headers(sb_key: str, extra: Optional[dict[str, str]] = None) -> dict[str, str]:
+    """Build PostgREST headers; opaque sb_secret_ keys must NOT be sent as Bearer JWTs."""
+    headers: dict[str, str] = {"apikey": sb_key}
+    if sb_key and not sb_key.startswith("sb_"):
+        headers["Authorization"] = f"Bearer {sb_key}"
+    if extra:
+        headers.update(extra)
+    return headers
+
+
 def _remote_cloud_provider() -> str:
+    sb_url, sb_key, _ = _supabase_credentials()
+    if sb_url and sb_key:
+        return "supabase"
     if os.environ.get("UPSTASH_REDIS_REST_URL") and os.environ.get("UPSTASH_REDIS_REST_TOKEN"):
         return "upstash"
     if os.environ.get("GITHUB_GIST_ID") and os.environ.get("GITHUB_TOKEN"):
@@ -216,7 +270,20 @@ def _remote_sync_get(key_name: str) -> Optional[dict[str, Any]]:
     if not prov:
         return None
     try:
-        if prov == "upstash":
+        if prov == "supabase":
+            sb_url, sb_key, sb_table = _supabase_credentials()
+            r = httpx.get(
+                f"{sb_url}/rest/v1/{urllib.parse.quote(sb_table, safe='')}",
+                params={"select": "data", "key": f"eq.{key_name}", "limit": "1"},
+                headers=_supabase_headers(sb_key, {"Accept": "application/json"}),
+                timeout=8.0,
+            )
+            if r.status_code == 200:
+                rows = r.json()
+                if isinstance(rows, list) and rows:
+                    parsed = rows[0].get("data")
+                    return parsed if isinstance(parsed, dict) else None
+        elif prov == "upstash":
             url = os.environ["UPSTASH_REDIS_REST_URL"].rstrip("/")
             tok = os.environ["UPSTASH_REDIS_REST_TOKEN"].strip()
             r = httpx.get(f"{url}/get/{urllib.parse.quote(key_name)}", headers={"Authorization": f"Bearer {tok}"}, timeout=8.0)
@@ -250,16 +317,37 @@ def _remote_sync_set(key_name: str, data: dict[str, Any]) -> None:
     if not prov:
         return
     raw = json.dumps(data, ensure_ascii=False)
+    with _REMOTE_SYNC_LOCK:
+        _REMOTE_LATEST_PAYLOADS[key_name] = raw
 
     def _worker():
+        with _REMOTE_SYNC_LOCK:
+            latest_raw = _REMOTE_LATEST_PAYLOADS.get(key_name, raw)
         try:
-            if prov == "upstash":
+            if prov == "supabase":
+                sb_url, sb_key, sb_table = _supabase_credentials()
+                latest_obj = json.loads(latest_raw)
+                httpx.post(
+                    f"{sb_url}/rest/v1/{urllib.parse.quote(sb_table, safe='')}",
+                    params={"on_conflict": "key"},
+                    headers=_supabase_headers(sb_key, {
+                        "Content-Type": "application/json",
+                        "Prefer": "resolution=merge-duplicates,return=minimal",
+                    }),
+                    json=[{
+                        "key": key_name,
+                        "data": latest_obj,
+                        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    }],
+                    timeout=8.0,
+                )
+            elif prov == "upstash":
                 url = os.environ["UPSTASH_REDIS_REST_URL"].rstrip("/")
                 tok = os.environ["UPSTASH_REDIS_REST_TOKEN"].strip()
                 httpx.post(
                     f"{url}/set/{urllib.parse.quote(key_name)}",
                     headers={"Authorization": f"Bearer {tok}"},
-                    content=raw.encode("utf-8"),
+                    content=latest_raw.encode("utf-8"),
                     timeout=8.0,
                 )
             elif prov == "gist":
@@ -268,7 +356,7 @@ def _remote_sync_set(key_name: str, data: dict[str, Any]) -> None:
                 httpx.patch(
                     f"https://api.github.com/gists/{gid}",
                     headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
-                    json={"files": {key_name: {"content": raw}}},
+                    json={"files": {key_name: {"content": latest_raw}}},
                     timeout=8.0,
                 )
         except Exception:
@@ -3129,6 +3217,12 @@ async def admin_page(request: Request):
               method: 'POST', headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ provider: pid, index: item.index })
             });
+            const lv = readAdminVault();
+            if (lv && lv.server_key_pools && Array.isArray(lv.server_key_pools[pid]) && item.index >= 0) {
+              lv.server_key_pools[pid].splice(item.index, 1);
+              if (!lv.server_key_pools[pid].length) delete lv.server_key_pools[pid];
+              writeAdminVault(lv);
+            }
             await loadAll();
           };
           acts.appendChild(rmBtn);
@@ -3254,6 +3348,22 @@ async def admin_page(request: Request):
       } catch {}
     }
 
+    function mergeServerPools(prevPools, srvPools) {
+      const merged = {};
+      const allPids = new Set([
+        ...Object.keys(prevPools && typeof prevPools === 'object' ? prevPools : {}),
+        ...Object.keys(srvPools && typeof srvPools === 'object' ? srvPools : {})
+      ]);
+      allPids.forEach(pid => {
+        const srvArr = Array.isArray(srvPools && srvPools[pid]) ? srvPools[pid] : [];
+        const prevArr = Array.isArray(prevPools && prevPools[pid]) ? prevPools[pid] : [];
+        const combined = [...srvArr];
+        prevArr.forEach(k => { if (k && !combined.includes(k)) combined.push(k); });
+        if (combined.length) merged[pid] = combined;
+      });
+      return merged;
+    }
+
     function syncVaultFromServer(data) {
       const prev = readAdminVault() || { passes: {}, email_to_code: {}, premium_codes: {}, server_key_pools: {}, key_pool_meta: {} };
       const srvPasses = data.passes || [];
@@ -3265,7 +3375,7 @@ async def admin_page(request: Request):
         passes: nextPasses,
         email_to_code: data.email_to_code || {},
         premium_codes: nextPcodes,
-        server_key_pools: data.raw_pools || prev.server_key_pools || {},
+        server_key_pools: mergeServerPools(prev.server_key_pools, data.raw_pools),
         key_pool_meta: data.key_pool_meta || prev.key_pool_meta || {},
         admin_links: Array.isArray(data.admin_links) ? data.admin_links : (prev.admin_links || []),
         deleted_admin_links: Array.isArray(data.deleted_admin_links) ? data.deleted_admin_links : (prev.deleted_admin_links || []),
@@ -3524,9 +3634,15 @@ async def admin_page(request: Request):
       const srvSocCount = (data.social_links || []).length;
 
       const localPassCount = localVault && localVault.passes ? Object.keys(localVault.passes).length : 0;
-      const localPoolCount = localVault && localVault.server_key_pools
-        ? Object.values(localVault.server_key_pools).reduce((a, arr) => a + (Array.isArray(arr) ? arr.length : 0), 0)
-        : 0;
+      const srvRawPools = data.raw_pools || {};
+      const hasMissingLocalPool = Boolean(
+        localVault && localVault.server_key_pools &&
+        Object.entries(localVault.server_key_pools).some(([pid, arr]) => {
+          const localArr = Array.isArray(arr) ? arr : [];
+          const srvArr = Array.isArray(srvRawPools[pid]) ? srvRawPools[pid] : [];
+          return localArr.some(k => k && !srvArr.includes(k));
+        })
+      );
       const localLinksCount = localVault && Array.isArray(localVault.admin_links) ? localVault.admin_links.length : 0;
       const localVidsCount = localVault && Array.isArray(localVault.featured_videos) ? localVault.featured_videos.length : 0;
       const localSocIds = new Set((localVault && Array.isArray(localVault.social_links) ? localVault.social_links : []).map(x => x && x.id).filter(Boolean));
@@ -3538,7 +3654,7 @@ async def admin_page(request: Request):
 
       if (!vaultAutoRestoredOnce && localVault && (
         (srvPassCount === 0 && localPassCount > 0) ||
-        (srvPoolCount === 0 && localPoolCount > 0) ||
+        hasMissingLocalPool ||
         (srvLinksCount === 0 && localLinksCount > 0) ||
         (srvVidsCount === 0 && localVidsCount > 0) ||
         hasMissingLocalSocial ||
@@ -3743,6 +3859,11 @@ async def admin_page(request: Request):
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ [pid]: '__CLEAR__' })
       });
+      const lv = readAdminVault();
+      if (lv && lv.server_key_pools && lv.server_key_pools[pid]) {
+        delete lv.server_key_pools[pid];
+        writeAdminVault(lv);
+      }
       await loadAll();
     };
 
