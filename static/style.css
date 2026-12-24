@@ -309,7 +309,7 @@ html, body {
   height: 52px;
   min-height: 52px;
   flex-shrink: 0;
-  background: #111215;
+  background: #17181b;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   padding: 0 16px;
   display: flex;
@@ -356,10 +356,10 @@ html, body {
 
 .header-subtitle {
   font-size: 11.5px;
-  font-weight: 600;
-  color: #94a3b8;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-weight: 500;
+  color: #d4d4d8;
+  background: #222429;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   padding: 2px 8px;
   border-radius: 99px;
   white-space: nowrap;
@@ -386,11 +386,11 @@ html, body {
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  border: 2px solid #e2e8f0;
-  box-shadow: 0 0 0 2px #111215, 0 0 0 3.5px rgba(148, 163, 184, 0.55);
-  background: linear-gradient(135deg, #5c6bc0, #4f46e5);
+  border: 2px solid #e4e4e7;
+  box-shadow: 0 0 0 2px #17181b, 0 0 0 3.5px rgba(255, 255, 255, 0.28);
+  background: #27282d;
   color: #fff;
-  font-weight: 700;
+  font-weight: 600;
   font-size: 14px;
   display: grid;
   place-items: center;
@@ -403,7 +403,7 @@ html, body {
 
 .user-avatar-btn:hover {
   transform: scale(1.05);
-  box-shadow: 0 0 0 2px #111215, 0 0 0 3.5px var(--accent);
+  box-shadow: 0 0 0 2px #17181b, 0 0 0 3.5px rgba(255, 255, 255, 0.55);
 }
 
 .user-avatar-btn img {
@@ -462,7 +462,7 @@ html, body {
   width: 66px;
   height: 100%;
   flex-shrink: 0;
-  background: #111215;
+  background: #17181b;
   border-right: 1px solid var(--border);
   padding: 10px 5px 14px;
   display: flex;
@@ -476,47 +476,66 @@ html, body {
 .rail-sep {
   width: 34px;
   height: 1px;
-  background: rgba(148, 163, 184, 0.16);
+  background: rgba(255, 255, 255, 0.09);
   margin: 2px 0;
 }
 
 .rail-shortcut-btn {
   width: 56px;
-  padding: 6px 3px;
+  padding: 7px 3px;
   border-radius: 10px;
   border: 1px solid transparent;
-  background: rgba(19, 25, 41, 0.72);
-  color: #94a3b8;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   cursor: pointer;
-  transition: all 0.14s ease;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .rail-shortcut-btn:hover {
-  border-color: rgba(56, 189, 248, 0.45);
-  color: #f8fafc;
-  background: #131c31;
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  background: #27282d;
 }
 
 .rail-shortcut-btn.active {
-  border-color: rgba(56, 189, 248, 0.65);
-  background: rgba(14, 116, 144, 0.25);
-  color: #38bdf8;
+  border-color: rgba(255, 255, 255, 0.22);
+  background: #2b2d33;
+  color: #ffffff;
 }
 
 .rail-shortcut-btn .rail-ico {
   font-size: 14px;
   line-height: 1;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+}
+
+.rail-shortcut-btn .rail-ico svg,
+.rail-btn svg,
+.sidebar-plus-btn svg,
+.plus-attach-btn svg,
+.composer-icon-btn svg,
+.composer-chat-btn svg,
+.outer-sidebar-toggle-btn svg,
+.actions-trigger-btn svg,
+.social-trigger-btn svg,
+.actions-popup-item svg,
+.run-arrow-btn svg {
+  display: block;
+  flex-shrink: 0;
 }
 
 .rail-shortcut-btn .rail-lbl {
   font-size: 9px;
-  font-weight: 800;
+  font-weight: 500;
   line-height: 1.1;
   text-align: center;
+  color: rgba(255, 255, 255, 0.82);
 }
 
 .detected-intent-row {
@@ -579,9 +598,9 @@ html, body {
   width: 34px;
   height: 34px;
   border-radius: 9px;
-  border: 1px solid var(--border);
-  background: #131929;
-  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #1e1f24;
+  color: #ffffff;
   font-size: 14px;
   display: grid;
   place-items: center;
@@ -591,21 +610,21 @@ html, body {
 }
 
 .rail-btn:hover {
-  border-color: var(--accent);
-  background: #1b243b;
+  border-color: rgba(255, 255, 255, 0.22);
+  background: #2b2d33;
 }
 
 .split-resizer {
   width: 5px;
   cursor: col-resize;
-  background: rgba(148, 163, 184, 0.12);
+  background: rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
   transition: background 0.15s ease;
 }
 
 .split-resizer:hover,
 .split-resizer.dragging {
-  background: var(--accent);
+  background: rgba(255, 255, 255, 0.26);
 }
 
 .split-resizer.hidden {
@@ -744,8 +763,8 @@ html, body {
 }
 
 .mini-select:hover {
-  background-color: #1b243b;
-  border-color: rgba(56, 189, 248, 0.58);
+  background-color: #2b2d33;
+  border-color: rgba(255, 255, 255, 0.24);
 }
 
 .mini-select:focus {
@@ -793,17 +812,18 @@ html, body {
   width: 28px;
   height: 28px;
   font-size: 17px;
-  font-weight: 500;
-  color: #d4d4d8;
+  font-weight: 400;
+  color: #ffffff;
   background: transparent;
   border: 1px solid transparent;
   border-radius: 8px;
   display: grid;
   place-items: center;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .sidebar-plus-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: #2b2d33;
   color: #ffffff;
 }
 
@@ -861,11 +881,11 @@ html, body {
   width: 30px;
   height: 30px;
   border-radius: 9px;
-  background: #1c1d21;
+  background: #1e1f24;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #d4d4d8;
+  color: #ffffff;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 500;
   cursor: pointer;
   display: grid;
   place-items: center;
@@ -874,7 +894,7 @@ html, body {
 }
 
 .outer-sidebar-toggle-btn:hover {
-  background: #27282d;
+  background: #2c2e35;
   border-color: rgba(255, 255, 255, 0.28);
   color: #ffffff;
 }
@@ -1280,13 +1300,13 @@ textarea#storyPromptInput:focus {
 
 .plus-attach-btn {
   appearance: none;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #ffffff;
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 400;
   line-height: 1;
   cursor: pointer;
@@ -1297,7 +1317,7 @@ textarea#storyPromptInput:focus {
 }
 
 .plus-attach-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: #2e3037;
   border-color: rgba(255, 255, 255, 0.22);
   color: #ffffff;
 }
@@ -1341,9 +1361,9 @@ textarea#storyPromptInput:focus {
 
 .composer-icon-btn {
   appearance: none;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #ffffff;
   width: 28px;
   height: 28px;
   border-radius: 50%;
@@ -1352,11 +1372,12 @@ textarea#storyPromptInput:focus {
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .composer-icon-btn:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: #2e3037;
+  border-color: rgba(255, 255, 255, 0.22);
   color: #ffffff;
 }
 
@@ -1416,7 +1437,7 @@ textarea#storyPromptInput:focus {
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.06);
-  color: #e4e4e7;
+  color: #ffffff;
   font-size: 13px;
   cursor: pointer;
   flex-shrink: 0;
@@ -1426,8 +1447,8 @@ textarea#storyPromptInput:focus {
 }
 
 .composer-chat-btn:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.28);
-  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.24);
+  background: #2e3037;
 }
 
 .composer-chat-btn:disabled {
@@ -1901,11 +1922,11 @@ input:focus, select:focus {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  background: #202126;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  color: #f8fafc;
+  background: #222429;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #ffffff;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   padding: 7px 14px;
   border-radius: 10px;
   cursor: pointer;
@@ -1913,8 +1934,8 @@ input:focus, select:focus {
 }
 
 .actions-trigger-btn:hover {
-  border-color: var(--accent);
-  background: #1b243b;
+  border-color: rgba(255, 255, 255, 0.24);
+  background: #2d2f36;
 }
 
 .actions-popup {
@@ -1922,9 +1943,9 @@ input:focus, select:focus {
   top: 42px;
   right: 0;
   width: 240px;
-  background: rgba(14, 19, 32, 0.98);
+  background: #1c1d22;
   backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 14px;
   padding: 8px;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
@@ -1967,8 +1988,8 @@ input:focus, select:focus {
 }
 
 .actions-popup-item:hover:not(:disabled) {
-  background: rgba(56, 189, 248, 0.14);
-  border-color: rgba(56, 189, 248, 0.45);
+  background: #2b2d34;
+  border-color: rgba(255, 255, 255, 0.2);
 }
 
 .actions-popup-item.accent-item:not(:disabled) {
@@ -2737,9 +2758,9 @@ iframe#previewFrame {
   width: 56px;
   padding: 5px 3px;
   border-radius: 10px;
-  border: 1px solid rgba(56, 189, 248, 0.22);
-  background: rgba(15, 23, 42, 0.86);
-  color: #cbd5e1;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #1e1f24;
+  color: #f4f4f5;
   text-decoration: none;
   display: flex;
   flex-direction: column;
@@ -2751,8 +2772,8 @@ iframe#previewFrame {
 }
 
 .rail-admin-link-btn:hover {
-  border-color: rgba(56, 189, 248, 0.65);
-  background: #17233c;
+  border-color: rgba(255, 255, 255, 0.22);
+  background: #2b2d33;
   color: #ffffff;
   transform: translateY(-1px);
 }
@@ -3594,22 +3615,22 @@ iframe#previewFrame {
 
 .social-trigger-btn {
   appearance: none;
-  background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(236, 72, 153, 0.18));
-  border: 1px solid rgba(245, 158, 11, 0.45);
-  color: #fde68a;
+  background: #222429;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #ffffff;
   font-size: 11.5px;
-  font-weight: 800;
-  padding: 6px 11px;
-  border-radius: 99px;
+  font-weight: 600;
+  padding: 7px 12px;
+  border-radius: 10px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   white-space: nowrap;
-  transition: transform 0.12s ease, filter 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .social-trigger-btn:hover {
-  transform: translateY(-1px);
-  filter: brightness(1.12);
+  background: #2d2f36;
+  border-color: rgba(255, 255, 255, 0.24);
 }

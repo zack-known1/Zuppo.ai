@@ -2216,7 +2216,9 @@
     sb.classList.toggle('collapsed', willCollapse);
     if (rz) rz.classList.toggle('hidden', willCollapse);
     if ($('closePromptSidebarBtn')) {
-      $('closePromptSidebarBtn').textContent = willCollapse ? '›' : '✕';
+      $('closePromptSidebarBtn').innerHTML = willCollapse
+        ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>'
+        : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
       $('closePromptSidebarBtn').title = willCollapse ? 'Open AI Chat Sidebar' : 'Close AI Chat Sidebar';
     }
     if (!willCollapse) {
@@ -3265,7 +3267,9 @@
     if (btn) {
       btn.disabled = false;
       btn.classList.toggle('is-stop', active);
-      btn.textContent = active ? '■' : '↑';
+      btn.innerHTML = active
+        ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>'
+        : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
       btn.title = active ? 'Stop generation' : 'Generate & Run Video (Ctrl+Enter)';
       btn.setAttribute('aria-label', active ? 'Stop generation' : 'Generate Video');
     }

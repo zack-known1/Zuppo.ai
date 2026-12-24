@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261221_3" />
+  <link rel="stylesheet" href="static/style.css?v=20261224_7" />
 </head>
 <body>
   <!-- =====================================================================
@@ -651,38 +651,40 @@
 
       <div class="right-actions-wrap" id="studioActionsWrap">
         <button class="social-trigger-btn" id="openSocialShowcaseBtn" type="button" title="Watch Sample Reels &amp; Visit Creator Socials">
-          <span>🌟 Creator Socials</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+          <span>Creator Socials</span>
         </button>
         <button class="actions-trigger-btn" id="studioActionsBtn" type="button" title="URL, Edit &amp; Download Options">
-          <span>⚡ Tools &amp; Download</span>
-          <span style="font-size:10px; opacity:0.8;">▾</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span>Tools &amp; Download</span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="opacity:0.85;"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
         <div class="actions-popup hidden" id="studioActionsPopup">
           <div class="actions-popup-hdr">Studio Tools &amp; Export</div>
           <button class="actions-popup-item" id="openUrlExtractorBtn" type="button">
-            <span>🔗</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
             <span>URL Extractor (YT / Reel)</span>
           </button>
           <div class="actions-popup-sep"></div>
           <button class="actions-popup-item" id="previewEditorBtn" type="button" disabled>
-            <span>✂</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
             <span>Edit Video Panel</span>
           </button>
           <button class="actions-popup-item accent-item" id="previewDownload1080Btn" type="button" disabled>
-            <span>⬇</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>Download 1080p MP4</span>
           </button>
           <button class="actions-popup-item green-item" id="previewDownload4kBtn" type="button" disabled>
-            <span>⬇</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>Download 4K MP4</span>
           </button>
           <div class="actions-popup-sep"></div>
           <button class="actions-popup-item" id="previewExportUserJsBtn" type="button" disabled>
-            <span>📄</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
             <span>Export Standalone .user.js</span>
           </button>
           <button class="actions-popup-item" id="openImportScriptBtn" type="button">
-            <span>📥</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             <span>Import Script (.user.js)</span>
           </button>
           <input type="file" id="importScriptFileInput" accept=".js,.user.js,text/javascript,application/javascript" style="display:none;" />
@@ -694,22 +696,32 @@
     <div class="studio-split">
       <!-- LEFT VERTICAL RAIL: SIDEBAR TOGGLES, MODE SHORTCUTS & ACCOUNT AVATAR -->
       <nav class="left-rail" aria-label="Studio Navigation">
-        <button class="rail-btn" id="togglePromptSidebarBtn" type="button" title="Toggle Prompt Sidebar">◧</button>
+        <button class="rail-btn" id="togglePromptSidebarBtn" type="button" title="Toggle Prompt Sidebar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+        </button>
         <div class="rail-sep"></div>
         <button class="rail-shortcut-btn active" id="railModeNewBtn" data-mode="new" type="button" title="Start a new story video">
-          <span class="rail-ico">✨</span>
+          <span class="rail-ico">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9L12 3z"/><path d="M19 3v4M21 5h-4"/></svg>
+          </span>
           <span class="rail-lbl">New Video</span>
         </button>
         <button class="rail-shortcut-btn" id="railModeEditBtn" data-mode="edit" type="button" title="Edit active video scenes, characters, or subtitles">
-          <span class="rail-ico">🛠</span>
+          <span class="rail-ico">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          </span>
           <span class="rail-lbl">Edit Current</span>
         </button>
         <button class="rail-shortcut-btn" id="railModeCloneBtn" data-mode="clone" type="button" title="Attach a reference video or screenshot to clone">
-          <span class="rail-ico">🎯</span>
+          <span class="rail-ico">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          </span>
           <span class="rail-lbl">Clone Video</span>
         </button>
         <button class="rail-shortcut-btn" id="openCharPickerBtn" type="button" title="Select characters or customize your cast">
-          <span class="rail-ico">👤</span>
+          <span class="rail-ico">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-3.3 3.6-6 8-6s8 2.7 8 6"/></svg>
+          </span>
           <span class="rail-lbl">Select Character</span>
         </button>
 
@@ -718,7 +730,9 @@
 
         <div class="settings-dd-wrap rail-settings-wrap" id="composerSettingsWrap">
           <button class="rail-shortcut-btn" id="composerSettingsBtn" type="button" title="Settings (Samples, History, Mode, Ratio, Language, Duration, Handle, Style)">
-            <span class="rail-ico">⚙</span>
+            <span class="rail-ico">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </span>
             <span class="rail-lbl">Settings</span>
           </button>
           <div class="composer-settings-dropdown hidden" id="composerSettingsDropdown">
@@ -820,7 +834,9 @@
             </svg>
             <span>Gemini</span>
           </div>
-          <button class="icon-btn sidebar-plus-btn" id="newAiChatBtn" type="button" title="New Chat">+</button>
+          <button class="icon-btn sidebar-plus-btn" id="newAiChatBtn" type="button" title="New Chat">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
         </div>
 
         <div class="composer-shell" id="composerDropZone">
@@ -841,9 +857,13 @@
 
             <!-- GEMINI/ANTIGRAVITY-STYLE BOTTOM BAR: + | 🎵 | ✦ MODEL ▾ | 💬 | ↑ -->
             <div class="composer-bottom-bar">
-              <button class="plus-attach-btn" id="attachRefMediaBtn" type="button" title="Attach reference video, image, or screenshot">+</button>
+              <button class="plus-attach-btn" id="attachRefMediaBtn" type="button" title="Attach reference video, image, or screenshot">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
               <input type="file" id="attachRefMediaInput" accept="image/*,video/*" multiple style="display:none;" />
-              <button class="composer-icon-btn" id="attachAudioBtn" type="button" title="Attach optional audio/voiceover">🎵</button>
+              <button class="composer-icon-btn" id="attachAudioBtn" type="button" title="Attach optional audio/voiceover">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              </button>
               <input type="file" id="attachAudioInput" accept="audio/*,video/*" style="display:none;" />
               <div class="model-picker-wrap">
                 <svg class="model-sparkle" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
@@ -858,8 +878,12 @@
                 </svg>
                 <select id="unifiedModelSelect" class="unified-model-select" title="Select AI Model"></select>
               </div>
-              <button class="composer-chat-btn" id="askAiChatBtn" type="button" title="Send Chat Message to AI (Enter)">💬</button>
-              <button class="run-arrow-btn" id="generateVideoBtn" title="Generate &amp; Run Video (Ctrl+Enter)">↑</button>
+              <button class="composer-chat-btn" id="askAiChatBtn" type="button" title="Send Chat Message to AI (Enter)">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              </button>
+              <button class="run-arrow-btn" id="generateVideoBtn" title="Generate &amp; Run Video (Ctrl+Enter)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+              </button>
             </div>
           </div>
         </div>
@@ -869,7 +893,9 @@
 
       <!-- RIGHT PANEL: LIVE VIDEO PREVIEW + EDITOR -->
       <main class="right-panel">
-        <button class="outer-sidebar-toggle-btn" id="closePromptSidebarBtn" type="button" title="Close AI Chat Sidebar">✕</button>
+        <button class="outer-sidebar-toggle-btn" id="closePromptSidebarBtn" type="button" title="Close AI Chat Sidebar">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
         <div class="export-bar hidden" id="exportBar">
           <span id="exportBarText">Encoding MP4...</span>
           <div class="export-track"><div class="export-fill" id="exportBarFill"></div></div>
@@ -917,6 +943,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261224_6"></script>
+  <script src="static/app.js?v=20261224_7"></script>
 </body>
 </html>
