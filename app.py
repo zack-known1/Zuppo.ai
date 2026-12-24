@@ -7949,42 +7949,52 @@ def _detect_generation_mode(
     if explicit in {"new", "edit", "clone"}:
         return explicit
 
-    combined_low = f"{prompt_txt or ''} {story_txt or ''}".lower()
+    clean_story = (story_txt or "").strip()
+    low_s = clean_story.lower()
+    low_p = (prompt_txt or "").strip().lower()
     has_ref = bool(reference_ids)
+    clone_basis = f"{low_p} {low_s}" if len(clean_story) < 40 else low_p
     clone_kw = (
         any(
-            k in combined_low
+            k in clone_basis
             for k in (
                 "clone this", "clone video", "clone kr", "clone kar",
-                "remake video", "match attached", "exact same video", "copy this video",
+                "remake video", "match attached", "copy this video", "exact same video",
                 "same to same", "same background", "same location", "same dialogue",
                 "same dialouge", "same animation", "same video", "sab same",
                 "copy krna", "copy karna", "same voice", "same scene",
             )
         )
-        or bool(re.search(r"\bclone\b", combined_low))
+        or bool(re.search(r"\bclone\b", clone_basis))
     )
     if has_ref or clone_kw:
         return "clone"
 
-    low_p = (prompt_txt or "").lower()
-
     if active_run_id:
+        new_kw = any(
+            k in low_p
+            for k in (
+                "new story", "new video", "brand new", "create a story",
+                "different story", "start over", "story banao", "kahani banao",
+                "story dedo", "kahani dedo",
+            )
+        )
+        if new_kw:
+            return "new"
+        # If user supplied story text (not starting with an edit verb), ALWAYS build a new video.
+        if clean_story and not re.match(r"^(fix|change|replace|swap|update|edit)\b", low_s):
+            return "new"
         edit_kw = any(
             k in low_p
             for k in (
                 "change scene", "in scene", "scene 1", "scene 2", "scene 3", "scene 4", "scene 5",
-                "scene 6", "scene 7", "scene 8", "clip ", "replace", "swap", "make it faster", "make it slower",
-                "speed up", "slow down", "add rain", "fix text", "change background", "subtitle", "yellow box",
-                "remove ", "give him", "give her", "put a ", "change character", "make him", "make her",
+                "scene 6", "scene 7", "scene 8", "clip ", "fix scene", "fix text",
+                "change background", "make it faster", "make it slower", "speed up", "slow down",
+                "add rain", "yellow box", "subtitle", "give him", "give her", "put a ",
+                "change character", "replace character", "swap character",
             )
         )
-        new_kw = any(k in low_p for k in ("new story", "new video", "brand new", "create a story", "different story", "start over"))
-        if new_kw:
-            return "new"
         if edit_kw:
-            return "edit"
-        if not (story_txt or "").strip() and len(low_p) > 0 and len(low_p) <= 180:
             return "edit"
     return "new"
 

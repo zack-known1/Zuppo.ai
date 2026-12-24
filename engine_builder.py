@@ -3901,9 +3901,12 @@ def generate_local_story_spec(
     inferred_dur = _extract_duration_hint_from_text(instr_clean) or _extract_duration_hint_from_text(raw_story)
     eff_target_dur = target_duration if target_duration is not None else inferred_dur
 
-    # If user didn't paste a story (or pasted a meta-request like "mujhe ek story dedo..."),
+    # If user didn't paste a story (or pasted a short meta-request like "mujhe ek story dedo..."),
     # compose an original story from instructions instead of echoing the instructions!
-    compose_mode = (len(raw_story) < 4) or _looks_like_meta_instruction(raw_story)
+    sentence_count = len([p for p in re.split(r"[.!?।]+\s+|\n+", raw_story) if len(p.strip()) >= 4])
+    compose_mode = (len(raw_story) < 4) or (
+        len(raw_story) < 140 and sentence_count <= 1 and _looks_like_meta_instruction(raw_story)
+    )
     composed_scenes: list[dict[str, Any]] = []
     composed_title = ""
     if compose_mode:
@@ -4266,6 +4269,10 @@ Do NOT behave like a rigid template filler. Think and work naturally like you do
 2. SECOND, THINK and plan the full video step by step inside ===PLAN_START=== ... ===PLAN_END===.
 3. THIRD, write the COMPLETE, rich, bug-free standalone JavaScript video engine module inside ===SCRIPT_START=== ... ===SCRIPT_END===.
 
+CRITICAL CURRENT-STORY ISOLATION:
+- Always build 100% original scenes, characters, locations, props, and dialogues strictly from the CURRENT Story/Instructions in this request.
+- NEVER copy names, plots, dialogue lines, or settings from any illustrative example below (such as Thakur Sahab, Detective Dimag, Mali, Dhobi, Chowkidar, golden watch, or Part 2 outro) unless they actually appear in the user's current story.
+
 Note: Both PLAN and SCRIPT are internal backend outputs. Users will ONLY see the rendered video preview. Never shorten, skip scenes, leave TODOs, or fall back to generic template rooms.
 
 =====================================================================
@@ -4412,8 +4419,8 @@ Strict Visual, Anatomy, Safe-Zone & Coding Quality Rules:
    - Secondary Clock / Label Zone: `y = 92..145` (keep clear of top banners & safe/vault box).
    - **NO SPEECH BUBBLES — SUBTITLES ONLY:** COMPLETELY FORBID floating speech bubbles (`drawSpeechBubble`, `drawTypedSpeechBubble`, white dialogue balloons/clouds over heads)! Do NOT define or call speech bubbles anywhere. Put ALL spoken lines, thoughts, and narration strictly inside `STORY.beats[]` (`subtitleEnabled = true` by default). Keep only compact non-dialogue location/time pills (`CAFE LOBBY`, `6:00 AM`) strictly clear of ceiling lamps and character heads!
    - **Lamp vs Banner Clearance:** Place hanging pendant lamp cords cleanly on the side margins (`x = 28..72`, `x = 288..332`) OR keep top header badges (`y = 36..82`) completely clear of lamps and heads!
-   - **Lineup / Multi-Avatar Zone:** Center circular suspect portraits (`1`, `2`, `3`) at **`y = 268..290`** with radius `36-40px` so top question banners like `"JHOOTH KAUN BOL RAHA HAI?"` at `y = 92..126` and `"KAUN?"` badge below are 100% clear & unclipped!
-   - **Outro Screen Composition:** Place `"JAWAB PART 2 MEIN!"` cleanly at top-center (`y = 130..185`), `"Follow @handle"` pill + animated cursor on LEFT (`x = 32..220`, `y = 345..385`), `"WARNA JAWAB CHHOOT JAYEGA!"` pill on LEFT (`x = 24..236`, `y = 415..452`), and the full-body Detective standing clear on the **RIGHT** (`x = 286`, `y = 466`) holding the magnifying glass without overlapping ANY text or bottom subtitles!
+   - **Lineup / Multi-Avatar Zone (ONLY if current story is a multi-suspect riddle):** Center circular suspect portraits (`1`, `2`, `3`) at **`y = 268..290`** with radius `36-40px` so top question banners (e.g. `"JHOOTH KAUN BOL RAHA HAI?"`) at `y = 92..126` and `"KAUN?"` badge below are 100% clear & unclipped!
+   - **Part-2 / Cliffhanger Outro Composition (ONLY if current story asks for a Part 2 / riddle CTA):** Place `"JAWAB PART 2 MEIN!"` cleanly at top-center (`y = 130..185`), `"Follow @handle"` pill + animated cursor on LEFT (`x = 32..220`, `y = 345..385`), `"WARNA JAWAB CHHOOT JAYEGA!"` pill on LEFT (`x = 24..236`, `y = 415..452`), and the story's host character standing clear on the **RIGHT** (`x = 286`, `y = 466`) without overlapping ANY text or bottom subtitles! For regular stories, render the story's actual ending/moral scene instead.
    - Main Visual Action Zone: `y = 110..468`, ground/feet baseline `y = 415..466`.
    - Subtitle Safe Zone: `y = 496..576` (dedicated band — NO scene pills, CTAs, or buttons allowed here, and do NOT render subtitle text inside SCENE_RENDERERS; studio renders STORY.beats cleanly here).
    - Watermark Safe Zone: top-right pill or subtle bottom watermark at `y = 606..626` with light readable contrast (`rgba(255, 255, 255, 0.74)` + dark stroke) — never invisible dark text!

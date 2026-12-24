@@ -36,6 +36,8 @@
     styleTier: '2d_classic',
     quota: null,
     activeRunId: null,
+    lastGeneratedStory: '',
+    lastGeneratedPrompt: '',
     lastCheckpointRunId: '',
     isGenerating: false,
     currentJobId: '',
@@ -136,16 +138,7 @@
   }
 
   function savePromptDraft() {
-    try {
-      localStorage.setItem('zuppo_prompt_draft', JSON.stringify({
-        story: $('storyTextInput')?.value || '',
-        prompt: $('storyPromptInput')?.value || '',
-        aspect: $('storyAspectSelect')?.value || '9:16',
-        lang: $('storyLangSelect')?.value || 'english',
-        dur: $('storyDurationInput')?.value || '',
-        handle: $('storyHandleInput')?.value || '@zuppo.ai4'
-      }));
-    } catch {}
+    try { localStorage.removeItem('zuppo_prompt_draft'); } catch {}
   }
 
   function autoResizeTextarea(ta, minH = 44, maxH = 150) {
@@ -162,18 +155,8 @@
   }
 
   function restorePromptDraft() {
-    try {
-      const raw = localStorage.getItem('zuppo_prompt_draft');
-      if (!raw) return;
-      const d = JSON.parse(raw);
-      if (d.story && $('storyTextInput') && !$('storyTextInput').value.trim()) $('storyTextInput').value = d.story;
-      if (d.prompt && $('storyPromptInput') && !$('storyPromptInput').value.trim()) $('storyPromptInput').value = d.prompt;
-      if (d.aspect && $('storyAspectSelect')) $('storyAspectSelect').value = d.aspect;
-      if (d.lang && $('storyLangSelect')) $('storyLangSelect').value = d.lang;
-      if (d.dur && $('storyDurationInput')) $('storyDurationInput').value = d.dur;
-      if (d.handle && $('storyHandleInput')) $('storyHandleInput').value = d.handle;
-      autoResizePrompt();
-    } catch {}
+    try { localStorage.removeItem('zuppo_prompt_draft'); } catch {}
+    autoResizePrompt();
   }
 
   if ($('promptStatusLog')) {
@@ -228,16 +211,18 @@
     const story = ($('storyTextInput')?.value || '').trim();
     const prompt = ($('storyPromptInput')?.value || '').trim();
     const lowP = prompt.toLowerCase();
-    const combinedLow = `${prompt} ${story}`.toLowerCase();
-    if (/\bclone\b|clone this|clone video|clone kr|clone kar|remake video|match attached|copy this video|exact same video|same to same|same background|same location|same dialogue|same dialouge|same animation|same video|sab same|copy krna|copy karna|same voice|same scene/.test(combinedLow)) {
+    const cloneBasis = (story.length < 40 ? `${prompt} ${story}` : prompt).toLowerCase();
+    if (/\bclone\b|clone this|clone video|clone kr|clone kar|remake video|match attached|copy this video|exact same video|same to same|same background|same location|same dialogue|same dialouge|same animation|same video|sab same|copy krna|copy karna|same voice|same scene/.test(cloneBasis)) {
       return 'clone';
     }
     if (state.hasActiveVideo && state.activeRunId) {
-      const hasNewStory = story.length >= 25 && !/^(fix|change|replace|swap|update|edit)\b/i.test(story);
-      const asksNew = /\b(new story|new video|brand new|create a story|different story|start over)\b/i.test(lowP);
-      if (hasNewStory || asksNew) return 'new';
-      const asksEdit = /\b(change scene|in scene|scene \d+|clip \d+|replace|swap|faster|slower|speed up|slow down|add rain|fix text|change background|subtitle|yellow box|remove|give him|give her|put a|change character)\b/i.test(lowP);
-      if (asksEdit || (!story && prompt.length > 0 && prompt.length <= 180)) return 'edit';
+      const asksNew = /\b(new story|new video|brand new|create a story|different story|start over|story banao|kahani banao|story dedo|kahani dedo)\b/i.test(lowP);
+      const storyChanged = Boolean(story && story !== state.lastGeneratedStory);
+      if (asksNew || storyChanged) return 'new';
+      const hasNewStory = story.length > 0 && !/^(fix|change|replace|swap|update|edit)\b/i.test(story);
+      if (hasNewStory && !state.lastGeneratedStory) return 'new';
+      const asksEdit = /\b(change scene|in scene|scene \d+|clip \d+|fix scene|fix text|change background|add rain|make it faster|make it slower|speed up|slow down|yellow box|subtitle|give him|give her|put a|change character|replace character|swap character)\b/i.test(lowP);
+      if (asksEdit && (!story || story === state.lastGeneratedStory)) return 'edit';
     }
     return 'new';
   }
@@ -282,8 +267,47 @@
     };
   }
 
+  function clearTransientComposerAttachments(resetChars = true) {
+    state.attachedMediaRefs.forEach(item => {
+      if (item && item.thumbUrl) {
+        try { URL.revokeObjectURL(item.thumbUrl); } catch {}
+      }
+    });
+    state.attachedMediaRefs = [];
+    renderRefMediaStrip();
+    state.attachedAudioFile = null;
+    if ($('attachAudioInput')) $('attachAudioInput').value = '';
+    if ($('attachAudioBtn')) {
+      $('attachAudioBtn').style.color = '';
+      $('attachAudioBtn').title = 'Attach optional audio/voiceover';
+    }
+    if (resetChars) {
+      state.selectedCharacters = [];
+      state.charAutoMatch = true;
+      renderSelectedCharacterChips();
+    }
+  }
+
   function setComposerMode(mode, focusTarget = true) {
     const eff = ['new', 'edit', 'clone', 'auto'].includes(mode) ? mode : 'auto';
+    if (eff === 'new') {
+      const curStory = ($('storyTextInput')?.value || '').trim();
+      const curPrompt = ($('storyPromptInput')?.value || '').trim();
+      if (
+        (curStory && curStory === state.lastGeneratedStory && (!curPrompt || curPrompt === state.lastGeneratedPrompt)) ||
+        (!curStory && curPrompt && curPrompt === state.lastGeneratedPrompt)
+      ) {
+        if ($('storyTextInput')) $('storyTextInput').value = '';
+        if ($('storyPromptInput')) $('storyPromptInput').value = '';
+        autoResizePrompt();
+      }
+      state.lastGeneratedStory = '';
+      state.lastGeneratedPrompt = '';
+      state.lastCheckpointRunId = '';
+      state.selectedClipUid = '';
+      state.playheadSec = 0;
+      clearTransientComposerAttachments(true);
+    }
     state.modeOverride = eff === 'auto' ? null : eff;
     updateDetectedIntentUI();
     checkConflictBadge();
@@ -352,7 +376,7 @@
   ['storyTextInput', 'storyPromptInput'].forEach(id => {
     if ($(id)) {
       $(id).addEventListener('input', () => {
-        if (!state.modeOverride || (id === 'storyTextInput' && $(id).value.trim().length >= 30)) {
+        if (id === 'storyTextInput' && state.modeOverride === 'edit' && $(id).value.trim() && $(id).value.trim() !== state.lastGeneratedStory) {
           state.modeOverride = null;
         }
         updateDetectedIntentUI();
@@ -360,7 +384,11 @@
       });
     }
   });
-  try { localStorage.removeItem('zuppo_project_history_v1'); } catch {}
+  try {
+    localStorage.removeItem('zuppo_project_history_v1');
+    localStorage.removeItem('zuppo_prompt_draft');
+    localStorage.removeItem('zuppo_pinned_chars_v1');
+  } catch {}
   updateHistoryButtonsUI();
 
   // =========================================================================
@@ -1661,10 +1689,12 @@
     state.onboardingShownThisSession = false;
     renderAdminRailLinks();
     state.activeRunId = null;
-    state.attachedMediaRefs = [];
+    state.hasActiveVideo = false;
+    state.lastGeneratedStory = '';
+    state.lastGeneratedPrompt = '';
+    clearTransientComposerAttachments(true);
     state.accessVerified = false;
     state.isAdmin = false;
-    renderRefMediaStrip();
     if ($('historySelect')) $('historySelect').innerHTML = '<option value="">History (0) ▾</option>';
     setPreviewToolbarEnabled(false);
     $('previewFrame').src = 'about:blank';
@@ -2619,24 +2649,13 @@
   const PINNED_CHARS_KEY = 'zuppo_pinned_chars_v1';
 
   function loadPinnedCharacters() {
-    try {
-      const raw = localStorage.getItem(PINNED_CHARS_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.selected)) {
-        state.selectedCharacters = parsed.selected;
-        state.charAutoMatch = parsed.selected.length ? false : (parsed.autoMatch !== false);
-      }
-    } catch {}
+    try { localStorage.removeItem(PINNED_CHARS_KEY); } catch {}
+    state.selectedCharacters = [];
+    state.charAutoMatch = true;
   }
 
   function savePinnedCharacters() {
-    try {
-      localStorage.setItem(PINNED_CHARS_KEY, JSON.stringify({
-        autoMatch: state.charAutoMatch,
-        selected: state.selectedCharacters
-      }));
-    } catch {}
+    try { localStorage.removeItem(PINNED_CHARS_KEY); } catch {}
   }
 
   function renderSelectedCharacterChips() {
@@ -3008,11 +3027,26 @@
 
   async function runGeneration(resumeRunId = null, resumePct = 80) {
     if (state.isGenerating) return;
-    const story = ($('storyTextInput')?.value || '').trim();
+    let story = ($('storyTextInput')?.value || '').trim();
     const prompt = ($('storyPromptInput')?.value || '').trim();
     const effMode = detectGenerationIntent();
     state.mode = effMode;
     state.lastCheckpointRunId = '';
+
+    if (
+      !resumeRunId &&
+      effMode === 'new' &&
+      state.hasActiveVideo &&
+      story &&
+      story === state.lastGeneratedStory &&
+      prompt &&
+      prompt !== state.lastGeneratedPrompt &&
+      /\b(new story|new video|brand new|create a story|different story|start over|story banao|kahani banao|story dedo|kahani dedo)\b/i.test(prompt)
+    ) {
+      story = '';
+      if ($('storyTextInput')) $('storyTextInput').value = '';
+      autoResizePrompt();
+    }
 
     if (!resumeRunId) {
       if (effMode === 'edit' && (!state.hasActiveVideo || !state.activeRunId)) {
@@ -3162,9 +3196,12 @@
         return;
       }
 
+      state.lastGeneratedStory = story;
+      state.lastGeneratedPrompt = prompt;
       if (effMode === 'new' || effMode === 'clone') {
         state.selectedClipUid = '';
         state.playheadSec = 0;
+        clearTransientComposerAttachments(true);
       }
       state.lastCheckpointRunId = '';
       state.modeOverride = null;
@@ -3317,7 +3354,8 @@
 
     const frame = $('previewFrame');
     frame.classList.remove('hidden');
-    frame.src = run.preview_url || `/preview/${run.run_id}`;
+    const basePreviewUrl = run.preview_url || `/preview/${encodeURIComponent(run.run_id)}`;
+    frame.src = `${basePreviewUrl}${basePreviewUrl.includes('?') ? '&' : '?'}_t=${Date.now()}`;
     setPreviewToolbarEnabled(true);
     if ($('historySelect')) $('historySelect').value = run.run_id;
   }
@@ -3536,6 +3574,8 @@
     if (txt) {
       if ($('storyTextInput')) $('storyTextInput').value = txt;
       else $('storyPromptInput').value = txt;
+      state.modeOverride = 'new';
+      updateDetectedIntentUI();
       savePromptDraft();
       autoResizePrompt();
       $('urlExtractorModal').classList.add('hidden');

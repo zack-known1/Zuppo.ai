@@ -4168,8 +4168,8 @@ __RENDER_SCENES_JS__
     try { renderCompositeFrame(previewCtx, initFmt.pW, initFmt.pH, 0, liveCue); } catch (e) {}
     if (window.__AUTO_AUDIO_URL__) {
         loadAudioFromUrl(window.__AUTO_AUDIO_URL__);
-    } else {
-        loadAudioFromIdb(STORY.id || 'default').then(cached => {
+    } else if (STORY.id) {
+        loadAudioFromIdb(STORY.id).then(cached => {
             if (cached && cached.bytes) {
                 ensureAudio();
                 audioCtx.decodeAudioData(cached.bytes.slice(0)).then(buf => {
