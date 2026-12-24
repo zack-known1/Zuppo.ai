@@ -736,20 +736,32 @@
       <!-- LEFT PANEL: ROOMY SIDEBAR WITH TOP DROPDOWNS & UNIFIED SMART PROMPT COMPOSER -->
       <aside class="left-panel" id="leftPromptSidebar">
         <div class="sidebar-top-hdr">
-          <div class="composer-dropdowns">
-            <select id="samplePromptSelect" class="mini-select" title="Load a sample story">
-              <option value="">Samples</option>
-              <option value="woodcutter">The Honest Woodcutter</option>
-              <option value="teaStall">The Roadside Tea Stall Comedy</option>
-              <option value="twoFriends">Two Friends and the Bear</option>
-            </select>
-            <select id="historySelect" class="mini-select" title="Previous videos">
-              <option value="">History (0)</option>
-            </select>
+          <div class="gemini-brand-hdr">
+            <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
+              <defs>
+                <linearGradient id="gemTopGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#38bdf8"/>
+                  <stop offset="55%" stop-color="#818cf8"/>
+                  <stop offset="100%" stop-color="#c084fc"/>
+                </linearGradient>
+              </defs>
+              <path fill="url(#gemTopGrad)" d="M12 2L14.6 9.4L22 12L14.6 14.6L12 22L9.4 14.6L2 12L9.4 9.4Z"/>
+            </svg>
+            <span>Gemini</span>
           </div>
           <div class="sidebar-hdr-actions">
+            <select id="samplePromptSelect" class="mini-select mini-select-compact" title="Load a sample story">
+              <option value="">Samples</option>
+              <option value="woodcutter">Woodcutter</option>
+              <option value="teaStall">Tea Stall</option>
+              <option value="twoFriends">Two Friends</option>
+            </select>
+            <select id="historySelect" class="mini-select mini-select-compact" title="Previous videos">
+              <option value="">History (0)</option>
+            </select>
+            <button class="icon-btn sidebar-plus-btn" id="newAiChatBtn" type="button" title="New Chat">+</button>
             <div class="settings-dd-wrap" id="composerSettingsWrap">
-              <button class="icon-btn sidebar-settings-btn" id="composerSettingsBtn" type="button" title="Video Settings (Mode, Ratio, Language, Duration, Handle, Style)">⚙ ▾</button>
+              <button class="icon-btn sidebar-settings-btn" id="composerSettingsBtn" type="button" title="Video Settings (Mode, Ratio, Language, Duration, Handle, Style)">⚙</button>
               <div class="composer-settings-dropdown hidden" id="composerSettingsDropdown">
                 <div class="settings-dd-section">
                   <div class="detected-intent-row" id="detectedIntentRow">
@@ -812,35 +824,37 @@
           <!-- ATTACHED REFERENCE VIDEOS / IMAGES / SCREENSHOTS -->
           <div class="ref-media-strip hidden" id="refMediaStrip"></div>
 
-          <div class="composer-field-block composer-instr-block">
-            <textarea
-              id="storyPromptInput"
-              rows="2"
-              placeholder="Write your story, instructions, scene edits, or chat with AI like Gemini..."
-            ></textarea>
-          </div>
-
-          <!-- GEMINI/CHATGPT-STYLE BOTTOM BAR: + | ✦ MODEL | AUDIO | 💬 ASK | BLUE → -->
-          <div class="composer-bottom-bar">
-            <button class="plus-attach-btn" id="attachRefMediaBtn" type="button" title="Attach reference video, image, or screenshot">+</button>
-            <input type="file" id="attachRefMediaInput" accept="image/*,video/*" multiple style="display:none;" />
-            <div class="model-picker-wrap">
-              <svg class="model-sparkle" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
-                <defs>
-                  <linearGradient id="agSparkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stop-color="#38bdf8"/>
-                    <stop offset="50%" stop-color="#818cf8"/>
-                    <stop offset="100%" stop-color="#f472b6"/>
-                  </linearGradient>
-                </defs>
-                <path fill="url(#agSparkGrad)" d="M12 2L14.6 9.4L22 12L14.6 14.6L12 22L9.4 14.6L2 12L9.4 9.4Z"/>
-              </svg>
-              <select id="unifiedModelSelect" class="unified-model-select" title="Select AI Model"></select>
+          <div class="composer-input-card">
+            <div class="composer-field-block composer-instr-block">
+              <textarea
+                id="storyPromptInput"
+                rows="2"
+                placeholder="Ask anything, paste your story, or request changes"
+              ></textarea>
             </div>
-            <button class="composer-icon-btn" id="attachAudioBtn" type="button" title="Attach optional audio/voiceover">🎵</button>
-            <input type="file" id="attachAudioInput" accept="audio/*,video/*" style="display:none;" />
-            <button class="composer-chat-btn" id="askAiChatBtn" type="button" title="Talk to AI Director (Enter)">💬 Ask</button>
-            <button class="run-arrow-btn" id="generateVideoBtn" title="Generate &amp; Run Video (Ctrl+Enter)">→</button>
+
+            <!-- GEMINI/ANTIGRAVITY-STYLE BOTTOM BAR: + | 🎵 | ✦ MODEL ▾ | 💬 | ↑ -->
+            <div class="composer-bottom-bar">
+              <button class="plus-attach-btn" id="attachRefMediaBtn" type="button" title="Attach reference video, image, or screenshot">+</button>
+              <input type="file" id="attachRefMediaInput" accept="image/*,video/*" multiple style="display:none;" />
+              <button class="composer-icon-btn" id="attachAudioBtn" type="button" title="Attach optional audio/voiceover">🎵</button>
+              <input type="file" id="attachAudioInput" accept="audio/*,video/*" style="display:none;" />
+              <div class="model-picker-wrap">
+                <svg class="model-sparkle" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="agSparkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stop-color="#38bdf8"/>
+                      <stop offset="50%" stop-color="#818cf8"/>
+                      <stop offset="100%" stop-color="#f472b6"/>
+                    </linearGradient>
+                  </defs>
+                  <path fill="url(#agSparkGrad)" d="M12 2L14.6 9.4L22 12L14.6 14.6L12 22L9.4 14.6L2 12L9.4 9.4Z"/>
+                </svg>
+                <select id="unifiedModelSelect" class="unified-model-select" title="Select AI Model"></select>
+              </div>
+              <button class="composer-chat-btn" id="askAiChatBtn" type="button" title="Send Chat Message to AI (Enter)">💬</button>
+              <button class="run-arrow-btn" id="generateVideoBtn" title="Generate &amp; Run Video (Ctrl+Enter)">↑</button>
+            </div>
           </div>
         </div>
       </aside>
@@ -896,6 +910,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261224_4"></script>
+  <script src="static/app.js?v=20261224_5"></script>
 </body>
 </html>

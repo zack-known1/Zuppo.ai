@@ -156,20 +156,80 @@
   }
 
   // =========================================================================
-  // 0B. GEMINI-STYLE AI DIRECTOR FEED (CHAT + LIVE STATUS + RECOMMENDATIONS)
+  // 0B. GEMINI-STYLE AI CHAT (REAL LLM + LIVE STATUS + RECOMMENDATIONS)
   // =========================================================================
-  function appendFormattedInline(parent, rawText) {
-    const str = String(rawText || '');
-    const parts = str.split(/(\*\*[^*]+\*\*)/g);
-    parts.forEach(part => {
-      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+  function appendInlineRichNodes(parent, line) {
+    const tokens = String(line || '').split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+    tokens.forEach(tok => {
+      if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
         const b = document.createElement('strong');
-        b.textContent = part.slice(2, -2);
+        b.textContent = tok.slice(2, -2);
         parent.appendChild(b);
-      } else if (part) {
-        parent.appendChild(document.createTextNode(part));
+      } else if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
+        const c = document.createElement('code');
+        c.textContent = tok.slice(1, -1);
+        parent.appendChild(c);
+      } else if (tok) {
+        parent.appendChild(document.createTextNode(tok));
       }
     });
+  }
+
+  function renderRichMarkdownInto(container, rawText) {
+    const lines = String(rawText || '').replace(/\r\n/g, '\n').split('\n');
+    let listEl = null;
+    let listTag = '';
+    const flushList = () => {
+      if (listEl) {
+        container.appendChild(listEl);
+        listEl = null;
+        listTag = '';
+      }
+    };
+    lines.forEach(rawLn => {
+      const ln = rawLn.trim();
+      if (!ln) {
+        flushList();
+        return;
+      }
+      const hMatch = ln.match(/^#{1,4}\s+(.+)$/);
+      if (hMatch) {
+        flushList();
+        const h = document.createElement('h3');
+        appendInlineRichNodes(h, hMatch[1]);
+        container.appendChild(h);
+        return;
+      }
+      const olMatch = ln.match(/^\d+[.)]\s+(.+)$/);
+      if (olMatch) {
+        if (listTag !== 'ol') {
+          flushList();
+          listEl = document.createElement('ol');
+          listTag = 'ol';
+        }
+        const li = document.createElement('li');
+        appendInlineRichNodes(li, olMatch[1]);
+        listEl.appendChild(li);
+        return;
+      }
+      const ulMatch = ln.match(/^[-*•]\s+(.+)$/);
+      if (ulMatch) {
+        if (listTag !== 'ul') {
+          flushList();
+          listEl = document.createElement('ul');
+          listTag = 'ul';
+        }
+        const li = document.createElement('li');
+        appendInlineRichNodes(li, ulMatch[1]);
+        listEl.appendChild(li);
+        return;
+      }
+      flushList();
+      const p = document.createElement('p');
+      appendInlineRichNodes(p, ln);
+      container.appendChild(p);
+    });
+    flushList();
   }
 
   function scrollAiFeedToBottom() {
@@ -177,18 +237,31 @@
     if (feed) feed.scrollTop = feed.scrollHeight;
   }
 
-  function appendUserChatBubble(text, badge = '') {
+  function clearEmptyGreetingIfAny() {
+    const feed = $('aiDirectorFeed');
+    if (!feed) return;
+    const emptyEl = feed.querySelector('.ai-empty-greet');
+    if (emptyEl) emptyEl.remove();
+  }
+
+  function formatElapsedCompact(ms) {
+    const totalSec = Math.max(1, Math.round(ms / 1000));
+    if (totalSec < 60) return `${totalSec}s`;
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return secs ? `${mins}m ${secs}s` : `${mins}m`;
+  }
+
+  function appendUserChatBubble(text) {
     const feed = $('aiDirectorFeed');
     if (!feed) return null;
+    clearEmptyGreetingIfAny();
     const msg = document.createElement('div');
     msg.className = 'ai-msg is-user';
-    const hdr = document.createElement('div');
-    hdr.className = 'ai-msg-hdr';
-    hdr.textContent = badge ? `You • ${badge}` : 'You';
     const body = document.createElement('div');
     body.className = 'ai-msg-body';
     body.textContent = String(text || '');
-    msg.append(hdr, body);
+    msg.appendChild(body);
     feed.appendChild(msg);
     scrollAiFeedToBottom();
     return msg;
@@ -197,9 +270,6 @@
   function renderRecommendationChips(recommendations) {
     if (!Array.isArray(recommendations) || !recommendations.length) return null;
     const wrap = document.createElement('div');
-    const title = document.createElement('div');
-    title.className = 'ai-rec-title';
-    title.textContent = '💡 Recommended Improvements & Next Actions';
     const row = document.createElement('div');
     row.className = 'ai-rec-chips';
     recommendations.forEach(rec => {
@@ -232,33 +302,28 @@
       row.appendChild(btn);
     });
     if (!row.childElementCount) return null;
-    wrap.append(title, row);
+    wrap.appendChild(row);
     return wrap;
   }
 
-  function appendAiChatBubble({ badge = 'Director', text = '', scenes = null, recommendations = null } = {}) {
+  function appendAiChatBubble({ metaLabel = 'Gemini', text = '', scenes = null, recommendations = null } = {}) {
     const feed = $('aiDirectorFeed');
     if (!feed) return null;
+    clearEmptyGreetingIfAny();
     const msg = document.createElement('div');
     msg.className = 'ai-msg is-ai';
 
-    const hdr = document.createElement('div');
-    hdr.className = 'ai-msg-hdr';
-    const left = document.createElement('span');
-    left.textContent = '✦ Zuppo AI';
-    hdr.appendChild(left);
-    if (badge) {
-      const bEl = document.createElement('span');
-      bEl.className = 'ai-msg-badge';
-      bEl.textContent = badge;
-      hdr.appendChild(bEl);
+    if (metaLabel) {
+      const meta = document.createElement('div');
+      meta.className = 'ai-msg-meta';
+      meta.textContent = metaLabel;
+      msg.appendChild(meta);
     }
-    msg.appendChild(hdr);
 
     if (text) {
       const body = document.createElement('div');
       body.className = 'ai-msg-body';
-      appendFormattedInline(body, text);
+      renderRichMarkdownInto(body, text);
       msg.appendChild(body);
     }
 
@@ -293,22 +358,24 @@
   function createLiveGenerationCard(effMode, initText) {
     const feed = $('aiDirectorFeed');
     if (!feed) return null;
-    const modeLbl = effMode === 'edit' ? 'Editing Video' : (effMode === 'clone' ? 'Cloning Reference' : 'New Story Video');
+    clearEmptyGreetingIfAny();
+    const startedAt = Date.now();
+    const { model, provider } = getActiveModelPayload();
+    const provLabel = provider === 'zuppo_local' ? 'Zuppo Engine' : (model || provider || 'Gemini');
+
     const msg = document.createElement('div');
     msg.className = 'ai-msg is-ai';
 
-    const hdr = document.createElement('div');
-    hdr.className = 'ai-msg-hdr';
-    const left = document.createElement('span');
-    left.textContent = `✦ Zuppo AI • ${modeLbl}`;
-    const badge = document.createElement('span');
-    badge.className = 'ai-msg-badge';
-    badge.textContent = '2%';
-    hdr.append(left, badge);
+    const meta = document.createElement('div');
+    meta.className = 'ai-msg-meta';
+    meta.textContent = `${provLabel} • Working...`;
 
-    const statusLine = document.createElement('div');
-    statusLine.className = 'ai-msg-body';
-    statusLine.textContent = initText || 'Starting generation...';
+    const details = document.createElement('details');
+    details.className = 'ai-worked-details';
+    details.open = true;
+    const summary = document.createElement('summary');
+    summary.textContent = `⏱ ${initText || 'Working...'} (2%) ⌄`;
+    details.appendChild(summary);
 
     const stepsWrap = document.createElement('div');
     stepsWrap.className = 'ai-live-steps';
@@ -320,17 +387,17 @@
       stepsWrap.appendChild(row);
       stepEls[st.key] = { el: row, label: st.label };
     });
+    details.appendChild(stepsWrap);
 
-    msg.append(hdr, statusLine, stepsWrap);
+    msg.append(meta, details);
     feed.appendChild(msg);
     scrollAiFeedToBottom();
-    return { msg, badge, statusLine, stepEls };
+    return { msg, meta, details, summary, stepEls, startedAt, provLabel };
   }
 
   function updateLiveGenerationCard(card, { pct = null, stage = '', message = '', done = false, error = '' } = {}) {
     if (!card) return;
-    if (typeof pct === 'number') card.badge.textContent = `${Math.round(pct)}%`;
-    if (message) card.statusLine.textContent = message;
+    const elapsedStr = formatElapsedCompact(Date.now() - card.startedAt);
 
     const normStage = stage === 'repair' ? 'verify' : stage;
     const activeIdx = LIVE_STAGE_ORDER.findIndex(s => s.key === normStage);
@@ -355,11 +422,15 @@
       }
     });
     if (done) {
-      card.badge.textContent = '100% ✓';
-      card.statusLine.textContent = 'Video ready in preview!';
+      card.meta.textContent = `${card.provLabel} • Ran for ${elapsedStr}`;
+      card.summary.textContent = `🕒 Worked for ${elapsedStr} ⌄`;
+      card.details.open = false;
     } else if (error) {
-      card.badge.textContent = 'Stopped';
-      card.statusLine.textContent = error;
+      card.meta.textContent = `${card.provLabel} • Stopped after ${elapsedStr}`;
+      card.summary.textContent = `⚠ ${error} ⌄`;
+    } else {
+      const pctTxt = typeof pct === 'number' ? ` (${Math.round(pct)}%)` : '';
+      card.summary.textContent = `⏱ ${message || 'Working...'}${pctTxt} ⌄`;
     }
     scrollAiFeedToBottom();
   }
@@ -369,14 +440,10 @@
     const feed = $('aiDirectorFeed');
     if (!feed) return;
     feed.innerHTML = '';
-    appendAiChatBubble({
-      badge: 'Ready',
-      text: 'Hi! Talk to me like **Gemini** — ask for viral story ideas, discuss how to improve your video, or paste your story and click **→** to generate.\nWhile building, I will show every step here and recommend improvements!',
-      recommendations: [
-        { label: '💡 Suggest a Viral Story', kind: 'chat', prompt: 'Suggest an engaging 30 sec emotional or funny story idea for a short video.' },
-        { label: '🎯 How to Write Best Prompts', kind: 'chat', prompt: 'Give me quick tips to write better story and visual style prompts.' }
-      ]
-    });
+    const empty = document.createElement('div');
+    empty.className = 'ai-empty-greet';
+    empty.innerHTML = '<span style="font-size:18px;">✦</span><span>Ask Gemini/Groq anything, paste your story, or generate a video.</span>';
+    feed.appendChild(empty);
   }
 
   async function sendAiChatMessage(customText = null) {
@@ -389,7 +456,7 @@
       return;
     }
 
-    appendUserChatBubble(msgText, 'Chat');
+    appendUserChatBubble(msgText);
     state.chatHistory.push({ role: 'user', text: msgText });
     if (customText === null && promptEl) {
       promptEl.value = '';
@@ -398,10 +465,12 @@
 
     state.isChatting = true;
     if ($('askAiChatBtn')) $('askAiChatBtn').disabled = true;
-    const thinkingCard = appendAiChatBubble({ badge: 'Thinking...', text: 'Reviewing your story and active video...' });
+    const startedAt = Date.now();
+    const { provider, model } = getActiveModelPayload();
+    const thinkingLabel = provider === 'zuppo_local' ? 'AI' : (model || provider || 'Gemini');
+    const thinkingCard = appendAiChatBubble({ metaLabel: `${thinkingLabel} • Thinking...`, text: '' });
 
     try {
-      const { provider, model } = getActiveModelPayload();
       const res = await apiJson('/api/studio/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -413,21 +482,23 @@
           story: '',
           prompt: customText === null ? '' : rawFromInput,
           active_run_id: state.hasActiveVideo && state.activeRunId ? state.activeRunId : null,
-          history: state.chatHistory.slice(-8)
+          history: state.chatHistory.slice(-10)
         })
       });
       if (thinkingCard) thinkingCard.remove();
-      const reply = res.reply || 'Tell me what story or scene edit you want to create!';
+      const reply = res.reply || '';
+      const elapsedStr = formatElapsedCompact(Date.now() - startedAt);
+      const usedName = res.model || res.provider || thinkingLabel;
       state.chatHistory.push({ role: 'assistant', text: reply });
-      if (state.chatHistory.length > 16) state.chatHistory = state.chatHistory.slice(-16);
+      if (state.chatHistory.length > 20) state.chatHistory = state.chatHistory.slice(-20);
       appendAiChatBubble({
-        badge: res.model ? res.model.split('/').pop().slice(0, 18) : 'AI Director',
+        metaLabel: `${usedName} • Ran for ${elapsedStr}`,
         text: reply,
         recommendations: res.recommendations || []
       });
     } catch (err) {
       if (thinkingCard) thinkingCard.remove();
-      appendAiChatBubble({ badge: 'Error', text: `Could not reach AI chat: ${err.message}` });
+      appendAiChatBubble({ metaLabel: `${thinkingLabel} • Error`, text: err.message });
     } finally {
       state.isChatting = false;
       if ($('askAiChatBtn')) $('askAiChatBtn').disabled = false;
@@ -637,6 +708,9 @@
     localStorage.removeItem('zuppo_prompt_draft');
     localStorage.removeItem('zuppo_pinned_chars_v1');
   } catch {}
+  if ($('newAiChatBtn')) {
+    $('newAiChatBtn').onclick = () => resetAiDirectorFeed();
+  }
   if ($('clearAiChatBtn')) {
     $('clearAiChatBtn').onclick = () => {
       $('composerSettingsDropdown')?.classList.add('hidden');
@@ -3185,7 +3259,7 @@
     if (btn) {
       btn.disabled = false;
       btn.classList.toggle('is-stop', active);
-      btn.textContent = active ? '■' : '→';
+      btn.textContent = active ? '■' : '↑';
       btn.title = active ? 'Stop generation' : 'Generate & Run Video (Ctrl+Enter)';
       btn.setAttribute('aria-label', active ? 'Stop generation' : 'Generate Video');
     }
@@ -3364,7 +3438,7 @@
           : (effMode === 'clone' ? 'Matching reference media & timeline...' : 'Planning scenes...'));
     const userPreviewTxt = (prompt || story || 'Reference media generation').slice(0, 180);
     if (!resumeRunId) {
-      appendUserChatBubble(userPreviewTxt, effMode === 'edit' ? 'Edit' : (effMode === 'clone' ? 'Clone' : 'Generate'));
+      appendUserChatBubble(userPreviewTxt);
     }
     const liveCard = createLiveGenerationCard(effMode, initMsg);
     startCircularProgressLoader(initMsg, resumeRunId ? resumePct : 2);
@@ -3476,10 +3550,10 @@
       const usedTag = res.provider === 'zuppo_local' ? 'Smart Engine (Zero-API)' : `${res.provider}/${res.model}`;
       const sm = res.story_meta || {};
       const charList = Object.values(sm.characters || {}).map(c => c.name || c.id).filter(Boolean);
-      const summaryText = `Generated **"${res.title}"** (${res.duration}s • ${res.clips_count} scenes • ${res.aspect_ratio || '9:16'})${charList.length ? `\nCast: ${charList.join(', ')}` : ''}\n\nWhat was built in this video:`;
+      const summaryText = `Generated **"${res.title}"** (${res.duration}s • ${res.clips_count} scenes • ${res.aspect_ratio || '9:16'})${charList.length ? `\nCast: ${charList.join(', ')}` : ''}\n\n**Scenes built:**`;
       state.chatHistory.push({ role: 'assistant', text: summaryText });
       appendAiChatBubble({
-        badge: 'Generated ✓',
+        metaLabel: '',
         text: summaryText,
         scenes: sm.clips || [],
         recommendations: res.recommendations || []

@@ -8625,73 +8625,43 @@ def _build_video_recommendations(story_meta: dict[str, Any], style_tier: str = "
     return recs[:4]
 
 
-def _build_local_director_chat_reply(
-    user_msg: str,
-    story_meta: Optional[dict[str, Any]],
-    req_story: str,
-    req_lang: str,
-) -> dict[str, Any]:
-    low = (user_msg or "").lower()
-    is_hi = any(w in low for w in ("kya", "kaise", "bata", "karo", "kro", "bana", "bhai", "yaar", "kahani", "video", "mera", "meri", "acha", "improve"))
-    recs: list[dict[str, str]] = []
+def _pick_chat_provider(req_provider: str, user: dict[str, Any]) -> tuple[str, str]:
+    pid = _normalize_provider_id(req_provider or "gemini")
+    if pid != "zuppo_local" and pid in MODEL_CATALOG and get_provider_connection(pid, user).get("connected"):
+        return pid, ""
+    for cand in ("gemini", "groq", "openrouter", "cerebras", "mistral", "deepseek", "claude"):
+        conn = get_provider_connection(cand, user)
+        if conn.get("connected"):
+            return cand, str(conn.get("model") or "")
+    raise HTTPException(
+        status_code=400,
+        detail="No AI chat model (Gemini / Groq / OpenRouter) is connected yet. Add an API key or ask Admin to enable a model.",
+    )
 
-    if story_meta:
-        title = story_meta.get("title") or "Current Video"
-        dur = story_meta.get("duration") or 0
-        clips = story_meta.get("clips") or []
-        chars = list((story_meta.get("characters") or {}).values())
-        char_names = ", ".join(str(c.get("name") or c.get("id")) for c in chars[:4]) or "Auto-matched cast"
-        recs = _build_video_recommendations(story_meta)
-        if any(k in low for k in ("improve", "better", "recommend", "suggest", "kya", "sudhar", "fix")):
-            reply = (
-                f"Maine aapki current video **\"{title}\"** ({dur}s, {len(clips)} scenes, cast: {char_names}) review ki hai.\n\n"
-                "**Ye cheezein improve kar sakte hain:**\n"
-                "1. **Scene 1 Hook**: Opening mein thoda zoom + expressive reaction add karne se retention badhta hai.\n"
-                "2. **Atmosphere & Props**: Scene 2/3 mein ambient lighting, particles (rain/glow), aur story-specific props add karein.\n"
-                "3. **Subtitle Punch**: Key words par strong gold highlight aur tight beat timing rakhein.\n\n"
-                "Neeche kisi bhi recommendation par click karein ya apna custom change likh kar bhejein!"
-                if is_hi
-                else f"I reviewed your active video **\"{title}\"** ({dur}s, {len(clips)} scenes, cast: {char_names}).\n\n"
-                     "**Top ways to improve it:**\n"
-                     "1. **Stronger Scene 1 Hook**: Add subtle opening zoom and sharper character expressions.\n"
-                     "2. **Richer Scene Atmosphere**: Layer lighting, weather/particles, and extra foreground props.\n"
-                     "3. **Punchier Subtitles**: Tighten beat timing and highlight key words.\n\n"
-                     "Click any suggestion chip below to apply it directly!"
-            )
-        else:
-            reply = (
-                f"Abhi aapki video **\"{title}\"** ({dur}s • {len(clips)} scenes) active hai.\n"
-                "Aap mujhse pooch sakte hain ki ismein kya improve karein, kisi specific scene ko edit karne bol sakte hain, ya ek nayi story brainstorm kar sakte hain!"
-                if is_hi
-                else f"Your active video **\"{title}\"** ({dur}s • {len(clips)} scenes) is loaded. Ask me what to improve, request a scene edit, or ask me to write a new story!"
-            )
-    else:
-        sample_s = (
-            "Ek gareeb ladke ko baarish mein ek tuti hui ghadi mili. Jab usne use saaf kiya, toh ghadi ne waqt 5 minute peeche kar diya — aur usi se usne ek chhote bachche ko girne se bacha liya. Seekh: chhoti si madad bhi kisi ki zindagi badal sakti hai."
-            if is_hi
-            else "A poor boy found an old broken watch in the rain. When he wiped it clean, time rewound by five minutes — letting him save a child from falling. Moral: even one small act of kindness can change a life."
-        )
-        reply = (
-            "Main aapka AI Video Director hoon! Aap mujhse Gemini ki tarah baat kar sakte hain — story likhwa sakte hain, hook/dialogue improve karwa sakte hain, ya current video mein kya badalna hai ye discuss kar sakte hain.\n\n"
-            f"**Ek viral {req_lang} story idea try karein:**\n{sample_s}"
-            if is_hi
-            else "I'm your AI Video Director! Chat with me just like Gemini — ask for story ideas, hooks, scene improvements, or paste your story and click Generate.\n\n"
-                 f"**Try this story idea:**\n{sample_s}"
-        )
-        recs = [
-            {
-                "label": "🎬 Generate This Story Video",
-                "kind": "new",
-                "story": sample_s,
-                "prompt": "Warm cinematic lighting, expressive 2D characters, smooth emotional pacing",
-            },
-            {
-                "label": "😂 Suggest Funny Comedy Story",
-                "kind": "chat",
-                "prompt": "Suggest a short funny 30 sec comedy story with 2 friends for a viral reel.",
-            },
-        ]
-    return {"reply": reply, "recommendations": recs, "provider": "zuppo_local", "model": "director-assistant"}
+
+def _extract_chat_actions_block(raw_text: str) -> tuple[str, list[dict[str, str]]]:
+    txt = str(raw_text or "").strip()
+    recs: list[dict[str, str]] = []
+    m = re.search(r"<actions>\s*(\[[\s\S]*?\])\s*</actions>", txt, re.IGNORECASE)
+    if m:
+        try:
+            arr = json.loads(m.group(1))
+            if isinstance(arr, list):
+                for item in arr[:4]:
+                    if not isinstance(item, dict):
+                        continue
+                    lbl = strip_markdown_text(item.get("label") or "")[:48]
+                    kind = str(item.get("kind") or "chat").lower()
+                    if kind not in {"edit", "new", "chat"}:
+                        kind = "chat"
+                    pr = strip_markdown_text(item.get("prompt") or "")[:1200]
+                    st = strip_markdown_text(item.get("story") or "")[:6000]
+                    if lbl and (pr or st):
+                        recs.append({"label": lbl, "kind": kind, "story": st, "prompt": pr})
+        except Exception:
+            recs = []
+        txt = (txt[:m.start()] + txt[m.end():]).strip()
+    return txt, recs
 
 
 @app.post("/api/studio/chat")
@@ -8699,7 +8669,7 @@ async def api_studio_chat(
     req: StudioChatReq,
     user: dict = Depends(require_verified_access),
 ):
-    """Conversational Gemini-style AI Director chat that sees active video metadata & recommends improvements."""
+    """Real conversational AI chat via Gemini/Groq/connected LLM in the user's exact language (zero hardcoded replies)."""
     _require_active_pass_unblocked(user, style_tier="2d_classic")
     user_msg = strip_markdown_text(req.message)
     if not user_msg:
@@ -8716,11 +8686,10 @@ async def api_studio_chat(
         except Exception:
             active_meta = None
 
-    req_prov = _normalize_provider_id(req.provider or "gemini")
-    if req_prov == "zuppo_local":
-        return _build_local_director_chat_reply(user_msg, active_meta, req.story, req.lang)
+    chat_prov, fallback_model = _pick_chat_provider(req.provider or "gemini", user)
+    chat_model = (req.model or "").strip() if chat_prov == _normalize_provider_id(req.provider or "") else fallback_model
 
-    active_summary = "No video generated yet in this session."
+    active_summary = "No video generated yet."
     if active_meta:
         clips_brief = [
             {
@@ -8753,62 +8722,47 @@ async def api_studio_chat(
         )
 
     hist_lines: list[str] = []
-    for h in (req.history or [])[-8:]:
+    for h in (req.history or [])[-10:]:
         if isinstance(h, dict):
             role = "User" if str(h.get("role") or "") == "user" else "Assistant"
-            txt = strip_markdown_text(h.get("text") or "")[:500]
+            txt = strip_markdown_text(h.get("text") or "")[:800]
             if txt:
                 hist_lines.append(f"{role}: {txt}")
 
     sys_prompt = (
-        "You are Zuppo AI Director — a friendly, sharp, conversational AI assistant inside a 2D story-to-video studio (just like talking to Gemini).\n"
-        "You help the user brainstorm stories, review their currently generated video, explain what can be improved (hook, pacing, emotions, props, lighting, subtitles, ending CTA), and suggest ready-to-apply edits or new stories.\n"
-        "Reply in the same language/script tone the user uses (English, Hinglish, or Hindi).\n"
-        "Always output STRICT valid JSON ONLY (no markdown fences) with this exact schema:\n"
-        '{"reply": "Conversational helpful response with clear bullet points when giving feedback", '
-        '"recommendations": [{"label": "Short clickable button label (max 42 chars)", "kind": "edit"|"new"|"chat", "story": "Optional full story text if kind is new", "prompt": "Exact edit/style instruction or follow-up question"}]}\n'
-        "Rules:\n"
-        "- Include 2 to 4 concrete, specific recommendations based on the user's message and active video.\n"
-        "- Use kind='edit' ONLY when an active video exists and the button applies an improvement to that video.\n"
-        "- Use kind='new' when suggesting a brand-new story (put the complete ready-to-generate story in 'story' and visual style notes in 'prompt').\n"
-        "- Use kind='chat' for quick follow-up questions.\n"
-        "- Keep reply concise, warm, and genuinely helpful."
+        "You are a real, intelligent conversational AI assistant and creative video director inside Zuppo AI Studio (behaving naturally just like Gemini).\n"
+        "CRITICAL RULES:\n"
+        "1. ALWAYS reply naturally in the EXACT same language, script, and tone the user wrote their message in (e.g., if user asks in Hinglish -> reply in natural Hinglish; if pure Hindi Devanagari -> reply in Hindi; if English -> reply in English; if any other language -> reply in that language). NEVER force a fixed template or canned default answer.\n"
+        "2. Answer whatever the user asks directly and helpfully — whether it is general conversation, story writing, hook ideas, script feedback, or reviewing/improving their active video.\n"
+        "3. Use clean Markdown formatting (bold headings, numbered points, short bullets, inline `code` when helpful) so your answer reads clearly.\n"
+        "4. ONLY when helpful (e.g., when suggesting a new story to generate or specific edits to the active video), you may optionally append a single `<actions>[...]</actions>` JSON array at the very end of your message:\n"
+        '   `<actions>[{"label":"Short button label","kind":"edit"|"new"|"chat","story":"full story if kind=new","prompt":"exact instruction or follow-up"}]</actions>`\n'
+        "   - Use `kind=\"edit\"` only if ACTIVE GENERATED VIDEO exists.\n"
+        "   - Use `kind=\"new\"` only if offering a ready-to-generate story.\n"
+        "   - For normal Q&A/chat, you can omit `<actions>` completely."
     )
     user_prompt = (
-        f"CURRENT LANGUAGE SETTING: {req.lang}\n"
-        f"CURRENT STORY BOX TEXT: {strip_markdown_text(req.story)[:2000] or '(empty)'}\n"
-        f"CURRENT PROMPT BOX TEXT: {strip_markdown_text(req.prompt)[:800] or '(empty)'}\n"
-        f"ACTIVE GENERATED VIDEO SUMMARY: {active_summary}\n"
-        + ("RECENT CHAT:\n" + "\n".join(hist_lines) + "\n\n" if hist_lines else "")
+        f"ACTIVE GENERATED VIDEO: {active_summary}\n"
+        + ("CONVERSATION HISTORY:\n" + "\n".join(hist_lines) + "\n\n" if hist_lines else "")
         + f"USER MESSAGE:\n{user_msg}"
     )
 
-    try:
-        user["_thinking_budget"] = 0
-        parsed, used_p, used_m = await call_connected_model(
-            req_prov, req.model or "", sys_prompt, user_prompt, user, expect_json=True
-        )
-        reply_txt = str(parsed.get("reply") or "").strip()
-        raw_recs = parsed.get("recommendations") if isinstance(parsed.get("recommendations"), list) else []
-        clean_recs: list[dict[str, str]] = []
-        for r in raw_recs[:4]:
-            if not isinstance(r, dict):
-                continue
-            lbl = strip_markdown_text(r.get("label") or "")[:48]
-            kind = str(r.get("kind") or "chat").lower()
-            if kind not in {"edit", "new", "chat"}:
-                kind = "chat"
-            if kind == "edit" and not active_meta:
-                kind = "chat"
-            pr = strip_markdown_text(r.get("prompt") or "")[:1200]
-            st = strip_markdown_text(r.get("story") or "")[:6000]
-            if lbl and (pr or st):
-                clean_recs.append({"label": lbl, "kind": kind, "story": st, "prompt": pr})
-        if not reply_txt:
-            return _build_local_director_chat_reply(user_msg, active_meta, req.story, req.lang)
-        return {"reply": reply_txt, "recommendations": clean_recs, "provider": used_p, "model": used_m}
-    except Exception:
-        return _build_local_director_chat_reply(user_msg, active_meta, req.story, req.lang)
+    user["_thinking_budget"] = 0
+    raw_res, used_p, used_m = await call_connected_model(
+        chat_prov, chat_model, sys_prompt, user_prompt, user, expect_json=False
+    )
+    raw_reply = str(raw_res.get("raw_text") or "").strip()
+    if not raw_reply:
+        raise HTTPException(status_code=502, detail="AI model returned an empty response.")
+    clean_reply, recs = _extract_chat_actions_block(raw_reply)
+    if not active_meta:
+        recs = [r for r in recs if r.get("kind") != "edit"]
+    return {
+        "reply": clean_reply or raw_reply,
+        "recommendations": recs,
+        "provider": used_p,
+        "model": used_m,
+    }
 
 
 @app.post("/api/quota/consume-download")
