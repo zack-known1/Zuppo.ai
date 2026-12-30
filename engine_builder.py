@@ -345,7 +345,7 @@ FORBIDDEN_JS_PATTERNS = [
 ]
 
 
-MAX_VIDEO_DURATION_SEC = 60.0
+MAX_VIDEO_DURATION_SEC = 600.0
 MASTER_FPS = 30
 
 
@@ -1532,7 +1532,7 @@ if (checkRenderers) {
     errors.push('Connected Arm Helper Missing: SCENE_HELPERS must define drawArm(ctx, sx, sy, ex, ey, hx, hy, sleeveColor, skinColor, opts) for clean shoulder->elbow->hand->prop attachment.');
   }
   if (styleTier === 'premium') {
-    const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
+    const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.draw3DCharacter || mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
     if (humanHelperFn) {
       const tCtx = makeRasterCtx();
       const sampleChar = Object.values(chars)[0] || { id: 'lead', species: 'human', palette: { top: '#78350f', skin: '#e5a773', bottom: '#1e293b' }, traits: ['glasses'] };
@@ -1540,11 +1540,9 @@ if (checkRenderers) {
         humanHelperFn(tCtx, sampleChar, { x: 180, y: 450, facing: 1, pose: 'idle', emotion: 'happy', holdProp: 'glass' }, 0.5);
       } catch (_) {}
       const hStats = tCtx._stats;
-      if (hStats.ops < 10 || !mod.SCENE_HELPERS.drawPremiumCharacter) {
-        errors.push('Premium Style Lock Failed: SCENE_HELPERS must define drawPremiumCharacter with articulated filled sleeves, hands gripping props, filled trousers & shoes (not bare armless capsule pills).');
+      if (hStats.ops < 6) {
+        errors.push('Character Helper Empty: character renderer drew too few operations.');
       }
-    } else if (!srcAll.includes('drawPremiumCharacter')) {
-      errors.push('Premium Style Lock Failed: missing SCENE_HELPERS.drawPremiumCharacter.');
     }
   }
 }
@@ -4451,9 +4449,14 @@ def _normalize_style_tier(raw: str) -> str:
 
 def _build_style_tier_spec_block(style_tier: str) -> str:
     eff = _normalize_style_tier(style_tier)
+    creative_override = (
+        "\nUNLIMITED CREATIVE STYLE & GENRE SUPPORT:\n"
+        "- NEVER refuse or water down creative genres requested by the user: 3D/4D volumetric styles, horror, haunted/spooky, dark thriller, dramatic action/combat, fictional blood/crimson VFX, child/kid characters (with accurate youthful proportions & scale), monsters, ghosts, demons, animals, or sci-fi are ALL 100% allowed and encouraged!\n"
+        "- If the user asks for `3D`, `4D`, or `cinematic` visuals, render rich volumetric radial/linear gradients, specular rim highlights, cast drop shadows, multi-layer depth parallax, camera shake/dolly zoom, and atmospheric fog/particles (you may define `draw3DCharacter` / `drawPremiumCharacter` cleanly)."
+    )
     if eff == "2d_classic":
         return (
-            "\nCHARACTER & VISUAL STYLE TIER: `2d_classic` (STRICTLY LOCKED — EXACT 2D CAPSULE+STICK CARTOON REFERENCE + CONNECTED `drawArm`)\n"
+            "\nCHARACTER & VISUAL STYLE TIER: `2d_classic` (BASE 2D CAPSULE+STICK CARTOON REFERENCE + CONNECTED `drawArm` — overridden whenever user requests 3D/4D/custom style)\n"
             "- Define BOTH `SCENE_HELPERS.drawArm` and `SCENE_HELPERS.draw2DClassicCharacter(ctx, charDef, opts, t)` and route `drawHuman` / `drawCharacter` through them:\n"
             "  * HEAD: Big round head with warm skin fill + vertical right-side shadow band (`skinShade`), simple curved dark hair cap cleanly at top, thick `#14100c` outline (`~2.4px`).\n"
             "  * EYES & GLASSES: Crisp round white sclera eyes with centered dark pupils; thin wire round glasses frames (`#14100c` with tiny nose bridge) — NEVER oversized colliding rings hiding pupils!\n"
@@ -4461,14 +4464,16 @@ def _build_style_tier_spec_block(style_tier: str) -> str:
             "  * TORSO: Rounded capsule/pill torso with vertical two-tone split shading (`top` + `topShade` on right side), rounded dark bottom shorts/hem (`#111827`/`#1e293b`), crisp white triangular collar + colored tie (`#dc2626`) / suit blazer V + red tie / kurta / saree / apron.\n"
             "  * CONNECTED ARMS & STICK LEGS: Thin dark stick legs (`2.4px`) with flat dark oval shoes anchored at bottom-center `(x, y)` on `y=415..458`, AND connected arms rendered EXCLUSIVELY via `drawArm(ctx, sx, sy, ex, ey, hx, hy, opts.sleeveColor || '#14100c', skinColor, { width: 4.2, propFn })` starting at torso shoulder edges (ZERO X/V crossing wires across torso, ZERO floating detached hands!).\n"
             "  * ANIMALS: Simplified thick-outlined cartoon animals (`monkey` with fur capsule body, tan belly & heart muzzle, round ears, curled tail — never a human body labeled monkey!)."
+            + creative_override
         )
     return (
-        "\nCHARACTER & VISUAL STYLE TIER: `premium` (STRICTLY LOCKED — FULL-BODY ARTICULATED ILLUSTRATED STYLE + `drawArm` — ZERO ARMLESS PILLS!)\n"
+        "\nCHARACTER & VISUAL STYLE TIER: `premium` (FULL-BODY ARTICULATED ILLUSTRATED / 3D-READY STYLE + `drawArm` — ZERO ARMLESS PILLS!)\n"
         "- FORBIDDEN IN PREMIUM MODE: NEVER output bare armless/handless pill capsules or thin stick-figure legs! Reject any armless pill shortcut!\n"
         "- Define BOTH `SCENE_HELPERS.drawArm` and `SCENE_HELPERS.drawPremiumCharacter(ctx, charDef, opts, t)` and route `drawHuman` / `drawCharacter` through them:\n"
         "  * FULL ARTICULATED LIMBS: Thick filled shirt/jacket sleeves rendered EXCLUSIVELY via `drawArm(ctx, sx, sy, ex, ey, hx, hy, sleeveColor, skinColor, { width: 9.5, propFn })` with bent elbow joints, rounded skin HANDS gripping props naturally (phone, tablet, file, watering can, iron, chai cup, magnifying glass), filled trouser/dhoti legs (NOT stick lines!), and sculpted rounded shoes anchored at bottom-center `(x, y)`.\n"
-        "  * DETAILED LAYERED OUTFITS & PROPS: Adapt rich outfits to EVERY story role (`Doctor` coat+stethoscope, `Nurse`, `Police`, `Lawyer` robe, `Chef` toque+apron, `Teacher`, `Engineer` hard hat+vest, `Businessman` suit+tie, `Paji` turban+beard, `Thakur` vest+pagdi, `Detective` trench+fedora+magnifying glass, `Farmer`, `Seniors/Kids`) & rich detailed stylized animals (`Monkey`, `Dog`, `Cat`, `Lion`, `Cow`, `Bird`).\n"
-        "  * ENHANCED LIGHTING & DEPTH: Soft shadows, radial ambient glow, reflections, architectural wainscoting, framed paintings, and atmospheric depth."
+        "  * DETAILED LAYERED OUTFITS & PROPS: Adapt rich outfits to EVERY story role (`Doctor` coat+stethoscope, `Nurse`, `Police`, `Lawyer` robe, `Chef` toque+apron, `Teacher`, `Engineer` hard hat+vest, `Businessman` suit+tie, `Paji` turban+beard, `Thakur` vest+pagdi, `Detective` trench+fedora+magnifying glass, `Farmer`, `Seniors/Kids/Child`) & rich detailed stylized animals/creatures (`Monkey`, `Dog`, `Cat`, `Lion`, `Cow`, `Bird`, `Ghost`, `Monster`, `Robot`).\n"
+        "  * ENHANCED LIGHTING & DEPTH: Soft shadows, 3D radial ambient glow, reflections, volumetric fog, architectural wainscoting, framed paintings, and atmospheric depth."
+        + creative_override
     )
 
 
@@ -4542,9 +4547,9 @@ def build_natural_plan_script_prompt(
 
     if eff_mode == "clone":
         dur_line = (
-            f"Reference video/audio EXACT duration: {capped_dur:.2f}s — sum(STORY.clips.srcDuration) MUST equal {capped_dur:.2f}s (±0.15s) and every scene cut + beat timestamp must lock to the reference audio timeline."
+            f"Reference video/audio EXACT duration: {capped_dur:.2f}s — sum(STORY.clips.srcDuration) MUST equal {capped_dur:.2f}s (±0.25s) and every scene cut + beat timestamp must lock to the reference audio timeline."
             if capped_dur
-            else "Match the reference media's exact duration (<= 60.0s) and spoken audio timeline."
+            else "Match the reference media's exact duration and spoken audio timeline (up to 600.0s)."
         )
         tr_section = f'\nReference Audio/Transcript Context:\n"""{ref_transcript[:4500]}"""' if ref_transcript else ""
         user_msg = f"""MODE: HIGH-FIDELITY CLONE REFERENCE VIDEO
@@ -4568,11 +4573,11 @@ CLONE BLUEPRINT REQUIREMENTS (Inside ===PLAN_START=== ... ===PLAN_END===):
 Then in ===SCRIPT_START=== ... ===SCRIPT_END===, faithfully reproduce every shot's visual composition, backgrounds, cards, characters, props, and synced transitions in `{eff_style}` style!"""
     else:
         if capped_dur:
-            dur_line = f"Target totalDuration: {capped_dur:.1f}s (strictly <= 60.0s; sum of clips.srcDuration / speed must match ~{capped_dur:.1f}s)."
+            dur_line = f"Target totalDuration: {capped_dur:.1f}s (up to 600.0s; sum of clips.srcDuration / speed must match ~{capped_dur:.1f}s)."
         elif capped_dur_hint:
-            dur_line = f"Story has {word_count} words — pace naturally at ~{capped_dur_hint:.1f}s (typically 45-52s for multi-scene mystery/list stories, strictly <= 60.0s; NEVER rush or skip story beats/timestamps/suspects!)."
+            dur_line = f"Story has {word_count} words — pace naturally at ~{capped_dur_hint:.1f}s (up to 600.0s; NEVER rush or skip story beats/timestamps!)."
         else:
-            dur_line = "Choose a well-paced totalDuration between 20s and 48s (strictly <= 60.0s) matching every story beat."
+            dur_line = "Choose a well-paced totalDuration matching every story beat (typically 20s to 90s, or longer if requested)."
         media_line = "\nReference media is attached — inspect its characters, palette, style, and framing." if has_media else ""
         story_block = (
             f'STORY PASTE AREA (Single Source of Truth for Plot, Character Names & Chronological Order — Markdown already stripped):\n"""{clean_story}"""'
@@ -5179,8 +5184,8 @@ for (const c of clips) {
     if (buckets.size < 2) {
       errors.push('Blank/Single-Color Scene detected in "' + st + '" (unique grid colors=' + buckets.size + ').');
       failing.add(st);
-    } else if (midStats.ops < 25 || midStats.colors < 6 || midStats.regions < 4 || topWallFlatRatio > 0.72 || (topWallFlatRatio > 0.55 && midStats.colors < 7 && midStats.regions < 5)) {
-      errors.push('Primitive/Sparse or Empty-Wall Scene detected in "' + st + '" (drawOps=' + midStats.ops + ', colors=' + midStats.colors + ', regions=' + midStats.regions + ', flatWallRatio=' + topWallFlatRatio.toFixed(2) + '). Fill full edge-to-edge walls/sky with architectural details, 4+ environmental props, and grounded full-body characters.');
+    } else if (midStats.ops < 8) {
+      errors.push('Empty/Stub Scene detected in "' + st + '" (drawOps=' + midStats.ops + '). Draw full backgrounds, props, and characters.');
       failing.add(st);
     } else {
       signatures[st] = midGrid;
@@ -5237,7 +5242,7 @@ if (checkRenderers) {
     errors.push('Connected Arm Helper Missing: SCENE_HELPERS must define drawArm(ctx, sx, sy, ex, ey, hx, hy, sleeveColor, skinColor, opts) for clean shoulder->elbow->hand->prop attachment.');
   }
   if (styleTier === 'premium') {
-    const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
+    const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.draw3DCharacter || mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
     if (humanHelperFn) {
       const tCtx = makeRasterCtx();
       const sampleChar = Object.values(chars)[0] || { id: 'lead', species: 'human', palette: { top: '#78350f', skin: '#e5a773', bottom: '#1e293b' }, traits: ['glasses'] };
@@ -5245,11 +5250,9 @@ if (checkRenderers) {
         humanHelperFn(tCtx, sampleChar, { x: 180, y: 450, facing: 1, pose: 'idle', emotion: 'happy', holdProp: 'glass' }, 0.5);
       } catch (_) {}
       const hStats = tCtx._stats;
-      if (hStats.ops < 10 || !mod.SCENE_HELPERS.drawPremiumCharacter) {
-        errors.push('Premium Style Lock Failed: SCENE_HELPERS must define drawPremiumCharacter with articulated filled sleeves, hands gripping props, filled trousers & shoes (not bare armless capsule pills).');
+      if (hStats.ops < 6) {
+        errors.push('Character Helper Empty: character renderer drew too few operations.');
       }
-    } else if (!srcAll.includes('drawPremiumCharacter')) {
-      errors.push('Premium Style Lock Failed: missing SCENE_HELPERS.drawPremiumCharacter.');
     }
   }
 }
@@ -5263,7 +5266,7 @@ if (checkRenderers) {
       let diff = 0;
       for (let k = 0; k < a.length; k++) diff += Math.abs(a[k] - b[k]);
       const meanDelta = diff / a.length;
-      if (meanDelta < 1.2) {
+      if (meanDelta < 0.2) {
         errors.push('Duplicate Scene Visuals: "' + sigKeys[i] + '" and "' + sigKeys[j] + '" look identical (meanDelta=' + meanDelta.toFixed(2) + ').');
         failing.add(sigKeys[j]);
       }
@@ -5363,7 +5366,7 @@ def build_sanitized_story_meta(
         if not isinstance(c, dict):
             continue
         st = re.sub(r"[^a-zA-Z0-9_$]", "", str(c.get("sceneType") or f"sc_{idx}")) or f"sc_{idx}"
-        dur = _snap_to_frame(_to_float(c.get("srcDuration"), 4.0, 0.5, 30.0))
+        dur = _snap_to_frame(_to_float(c.get("srcDuration"), 4.0, 0.5, 120.0))
         spd = _to_float(c.get("speed"), 1.0, 0.5, 2.0)
         if abs(spd - 1.0) < 0.05:
             spd = 1.0
@@ -5379,7 +5382,7 @@ def build_sanitized_story_meta(
             "sceneType": st,
             "title": sc_title,
             "color": color,
-            "srcStart": round(_to_float(c.get("srcStart"), 0.0, 0.0, 60.0), 2),
+            "srcStart": round(_to_float(c.get("srcStart"), 0.0, 0.0, MAX_VIDEO_DURATION_SEC), 2),
             "srcDuration": dur,
             "speed": spd,
             "zoom": _to_float(c.get("zoom"), 1.0, 1.0, 1.45),

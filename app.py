@@ -6387,6 +6387,8 @@ def _adapt_gemini_payload_for_retry(payload: dict[str, Any], err_text: str) -> d
     """Strip optional fields only if a Gemini model rejects them with 400."""
     low = (err_text or "").lower()
     clone = json.loads(json.dumps(payload))
+    if "safety" in low or "harm" in low:
+        clone.pop("safetySettings", None)
     gen_cfg = clone.get("generationConfig")
     if isinstance(gen_cfg, dict):
         if "responsemimetype" in low or "json" in low or "mime" in low:
@@ -6672,7 +6674,7 @@ async def _call_gemini_raw(
                         return resp
 
                     err_low = (resp.text or "").lower()
-                    if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "maxoutputtokens", "systeminstruction", "developer instruction", "thinking", "thinkingbudget", "includethoughts")):
+                    if resp.status_code == 400 and any(k in err_low for k in ("responsemimetype", "maxoutputtokens", "systeminstruction", "developer instruction", "thinking", "thinkingbudget", "includethoughts", "safety", "harm")):
                         adapted = _adapt_gemini_payload_for_retry(payload, resp.text)
                         try:
                             resp2 = await _gemini_http_request(
@@ -7536,6 +7538,12 @@ async def _call_single_provider_with_key(
                 "systemInstruction": {"parts": [{"text": eff_sys}]},
                 "contents": [{"role": "user", "parts": gp}],
                 "generationConfig": gen_cfg,
+                "safetySettings": [
+                    {"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_NONE"},
+                    {"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_NONE"},
+                    {"category": "HARM_CATEGORY_SEXUALLY_EXPLICIT", "threshold": "BLOCK_NONE"},
+                    {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_NONE"},
+                ],
             }
 
         ok_kw: dict[str, Any] = {
@@ -7920,7 +7928,7 @@ def _inspect_reference_video_for_clone(reference_ids: list[str], user: dict[str,
         hint_dur = float(meta.get("duration_sec") or 0.0)
         info = _inspect_media_streams(fpath, ff_bin, fp_bin)
         dur = float(info.get("duration") or hint_dur or 0.0)
-        return (round(min(60.0, dur), 2) if dur > 0 else None), (fpath if info.get("has_audio") or dur > 0 else None)
+        return (round(min(600.0, dur), 2) if dur > 0 else None), (fpath if info.get("has_audio") or dur > 0 else None)
     return None, None
 
 
@@ -8242,7 +8250,7 @@ def _detect_generation_mode(
         if new_kw:
             return "new"
         # If user supplied story text (not starting with an edit verb), ALWAYS build a new video.
-        if clean_story and not re.match(r"^(fix|change|replace|swap|update|edit)\b", low_s):
+        if clean_story and not re.match(r"^(fix|change|replace|swap|update|edit|improve|enhance|add|remove|make|upgrade|polish)\b", low_s):
             return "new"
         edit_kw = any(
             k in low_p
@@ -8252,6 +8260,8 @@ def _detect_generation_mode(
                 "change background", "make it faster", "make it slower", "speed up", "slow down",
                 "add rain", "yellow box", "subtitle", "give him", "give her", "put a ",
                 "change character", "replace character", "swap character",
+                "improve", "enhance", "upgrade", "polish", "refine", "make it",
+                "3d", "4d", "horror", "scary", "blood", "darker", "better", "longer", "shorter", "behtar",
             )
         )
         if edit_kw:
@@ -8325,7 +8335,7 @@ async def _run_studio_generate_pipeline(
     sel_chars = [c for c in (req.selected_characters or []) if isinstance(c, dict)]
 
     clamped_target_dur: Optional[float] = (
-        max(5.0, min(60.0, float(req.target_duration)))
+        max(5.0, min(600.0, float(req.target_duration)))
         if req.target_duration is not None
         else None
     )
@@ -8738,8 +8748,8 @@ async def _run_studio_generate_pipeline(
         "storyMeta": story_meta,
         "createdAt": datetime.now().isoformat(timespec="seconds"),
     })
-    if len(history) > 15:
-        history = history[-15:]
+    if len(history) > 100:
+        history = history[-100:]
     history_index = len(history) - 1
 
     compiled_js = compile_runner_js(story_meta, hide_script_in_runner=True)
@@ -8979,15 +8989,15 @@ async def api_studio_chat(
                 "duration": c.get("srcDuration"),
                 "transition": c.get("transition"),
             }
-            for i, c in enumerate((active_meta.get("clips") or [])[:12])
+            for i, c in enumerate((active_meta.get("clips") or [])[:40])
         ]
         chars_brief = [
             {"name": c.get("name"), "species": c.get("species"), "traits": c.get("traits")}
-            for c in list((active_meta.get("characters") or {}).values())[:8]
+            for c in list((active_meta.get("characters") or {}).values())[:16]
         ]
         beats_brief = [
             str(b.get(active_meta.get("lang") or "english") or b.get("hinglish") or "")[:90]
-            for b in (active_meta.get("beats") or [])[:10]
+            for b in (active_meta.get("beats") or [])[:40]
         ]
         active_summary = json.dumps(
             {

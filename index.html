@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261230_01" />
+  <link rel="stylesheet" href="static/style.css?v=20261230_02" />
 </head>
 <body>
   <!-- =====================================================================
@@ -861,12 +861,15 @@
                   <option value="hinglish">Hinglish</option>
                   <option value="hindi">Hindi</option>
                 </select>
-                <input type="text" id="storyDurationInput" list="durationPresets" class="opt-dur" placeholder="Auto (≤1m)" title="Max video length: 1 min (60 sec). Example: 30 sec, 45 sec, 1 min" />
+                <input type="text" id="storyDurationInput" list="durationPresets" class="opt-dur" placeholder="Auto" title="Video length (e.g. 30 sec, 1 min, 2 min, 5 min). Leave blank for Auto." />
                 <datalist id="durationPresets">
                   <option value="15 sec"></option>
                   <option value="30 sec"></option>
                   <option value="45 sec"></option>
                   <option value="1 min"></option>
+                  <option value="2 min"></option>
+                  <option value="3 min"></option>
+                  <option value="5 min"></option>
                 </datalist>
                 <input type="text" id="storyHandleInput" class="opt-handle" value="@zuppo.ai4" title="Watermark Handle" />
               </div>
@@ -1031,6 +1034,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261230_01"></script>
+  <script src="static/app.js?v=20261230_02"></script>
 </body>
 </html>

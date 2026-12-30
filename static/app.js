@@ -658,8 +658,8 @@
       const asksNew = /\b(new story|new video|brand new|create a story|different story|start over|story banao|kahani banao|story dedo|kahani dedo)\b/i.test(lowP);
       const isSubstantialNewStory = prompt.length >= 90 && prompt !== state.lastGeneratedPrompt && !/^(fix|change|replace|swap|update|edit)\b/i.test(lowP);
       if (asksNew || isSubstantialNewStory) return 'new';
-      const asksEdit = /\b(change scene|in scene|scene \d+|clip \d+|fix scene|fix text|change background|add rain|make it faster|make it slower|speed up|slow down|yellow box|subtitle|give him|give her|put a|change character|replace character|swap character)\b/i.test(lowP)
-        || (/^(fix|change|replace|swap|update|edit)\b/i.test(lowP) && prompt.length < 160);
+      const asksEdit = /\b(change scene|in scene|scene \d+|clip \d+|fix scene|fix text|change background|add rain|make it faster|make it slower|speed up|slow down|yellow box|subtitle|give him|give her|put a|change character|replace character|swap character|improve|enhance|upgrade|polish|refine|make it|add |remove |3d|4d|horror|scary|blood|darker|better|longer|shorter|behtar)\b/i.test(lowP)
+        || (/^(fix|change|replace|swap|update|edit|improve|enhance|add|remove|make|upgrade|polish)\b/i.test(lowP) && prompt.length < 220);
       if (asksEdit) return 'edit';
     }
     return 'new';
@@ -4041,11 +4041,11 @@
     if (!txt || txt === 'auto') return null;
     const minMatch = txt.match(/^(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes)$/);
     if (minMatch) {
-      return Math.max(5, Math.min(60, Math.round(parseFloat(minMatch[1]) * 60 * 10) / 10));
+      return Math.max(5, Math.min(600, Math.round(parseFloat(minMatch[1]) * 60 * 10) / 10));
     }
     const secMatch = txt.match(/^(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds)?$/);
     if (secMatch) {
-      return Math.max(5, Math.min(60, Math.round(parseFloat(secMatch[1]) * 10) / 10));
+      return Math.max(5, Math.min(600, Math.round(parseFloat(secMatch[1]) * 10) / 10));
     }
     return null;
   }
@@ -4095,16 +4095,17 @@
     }
 
     const parsedDur = parseDurationInput($('storyDurationInput').value);
-    if (parsedDur === 60 && $('storyDurationInput').value.trim()) {
+    if (parsedDur === 600 && $('storyDurationInput').value.trim()) {
       const rawNum = parseFloat($('storyDurationInput').value);
-      if (!Number.isNaN(rawNum) && rawNum > 60) {
-        $('storyDurationInput').value = '1 min';
+      if (!Number.isNaN(rawNum) && rawNum > 600) {
+        $('storyDurationInput').value = '10 min';
       }
     }
     const myJobId = 'job_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
     const ctrl = new AbortController();
     state.currentJobId = myJobId;
     state.abortController = ctrl;
+    const pendingAudioFile = state.attachedAudioFile;
 
     const payload = {
       story,
@@ -4138,6 +4139,14 @@
     const userPreviewTxt = (prompt || story || 'Clone attached video/media').slice(0, 180);
     if (!resumeRunId) {
       appendUserChatBubble(userPreviewTxt, readyMediaRefs);
+      if ($('storyPromptInput')) {
+        $('storyPromptInput').value = '';
+        autoResizePrompt();
+      }
+      if (readyMediaRefs.length) {
+        clearTransientComposerAttachments(false);
+        if (pendingAudioFile) state.attachedAudioFile = pendingAudioFile;
+      }
     }
     const liveCard = createLiveGenerationCard(effMode, initMsg);
     startCircularProgressLoader(initMsg, resumeRunId ? resumePct : 2);
@@ -4209,10 +4218,10 @@
       }
       if (!res) throw new Error('Generation stream ended before completion.');
 
-      if (state.attachedAudioFile) {
+      if (pendingAudioFile) {
         advanceCircularProgress(97, 'Syncing attached audio...');
         const fd = new FormData();
-        fd.append('file', state.attachedAudioFile);
+        fd.append('file', pendingAudioFile);
         await apiJson(`/api/studio/runs/${res.run_id}/audio`, { method: 'POST', body: fd });
       }
       if (state.cancelledJobIds.has(myJobId) || state.currentJobId !== myJobId) {
