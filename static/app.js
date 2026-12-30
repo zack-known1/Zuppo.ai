@@ -771,6 +771,7 @@
       state.modeOverride = null;
       updateDetectedIntentUI();
       autoResizePrompt();
+      if (window.SlashCommandUI) window.SlashCommandUI.refreshComposerSlashBar();
     }
     const modelLbl = getReadableModelLabel();
     updateSidebarModelLabel(modelLbl);
@@ -4470,7 +4471,11 @@
       setStatusLog($('promptStatusLog'), 'Finishing media upload before generating...', '', 2500);
       await waitForPendingMediaUploads();
     }
-    const unifiedText = ($('storyPromptInput')?.value || '').trim();
+    const rawUnifiedText = ($('storyPromptInput')?.value || '').trim();
+    const compiledSlash = (window.SlashCommandUI && rawUnifiedText)
+      ? window.SlashCommandUI.expandPromptForGeneration(rawUnifiedText)
+      : null;
+    const unifiedText = (compiledSlash && compiledSlash.compiledPrompt) ? compiledSlash.compiledPrompt : rawUnifiedText;
     const effMode = detectGenerationIntent();
     state.mode = effMode;
     state.lastCheckpointRunId = '';
@@ -4550,12 +4555,13 @@
       : (effMode === 'edit'
           ? 'Applying requested scene edit...'
           : (effMode === 'clone' ? 'Matching reference media & timeline...' : 'Planning scenes...'));
-    const userPreviewTxt = (prompt || story || 'Clone attached video/media').slice(0, 180);
+    const userPreviewTxt = (rawUnifiedText || prompt || story || 'Clone attached video/media').slice(0, 180);
     if (!resumeRunId) {
       appendUserChatBubble(userPreviewTxt, readyMediaRefs);
       if ($('storyPromptInput')) {
         $('storyPromptInput').value = '';
         autoResizePrompt();
+        if (window.SlashCommandUI) window.SlashCommandUI.refreshComposerSlashBar();
       }
       if (readyMediaRefs.length) {
         clearTransientComposerAttachments(false);
