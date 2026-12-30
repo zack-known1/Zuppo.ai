@@ -1678,6 +1678,64 @@ html, body {
   padding: 12px 6px;
 }
 
+.ai-slash-advisor-card {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(129, 140, 248, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-slash-advisor-hdr {
+  font-size: 11px;
+  font-weight: 700;
+  color: #c7d2fe;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ai-slash-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ai-slash-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(129, 140, 248, 0.45);
+  background: rgba(79, 70, 229, 0.22);
+  color: #e0e7ff;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+}
+
+.ai-slash-pill:hover {
+  background: rgba(99, 102, 241, 0.42);
+  border-color: #a5b4fc;
+}
+
+.ai-slash-pill.is-fix {
+  font-family: inherit;
+  border-color: rgba(251, 191, 36, 0.48);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+}
+
+.ai-slash-pill.is-apply {
+  font-family: inherit;
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(16, 185, 129, 0.24);
+  color: #a7f3d0;
+}
+
 .composer-dropdowns {
   display: flex;
   align-items: center;

@@ -1505,9 +1505,13 @@ for (const c of clips) {
   }
   if (midGrid && !failing.has(st)) {
     const buckets = new Set();
+    let totalLuma = 0;
+    const pxCount = Math.max(1, midGrid.length / 3);
     for (let k = 0; k < midGrid.length; k += 3) {
       buckets.add((midGrid[k] >> 4) + ',' + (midGrid[k+1] >> 4) + ',' + (midGrid[k+2] >> 4));
+      totalLuma += 0.299 * midGrid[k] + 0.587 * midGrid[k+1] + 0.114 * midGrid[k+2];
     }
+    const avgLuma = totalLuma / pxCount;
     if (buckets.size < 2) {
       errors.push('Blank/Single-Color Scene detected in "' + st + '" (unique grid colors=' + buckets.size + ').');
       failing.add(st);
@@ -3662,6 +3666,21 @@ def _load_horror_3d_pbr_src() -> str:
     return ""
 
 
+def _get_sandbox_toolkit_js() -> str:
+    tpl_path = Path(__file__).parent / "templates" / "tampermonkey_engine.js"
+    try:
+        raw = tpl_path.read_text(encoding="utf-8")
+        m = re.search(
+            r"function createToolkitFactorySource\(\)\s*\{\s*return\s*`([\s\S]*?)`;\s*\}\s*const __toolkitScope",
+            raw,
+        )
+        if m:
+            return m.group(1).strip()
+    except Exception:
+        pass
+    return ""
+
+
 def _fill_base(out: str, spec: dict[str, Any], stg2_js: str) -> str:
     return out
 
@@ -4470,8 +4489,9 @@ Strict Visual, Anatomy, Safe-Zone & Coding Quality Rules:
    - Draw hats/caps/turbans cleanly above the brow line (`y <= -headR + 3`) so eyes are NEVER covered.
    - Draw eyebrows, crisp white sclera eyes + centered dark pupils (no giant bug-eye rings), clean thin wire glasses frames (never obscuring eyes), **moustache strictly ABOVE the upper lip**, and clean animated mouths + lip-sync (`state.isSpeaking`).
    - Monkeys/Dogs/Cats/Lions/Cows/Robots: distinct species-locked anatomy (monkeys: fur body, tan belly, round ears, tan heart-shaped muzzle, animated curled tail, agile limbs — never a human body labeled monkey). Support `state && state.overrideCharacter` cleanly!
-4. **Rich Full-Bleed Environments, Props & NO Outdoor Trees Indoors:**
-   - ALWAYS paint the full `360 x 640` canvas edge-to-edge with multi-stop sky/wall gradients, wainscoting/flooring, windows, framed wall paintings/clocks/menus, counters/desks/furniture, potted plants/trees, and multi-part story props (at least 25+ canvas drawing ops, 4+ distinct environmental elements, 6+ colors — NEVER an empty dark navy rounded-rect outline as a room or solid `#0f172a` void!).
+4. **Rich Full-Bleed Environments, Props & NO Pitch-Black Frames:**
+   - ALWAYS paint the full `360 x 640` canvas edge-to-edge with multi-stop sky/wall gradients, wainscoting/flooring, windows, framed wall paintings/clocks/menus, counters/desks/furniture, potted plants/trees, and multi-part story props (at least 25+ canvas drawing ops, 4+ distinct environmental elements, 6+ colors — NEVER an empty dark navy rounded-rect outline as a room or solid `#0f172a`/`#000000` black void behind subtitles!).
+   - **NO PITCH-BLACK SCENES:** Even for horror, night, candle, or ghost stories, ALWAYS illuminate walls/sky/trees with soft twilight/indigo fill (`#112442`–`#263b5e`) + glowing practical lanterns/candles + rim lights so every character and prop reads vividly!
    - **NO OUTDOOR TREES INDOORS:** Strictly FORBID giant brown-trunk outdoor trees (`drawTree`) inside ANY interior scene (`cafe`, `lobby`, `office`, `room`, `hall`, `kitchen`, `bedroom`, `clinic`, `courtroom`, `classroom`, `shop`) — use potted indoor plants (`drawPottedPlant`) instead!
    - Render organic multi-layer fire (`glow + deep-red S-curve + amber mid + yellow-white core + rising embers`, never giant flat triangles), realistic safe/vault doors with watch vs empty velvet tray, blooming tulips/watering arcs, ironing tables with steam, and slatted gates/chai cups when mentioned in a story.
    - Strict 6-layer Z-order: 1. Sky/walls/moon/clouds -> 2. Distant hills/buildings/windows/paintings/clocks/overlap-free outdoor trees -> 3. Midground furniture (chair back/bench/stool/gate) -> 4. Grounded characters -> 5. Foreground desks/counters/tables/props/potted plants -> 6. VFX, dynamically sized location badges, and handle watermark.
@@ -5250,9 +5270,13 @@ for (const c of clips) {
   }
   if (midGrid && !failing.has(st)) {
     const buckets = new Set();
+    let totalLuma = 0;
+    const pxCount = Math.max(1, midGrid.length / 3);
     for (let k = 0; k < midGrid.length; k += 3) {
       buckets.add((midGrid[k] >> 4) + ',' + (midGrid[k+1] >> 4) + ',' + (midGrid[k+2] >> 4));
+      totalLuma += 0.299 * midGrid[k] + 0.587 * midGrid[k+1] + 0.114 * midGrid[k+2];
     }
+    const avgLuma = totalLuma / pxCount;
     // Check flat upper-wall single-color ratio across y = 0..380 (rows 0..18 of 18x32)
     const wallCounts = Object.create(null);
     let maxWallCount = 0;
@@ -5267,6 +5291,9 @@ for (const c of clips) {
 
     if (buckets.size < 2) {
       errors.push('Blank/Single-Color Scene detected in "' + st + '" (unique grid colors=' + buckets.size + ').');
+      failing.add(st);
+    } else if (avgLuma < 14) {
+      errors.push('Pitch-Black Scene Detected in "' + st + '" (avgLuma=' + avgLuma.toFixed(1) + '). Do NOT paint crushed pure-black frames: add misty indigo/taupe ambient fill, visible walls/trees, glowing lanterns/candles, and lit character silhouettes!');
       failing.add(st);
     } else if (midStats.ops < 8) {
       errors.push('Empty/Stub Scene detected in "' + st + '" (drawOps=' + midStats.ops + '). Draw full backgrounds, props, and characters.');

@@ -851,11 +851,12 @@
       const visionNote = res.routed_for_vision ? ' (vision for attached media)' : '';
       state.chatHistory.push({ role: 'assistant', text: reply });
       if (state.chatHistory.length > 20) state.chatHistory = state.chatHistory.slice(-20);
-      appendAiChatBubble({
+      const aiCardEl = appendAiChatBubble({
         metaLabel: `${usedName}${visionNote} • Ran for ${elapsedStr}`,
         text: reply,
         recommendations: res.recommendations || []
       });
+      attachInChatSlashAdvisory(aiCardEl, `${effectiveText}\n${reply}`);
     } catch (err) {
       if (thinkingCard) thinkingCard.remove();
       appendAiChatBubble({ metaLabel: `${thinkingLabel} • Error`, text: err.message });
@@ -863,6 +864,87 @@
       state.isChatting = false;
       if ($('askAiChatBtn')) $('askAiChatBtn').disabled = false;
     }
+  }
+
+  function attachInChatSlashAdvisory(bubbleEl, probeText, autoAppliedTags = null) {
+    const Eng = window.SlashCommandEngine;
+    if (!bubbleEl || !Eng || !String(probeText || '').trim()) return;
+    const aspectRatio = $('storyAspectSelect')?.value || '9:16';
+    const durNum = parseFloat($('storyDurationInput')?.value || '') || 0;
+    const style = state.styleTier || '2d_classic';
+    const ctx = { text: probeText, style, aspectRatio, duration: durNum, activeCommands: Eng.extractSlashCommands($('storyPromptInput')?.value || '') };
+    const rec = Eng.analyzeOfflineRecommendations(ctx);
+    const audit = Eng.auditMissingElements(ctx);
+    const missing = audit.items.filter(it => !it.ok).slice(0, 4);
+
+    const card = document.createElement('div');
+    card.className = 'ai-slash-advisor-card';
+    const hdr = document.createElement('div');
+    hdr.className = 'ai-slash-advisor-hdr';
+    hdr.innerHTML = autoAppliedTags && autoAppliedTags.length
+      ? `<span>✨ Auto-Added to Video: ${autoAppliedTags.join(' ')}</span><span>${rec.detectedGenres[0] || ''}</span>`
+      : `<span>⌘ Recommended /words (${rec.detectedGenres[0] || 'Story'})</span><span style="font-weight:500;opacity:0.85;">Click to add</span>`;
+    card.appendChild(hdr);
+
+    const pills = document.createElement('div');
+    pills.className = 'ai-slash-pills';
+    const suggestedCmds = [...(rec.coreLook || []).slice(0, 2), ...(rec.cameraMovement || []).slice(0, 2), ...(rec.editingPacing || []).slice(0, 1)];
+    suggestedCmds.forEach(c => {
+      if (!c || !c.cmd) return;
+      const p = document.createElement('button');
+      p.type = 'button';
+      p.className = 'ai-slash-pill';
+      p.textContent = `+ ${c.cmd}`;
+      p.title = `${c.shortDesc}\n(${c.category})`;
+      p.onclick = () => {
+        if (window.SlashCommandUI) window.SlashCommandUI.insertCommand(c.cmd);
+        p.textContent = `✓ ${c.cmd}`;
+      };
+      pills.appendChild(p);
+    });
+
+    missing.forEach(it => {
+      const fp = document.createElement('button');
+      fp.type = 'button';
+      fp.className = 'ai-slash-pill is-fix';
+      fp.textContent = it.fixLabel;
+      fp.title = it.warn;
+      fp.onclick = () => {
+        const el = $('storyPromptInput');
+        if (el) {
+          const cur = (el.value || '').trim();
+          el.value = cur ? `${cur} ${it.fixAddition}` : it.fixAddition;
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        fp.textContent = `✓ Added`;
+      };
+      pills.appendChild(fp);
+    });
+
+    if (!autoAppliedTags || !autoAppliedTags.length) {
+      const applyBtn = document.createElement('button');
+      applyBtn.type = 'button';
+      applyBtn.className = 'ai-slash-pill is-apply';
+      applyBtn.textContent = '✨ Apply All & Generate Video';
+      applyBtn.onclick = () => {
+        if (state.isGenerating) return;
+        const el = $('storyPromptInput');
+        const packCmds = (rec.applyPack || []).map(x => x.cmd).join(' ');
+        if (el) {
+          const baseTxt = (el.value || '').trim() || probeText.split('\n')[0].slice(0, 600);
+          el.value = `${baseTxt} ${packCmds}`.trim();
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        state.modeOverride = 'new';
+        updateDetectedIntentUI();
+        runGeneration();
+      };
+      pills.appendChild(applyBtn);
+    }
+
+    card.appendChild(pills);
+    bubbleEl.appendChild(card);
+    scrollAiFeedToBottom();
   }
 
   function restorePromptDraft() {
@@ -4472,13 +4554,52 @@
       await waitForPendingMediaUploads();
     }
     const rawUnifiedText = ($('storyPromptInput')?.value || '').trim();
-    const compiledSlash = (window.SlashCommandUI && rawUnifiedText)
-      ? window.SlashCommandUI.expandPromptForGeneration(rawUnifiedText)
-      : null;
-    const unifiedText = (compiledSlash && compiledSlash.compiledPrompt) ? compiledSlash.compiledPrompt : rawUnifiedText;
     const effMode = detectGenerationIntent();
     state.mode = effMode;
     state.lastCheckpointRunId = '';
+
+    let unifiedText = rawUnifiedText;
+    let autoAppliedCmds = [];
+    if (window.SlashCommandEngine && rawUnifiedText) {
+      const Eng = window.SlashCommandEngine;
+      const aspect = $('storyAspectSelect')?.value || '9:16';
+      const durHint = parseFloat($('storyDurationInput')?.value || '') || 0;
+      const style = state.styleTier || '2d_classic';
+      const existingCmds = Eng.extractSlashCommands(rawUnifiedText);
+      const lowSet = new Set(existingCmds.map(c => c.toLowerCase()));
+      const additions = [];
+      let augmentedRaw = rawUnifiedText;
+
+      if (effMode !== 'edit') {
+        const rec = Eng.analyzeOfflineRecommendations({
+          text: rawUnifiedText,
+          style,
+          aspectRatio: aspect,
+          duration: durHint,
+          activeCommands: existingCmds
+        });
+        (rec.applyPack || []).forEach(c => {
+          if (!c || !c.cmd || lowSet.has(c.cmd.toLowerCase())) return;
+          const lintIf = Eng.checkConflictsAndOverload([...existingCmds, ...autoAppliedCmds, c.cmd]);
+          if (!lintIf.conflicts.length && !lintIf.overload) {
+            autoAppliedCmds.push(c.cmd);
+            lowSet.add(c.cmd.toLowerCase());
+          }
+        });
+        if (autoAppliedCmds.length) {
+          augmentedRaw = `${rawUnifiedText} ${autoAppliedCmds.join(' ')}`.trim();
+        }
+        const audit = Eng.auditMissingElements({ text: augmentedRaw, style, aspectRatio: aspect });
+        audit.items.forEach(it => {
+          if (!it.ok && ['lighting_mood', 'camera_motion', 'atmosphere_vfx', 'subtitle_overlay', 'aspect_safe_zone', 'style_anchor'].includes(it.id)) {
+            additions.push(it.fixAddition);
+          }
+        });
+      }
+      additions.push('MANDATORY VISIBILITY: illuminate walls, sky, mist, practical lamps, and character silhouettes with balanced ambient fill — NEVER render solid pitch-black #000000 screens behind subtitles');
+      const compiled = Eng.compileFinalPrompt(augmentedRaw, { rawMode: false, acceptedAdditions: additions });
+      if (compiled && compiled.compiledPrompt) unifiedText = compiled.compiledPrompt;
+    }
 
     const story = effMode === 'edit' ? '' : unifiedText;
     const prompt = effMode === 'edit' ? unifiedText : '';
@@ -4685,12 +4806,13 @@
       const charList = Object.values(sm.characters || {}).map(c => c.name || c.id).filter(Boolean);
       const summaryText = `Generated **"${res.title}"** (${res.duration}s • ${res.clips_count} scenes • ${res.aspect_ratio || '9:16'})${charList.length ? `\nCast: ${charList.join(', ')}` : ''}\n\n**Scenes built:**`;
       state.chatHistory.push({ role: 'assistant', text: summaryText });
-      appendAiChatBubble({
+      const genBubble = appendAiChatBubble({
         metaLabel: '',
         text: summaryText,
         scenes: sm.clips || [],
         recommendations: res.recommendations || []
       });
+      attachInChatSlashAdvisory(genBubble, `${rawUnifiedText}\n${res.title || ''}`, autoAppliedCmds);
       if (res.backup_notice) {
         setStatusLog($('promptStatusLog'), `${res.backup_notice} (${res.duration}s • ${res.clips_count} scenes)`, 'warn', 6500);
       } else if (res.conflict_warning) {

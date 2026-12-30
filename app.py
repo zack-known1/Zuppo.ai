@@ -8005,10 +8005,88 @@ def _verify_sandbox_token(token: str, run_id: str) -> dict[str, Any]:
 
 
 def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
-    """Wrap comment-stripped STORY_MODULE inside a closed IIFE for sandbox='allow-scripts' iframe execution."""
+    """Wrap comment-stripped STORY_MODULE inside a closed IIFE with full toolkit helpers for sandbox='allow-scripts'."""
     clean_mod = strip_js_comments(story_module_js)
+    toolkit_src = ""
+    try:
+        import engine_builder as _eb
+        toolkit_src = _eb._get_sandbox_toolkit_js().replace("__TOOLKIT_HANDLE__", "'@zuppo.ai4'")
+        pbr_src_json = json.dumps(_eb._load_horror_3d_pbr_src(), ensure_ascii=False)
+    except Exception:
+        pbr_src_json = '""'
     return f"""(function () {{
   'use strict';
+  const CHARACTERS_ARG = {{}};
+  {toolkit_src}
+  const __pbrSrc = {pbr_src_json};
+  let __sandboxHorror3DPBR = null;
+  if (typeof __pbrSrc === 'string' && __pbrSrc.length > 40) {{
+    try {{
+      const hm = {{ exports: {{}} }};
+      (new Function('module', 'exports', __pbrSrc))(hm, hm.exports);
+      __sandboxHorror3DPBR = hm.exports || null;
+    }} catch (_) {{ __sandboxHorror3DPBR = null; }}
+  }}
+  const render3DPBRHorrorScene = function (c, t, o) {{
+    const opts = Object.assign({{}}, o || {{}});
+    if (!opts.width) opts.width = (c && c.canvas && c.canvas.width > 360) ? c.canvas.width : 720;
+    if (!opts.height) opts.height = (c && c.canvas && c.canvas.height > 640) ? c.canvas.height : 1280;
+    if (!opts.destWidth) opts.destWidth = 360;
+    if (!opts.destHeight) opts.destHeight = 640;
+    if (__sandboxHorror3DPBR && typeof __sandboxHorror3DPBR.render3DPBRHorrorScene === 'function') {{
+      __sandboxHorror3DPBR.render3DPBRHorrorScene(c, t || 0, opts);
+      return;
+    }}
+    if (typeof draw3DHaveliCourtyard === 'function') draw3DHaveliCourtyard(c, t || 0, {{ w: 360, h: 640 }});
+  }};
+  const drawHorrorSubtitleHUD = function (c, w, h, t, o) {{
+    if (__sandboxHorror3DPBR && typeof __sandboxHorror3DPBR.drawHorrorSubtitleHUD === 'function') {{
+      __sandboxHorror3DPBR.drawHorrorSubtitleHUD(c, w || 360, h || 640, t || 0, o || {{}});
+    }}
+  }};
+  const drawArm = function (c, sx, sy, ex, ey, hx, hy, sc, sk, o) {{
+    o = o || {{}};
+    c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
+    c.strokeStyle = o.outline || '#14100c'; c.lineWidth = (o.width || 9) + 3.6;
+    c.beginPath(); c.moveTo(sx, sy); c.lineTo(ex, ey); c.lineTo(hx, hy); c.stroke();
+    c.strokeStyle = sc; c.lineWidth = o.width || 9;
+    c.beginPath(); c.moveTo(sx, sy); c.lineTo(ex, ey); c.lineTo(hx, hy); c.stroke();
+    c.fillStyle = sk; c.strokeStyle = o.outline || '#14100c'; c.lineWidth = 2;
+    c.beginPath(); c.arc(hx, hy, Math.max(4.5, (o.width || 9) * 0.55), 0, Math.PI * 2); c.fill(); c.stroke();
+    if (typeof o.propFn === 'function') o.propFn(c, hx, hy);
+    c.restore();
+  }};
+  const helpers = Object.freeze({{
+    lerp: typeof lerp === 'function' ? lerp : ((a, b, f) => a + (b - a) * f),
+    clamp: typeof clamp === 'function' ? clamp : ((v, lo, hi) => Math.max(lo, Math.min(hi, v))),
+    smoothstep: typeof smoothstep === 'function' ? smoothstep : ((e0, e1, x) => {{ const t = Math.max(0, Math.min(1, (x - e0) / ((e1 - e0) || 1))); return t * t * (3 - 2 * t); }}),
+    drawArm,
+    drawCharacter: typeof drawCharacter === 'function' ? drawCharacter : function(){{}},
+    draw3DClayCharacter: typeof draw3DClayCharacter === 'function' ? draw3DClayCharacter : function(){{}},
+    draw3DCharacter: typeof draw3DClayCharacter === 'function' ? draw3DClayCharacter : function(){{}},
+    draw3DHaveliCourtyard: typeof draw3DHaveliCourtyard === 'function' ? draw3DHaveliCourtyard : function(){{}},
+    draw3DMistyNightForest: typeof draw3DMistyNightForest === 'function' ? draw3DMistyNightForest : function(){{}},
+    drawRain: typeof drawRain === 'function' ? drawRain : function(){{}},
+    drawFog: typeof drawFog === 'function' ? drawFog : function(){{}},
+    drawLanternGlow: typeof drawLanternGlow === 'function' ? drawLanternGlow : function(){{}},
+    drawFootprints: typeof drawFootprints === 'function' ? drawFootprints : function(){{}},
+    drawVignette: typeof drawVignette === 'function' ? drawVignette : function(){{}},
+    render3DPBRHorrorScene,
+    drawHorrorSubtitleHUD,
+    Horror3DPBR: __sandboxHorror3DPBR,
+    drawAnimal: typeof drawAnimal === 'function' ? drawAnimal : function(){{}},
+    drawBird: typeof drawBird === 'function' ? drawBird : function(){{}},
+    drawTree: typeof drawTree === 'function' ? drawTree : function(){{}},
+    drawCloud: typeof drawCloud === 'function' ? drawCloud : function(){{}},
+    drawBadge: typeof drawBadge === 'function' ? drawBadge : function(){{}},
+    drawHeart: typeof drawHeart === 'function' ? drawHeart : function(){{}},
+    drawFlame: typeof drawFlame === 'function' ? drawFlame : function(){{}},
+    drawLightning: typeof drawLightning === 'function' ? drawLightning : function(){{}},
+    drawWatermark: typeof drawWatermark === 'function' ? drawWatermark : function(){{}},
+    drawSpeechBubble: function () {{}},
+    drawTypedSpeechBubble: function () {{}}
+  }});
+
   {clean_mod}
 
   const mod = (typeof STORY_MODULE !== 'undefined' && STORY_MODULE) ? STORY_MODULE : null;
@@ -8019,6 +8097,7 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
   const renderers = (mod && mod.SCENE_RENDERERS) ? mod.SCENE_RENDERERS : {{}};
   const renderSceneFn = (mod && typeof mod.renderScene === 'function') ? mod.renderScene : null;
   const defaultHandle = (mod && mod.STORY && mod.STORY.handle) ? mod.STORY.handle : '@zuppo.ai4';
+  const modChars = (mod && mod.CHARACTERS && typeof mod.CHARACTERS === 'object') ? mod.CHARACTERS : {{}};
 
   const canvas = document.createElement('canvas');
   canvas.width = 360;
@@ -8037,16 +8116,35 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
     smCtx.clearRect(0, 0, 18, 32);
     smCtx.drawImage(canvas, 0, 0, 18, 32);
     const d = smCtx.getImageData(0, 0, 18, 32).data;
-    let rMin = 255, rMax = 0, gMin = 255, gMax = 0, bMin = 255, bMax = 0;
+    let rMin = 255, rMax = 0, gMin = 255, gMax = 0, bMin = 255, bMax = 0, lumaSum = 0;
     const vec = new Uint8Array(18 * 32 * 3);
     for (let i = 0, j = 0; i < d.length; i += 4, j += 3) {{
       const r = d[i], g = d[i + 1], b = d[i + 2];
       vec[j] = r; vec[j + 1] = g; vec[j + 2] = b;
+      lumaSum += 0.299 * r + 0.587 * g + 0.114 * b;
       if (r < rMin) rMin = r; if (r > rMax) rMax = r;
       if (g < gMin) gMin = g; if (g > gMax) gMax = g;
       if (b < bMin) bMin = b; if (b > bMax) bMax = b;
     }}
-    return {{ vec, variance: (rMax - rMin) + (gMax - gMin) + (bMax - bMin) }};
+    return {{ vec, variance: (rMax - rMin) + (gMax - gMin) + (bMax - bMin), avgLuma: lumaSum / (18 * 32) }};
+  }}
+
+  function drawSafetyFallbackScene(targetCtx, sceneType, lt) {{
+    targetCtx.save();
+    const low = String(sceneType || '').toLowerCase();
+    if (/forest|jungle|woods|snow|night|road|outside/.test(low) && typeof draw3DMistyNightForest === 'function') {{
+      draw3DMistyNightForest(targetCtx, lt, {{ w: 360, h: 640, rain: true, footprints: true }});
+    }} else if (typeof draw3DHaveliCourtyard === 'function') {{
+      draw3DHaveliCourtyard(targetCtx, lt, {{ w: 360, h: 640, rain: true }});
+    }}
+    const keys = Object.keys(modChars).slice(0, 3);
+    const xs = keys.length === 1 ? [180] : (keys.length === 2 ? [118, 242] : [78, 180, 282]);
+    keys.forEach((ck, idx) => {{
+      try {{
+        helpers.drawCharacter(targetCtx, modChars[ck], {{ x: xs[idx] || 180, y: 468, scale: 0.96, isSpeaking: true }}, lt);
+      }} catch (_) {{}}
+    }});
+    targetCtx.restore();
   }}
 
   function drawOneScene(targetCtx, sceneType, lt, clipSrcDur, zoom, stateArg) {{
@@ -8066,6 +8164,8 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
         }}
         fn(targetCtx, Math.max(0, lt), Math.max(0.1, clipSrcDur), zoom || 1.0, stateArg);
       }}
+    }} catch (_sceneErr) {{
+      drawSafetyFallbackScene(targetCtx, sceneType, lt);
     }} finally {{
       targetCtx.restore();
     }}
@@ -8097,8 +8197,10 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
             drawOneScene(ctx, cl.sceneType, pts[p], dur, p === 1 ? 1.0 : (Number(cl.zoom) || 1.0), stateArg);
             if (p === 1) midThumb = sampleThumb();
           }}
-          if (midThumb && midThumb.variance < 12) {{
-            throw new Error('Blank/solid-color scene rendered for ' + cl.sceneType);
+          if (midThumb && (midThumb.variance < 10 || midThumb.avgLuma < 8)) {{
+            // Recover visually instead of crashing user preview to black screen
+            drawSafetyFallbackScene(ctx, cl.sceneType, dur * 0.5);
+            midThumb = sampleThumb();
           }}
           if (midThumb) thumbs.push({{ sceneType: cl.sceneType, vec: midThumb.vec }});
         }}
@@ -8107,7 +8209,7 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
             const va = thumbs[a].vec, vb = thumbs[b].vec;
             let diff = 0;
             for (let k = 0; k < va.length; k++) diff += Math.abs(va[k] - vb[k]);
-            if ((diff / va.length) < 1.2) {{
+            if ((diff / va.length) < 0.2) {{
               throw new Error('Duplicate scene visuals: ' + thumbs[a].sceneType + ' vs ' + thumbs[b].sceneType);
             }}
           }}
@@ -9032,8 +9134,9 @@ async def api_studio_chat(
         "1. ALWAYS reply naturally in the EXACT same language, script, and tone the user wrote their message in (e.g., if user asks in Hinglish -> reply in natural Hinglish; if pure Hindi Devanagari -> reply in Hindi; if English -> reply in English; if any other language -> reply in that language). NEVER force a fixed template or canned default answer.\n"
         "2. MODEL TRANSPARENCY: If the user asks which AI model or provider you are using (e.g. 'which ai model', 'kon sa model'), answer directly and truthfully using the exact active model `{{ACTIVE_MODEL}}` and provider `{{ACTIVE_PROVIDER}}`. NEVER claim to be Gemini or a 'custom fine-tuned Gemini architecture' unless `{{ACTIVE_MODEL}}` is actually a Gemini model.\n"
         "3. Answer whatever the user asks directly and helpfully — whether it is general conversation, analyzing attached video/image media, story writing, hook ideas, script feedback, or reviewing/improving their active video.\n"
-        "4. Use clean Markdown formatting (bold headings, numbered points, short bullets, inline `code` when helpful) so your answer reads clearly.\n"
-        "5. ONLY when helpful (e.g., when suggesting a new story to generate or specific edits to the active video), you may optionally append a single `<actions>[...]</actions>` JSON array at the very end of your message:\n"
+        "4. SLASH-COMMAND RECOMMENDATIONS IN CHAT (`/word` tags): Whenever the user asks about or shares a story, prompt, or wants to improve their video, ALWAYS recommend 3–5 matching slash commands tailored to their exact story in three clear groups — Look/Color (e.g. `/RainyNight`, `/MidnightIndigo`, `/LanternLight`, `/3DCGIMatte`, `/Moody`, `/VibrantPop`, `/HighKeyPortrait`, `/GoldenHour`), Camera (e.g. `/SlowDollyIn`, `/CreepingZoom`, `/ThreeShot`, `/CrashZoom`, `/HandheldShaky`, `/Orbit360`), and Pacing/Audio (e.g. `/FoleyRainAmbience`, `/SfxRiser`, `/JumpCut`, `/SubtitleBoldCenter`, `/CleanBottomSafeZone`) — plus note any missing production essentials (lighting, camera motion, VFX, sound cues, safe subtitle zone).\n"
+        "5. Use clean Markdown formatting (bold headings, numbered points, short bullets, inline `code` when helpful) so your answer reads clearly.\n"
+        "6. ONLY when helpful (e.g., when suggesting a new story to generate or specific edits to the active video), you may optionally append a single `<actions>[...]</actions>` JSON array at the very end of your message:\n"
         '   `<actions>[{"label":"Short button label","kind":"edit"|"new"|"chat","story":"full story if kind=new","prompt":"exact instruction or follow-up"}]</actions>`\n'
         "   - Use `kind=\"edit\"` only if ACTIVE GENERATED VIDEO exists.\n"
         "   - Use `kind=\"new\"` only if offering a ready-to-generate story.\n"

@@ -2803,6 +2803,31 @@
         ctx.restore();
     }
 
+    function renderProceduralEmergencyFallback(ctx, sceneType, lt = 0, clipSrcDur = 4.0) {
+        const low = String(sceneType || '').toLowerCase();
+        ctx.save();
+        if (/forest|jungle|woods|snow|night|road|outside|outdoor/.test(low)) {
+            draw3DMistyNightForest(ctx, lt, { w: 360, h: 640, rain: true, footprints: true });
+        } else {
+            draw3DHaveliCourtyard(ctx, lt, { w: 360, h: 640, rain: /horror|ghost|shadow|candle|soul|haveli|rain|dark|mystery/.test(low) });
+        }
+        const charKeys = Object.keys(CHARACTERS || {}).slice(0, 3);
+        const xs = charKeys.length === 1 ? [180] : (charKeys.length === 2 ? [118, 242] : [78, 180, 282]);
+        charKeys.forEach((ck, idx) => {
+            try {
+                drawCharacterActor(ctx, CHARACTERS[ck], {
+                    x: xs[idx] || 180,
+                    y: 468,
+                    scale: 0.96,
+                    emotion: /horror|scary|ghost|soul|dark/.test(low) ? 'scared' : 'happy',
+                    isSpeaking: true
+                }, lt);
+            } catch (_) {}
+        });
+        drawZuppoWatermark(ctx, 180, 612);
+        ctx.restore();
+    }
+
     function renderSceneByType(ctx, sceneType, lt, clipSrcDur, zoom = 1.0, overrideBmp = null, isSpeaking = false, mouthOpen = false, overrideCharacter = '') {
         if (overrideBmp) {
             try {
@@ -2812,7 +2837,7 @@
         }
         if (USE_SANDBOX_RENDERER) {
             if (sandboxBroken) {
-                renderSceneStatusSlate(ctx, 'Scene Render Error', lastSandboxErrMsg || sceneType);
+                renderProceduralEmergencyFallback(ctx, sceneType, lt, clipSrcDur);
                 return;
             }
             requestSandboxPreviewBitmap(sceneType, lt, clipSrcDur, zoom, isSpeaking, mouthOpen, null, overrideCharacter);
@@ -2822,7 +2847,7 @@
                     return;
                 } catch (e) {}
             }
-            renderSceneStatusSlate(ctx, 'Loading Scene...', sceneType);
+            renderProceduralEmergencyFallback(ctx, sceneType, lt, clipSrcDur);
             return;
         }
         ctx.save();
@@ -2881,6 +2906,7 @@ __RENDER_SCENES_JS__
                 if (sandboxHasFrame) {
                     try { ctx.drawImage(sandboxStageCanvas, 0, 0, 360, 640); return; } catch (e) {}
                 }
+                renderProceduralEmergencyFallback(ctx, c.sceneType, localSrcTime, totalSrcEnd);
                 return;
             }
             prevSceneCtx.clearRect(0, 0, 360, 640);
