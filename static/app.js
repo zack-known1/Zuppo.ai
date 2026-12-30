@@ -253,12 +253,36 @@
     return secs ? `${mins}m ${secs}s` : `${mins}m`;
   }
 
-  function appendUserChatBubble(text) {
+  function appendUserChatBubble(text, attachments = []) {
     const feed = $('aiDirectorFeed');
     if (!feed) return null;
     clearEmptyGreetingIfAny();
     const msg = document.createElement('div');
     msg.className = 'ai-msg is-user';
+    if (Array.isArray(attachments) && attachments.length) {
+      const attWrap = document.createElement('div');
+      attWrap.className = 'ai-user-attachments';
+      attachments.forEach(item => {
+        if (!item) return;
+        const pill = document.createElement('div');
+        pill.className = 'ai-user-att-pill';
+        if (item.thumbUrl) {
+          const img = document.createElement('img');
+          img.src = item.thumbUrl;
+          img.alt = item.name || 'media';
+          pill.appendChild(img);
+        } else {
+          const ico = document.createElement('span');
+          ico.textContent = item.kind === 'video' ? '🎬' : '🖼';
+          pill.appendChild(ico);
+        }
+        const lbl = document.createElement('span');
+        lbl.textContent = item.name || (item.kind === 'video' ? 'Video' : 'Image');
+        pill.appendChild(lbl);
+        attWrap.appendChild(pill);
+      });
+      msg.appendChild(attWrap);
+    }
     const body = document.createElement('div');
     body.className = 'ai-msg-body';
     body.textContent = String(text || '');
@@ -492,29 +516,46 @@
     feed.appendChild(empty);
   }
 
+  const pendingUploadPromises = new Set();
+
+  async function waitForPendingMediaUploads() {
+    while (pendingUploadPromises.size > 0) {
+      await Promise.allSettled(Array.from(pendingUploadPromises));
+    }
+  }
+
   async function sendAiChatMessage(customText = null) {
     if (state.isChatting || state.isGenerating) return;
     const promptEl = $('storyPromptInput');
     const rawFromInput = (promptEl?.value || '').trim();
     const msgText = (customText !== null ? String(customText) : rawFromInput).trim();
-    if (!msgText) {
+    if (!msgText && !state.attachedMediaRefs.length && !pendingUploadPromises.size) {
       promptEl?.focus();
       return;
     }
 
-    appendUserChatBubble(msgText);
-    state.chatHistory.push({ role: 'user', text: msgText });
+    state.isChatting = true;
+    if ($('askAiChatBtn')) $('askAiChatBtn').disabled = true;
+    if (pendingUploadPromises.size > 0) {
+      setStatusLog($('promptStatusLog'), 'Finishing media upload before sending...', '', 2500);
+      await waitForPendingMediaUploads();
+    }
+
+    const effectiveText = msgText || 'Please analyze the attached video/image.';
+    const attachedSnap = state.attachedMediaRefs
+      .filter(x => x && x.ref_id)
+      .map(x => ({ ref_id: x.ref_id, kind: x.kind, name: x.name, thumbUrl: x.thumbUrl }));
+
+    appendUserChatBubble(effectiveText, attachedSnap);
+    state.chatHistory.push({ role: 'user', text: effectiveText });
     if (customText === null && promptEl) {
       promptEl.value = '';
       autoResizePrompt();
     }
 
-    state.isChatting = true;
-    if ($('askAiChatBtn')) $('askAiChatBtn').disabled = true;
     const startedAt = Date.now();
     const { provider, model } = getActiveModelPayload();
     const thinkingLabel = provider === 'zuppo_local' ? 'Zuppo Engine' : (model || provider || 'Gemini');
-    updateSidebarModelLabel(thinkingLabel);
     const thinkingCard = appendAiChatBubble({ metaLabel: `${thinkingLabel} • Thinking...`, text: '' });
 
     try {
@@ -522,13 +563,14 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          message: msgText,
+          message: effectiveText,
           provider,
           model,
           lang: $('storyLangSelect')?.value || 'english',
           story: '',
           prompt: customText === null ? '' : rawFromInput,
           active_run_id: state.hasActiveVideo && state.activeRunId ? state.activeRunId : null,
+          reference_ids: attachedSnap.map(x => x.ref_id),
           history: state.chatHistory.slice(-10)
         })
       });
@@ -536,11 +578,11 @@
       const reply = res.reply || '';
       const elapsedStr = formatElapsedCompact(Date.now() - startedAt);
       const usedName = res.model || res.provider || thinkingLabel;
-      updateSidebarModelLabel(usedName);
+      const visionNote = res.routed_for_vision ? ' (vision for attached media)' : '';
       state.chatHistory.push({ role: 'assistant', text: reply });
       if (state.chatHistory.length > 20) state.chatHistory = state.chatHistory.slice(-20);
       appendAiChatBubble({
-        metaLabel: `${usedName} • Ran for ${elapsedStr}`,
+        metaLabel: `${usedName}${visionNote} • Ran for ${elapsedStr}`,
         text: reply,
         recommendations: res.recommendations || []
       });
@@ -665,8 +707,11 @@
 
   function clearTransientComposerAttachments(resetChars = true) {
     state.attachedMediaRefs.forEach(item => {
-      if (item && item.thumbUrl) {
+      if (item && item.thumbUrl && item.thumbUrl.startsWith('blob:')) {
         try { URL.revokeObjectURL(item.thumbUrl); } catch {}
+      }
+      if (item && item.videoObjUrl) {
+        try { URL.revokeObjectURL(item.videoObjUrl); } catch {}
       }
     });
     state.attachedMediaRefs = [];
@@ -2602,7 +2647,9 @@
 
   function renderUnifiedModelDropdown() {
     const sel = $('unifiedModelSelect');
-    const prevVal = sel.value || '';
+    let savedVal = '';
+    try { savedVal = localStorage.getItem('zuppo_selected_model_v1') || ''; } catch {}
+    const prevVal = sel.value || savedVal || '';
     sel.innerHTML = '';
 
     const orderedProviders = [...state.providers].sort((a, b) => {
@@ -2662,6 +2709,7 @@
 
   function syncSelectedModelState() {
     const val = $('unifiedModelSelect').value || 'gemini::gemini-3.5-flash';
+    try { localStorage.setItem('zuppo_selected_model_v1', val); } catch {}
     const [prov, mod] = val.split('::');
     state.selectedProvider = prov || 'gemini';
     state.selectedModel = mod || '';
@@ -2842,23 +2890,56 @@
     strip.classList.remove('hidden');
     state.attachedMediaRefs.forEach((item, idx) => {
       const chip = document.createElement('div');
-      chip.className = 'ref-chip';
-      chip.title = item.name;
+      chip.className = `ref-chip${item.uploading ? ' is-uploading' : ''}`;
+      chip.title = item.name || 'Attached media';
+
+      const thumb = document.createElement('div');
+      thumb.className = 'ref-chip-thumb';
       if (item.thumbUrl) {
         const img = document.createElement('img');
         img.src = item.thumbUrl;
-        img.alt = item.name;
-        chip.appendChild(img);
+        img.alt = item.name || 'media';
+        thumb.appendChild(img);
+      } else if (item.kind === 'video' && item.videoObjUrl) {
+        const vid = document.createElement('video');
+        vid.src = item.videoObjUrl;
+        vid.muted = true;
+        vid.playsInline = true;
+        vid.preload = 'metadata';
+        vid.onloadeddata = () => {
+          try { vid.currentTime = Math.min(0.2, (vid.duration || 1) * 0.1); } catch {}
+        };
+        thumb.appendChild(vid);
       } else {
         const ico = document.createElement('span');
         ico.textContent = item.kind === 'video' ? '🎞' : '🖼';
-        chip.appendChild(ico);
+        thumb.appendChild(ico);
       }
+      if (item.kind === 'video') {
+        const play = document.createElement('span');
+        play.className = 'ref-chip-play';
+        play.textContent = '▶';
+        thumb.appendChild(play);
+      }
+      chip.appendChild(thumb);
+
+      const meta = document.createElement('div');
+      meta.className = 'ref-chip-meta';
       const nm = document.createElement('span');
       nm.className = 'ref-chip-name';
-      nm.textContent = item.name;
-      nm.title = item.name;
-      chip.appendChild(nm);
+      nm.textContent = item.name || (item.kind === 'video' ? 'Video' : 'Image');
+      nm.title = item.name || '';
+      const sub = document.createElement('span');
+      sub.className = 'ref-chip-sub';
+      if (item.uploading) {
+        sub.textContent = 'Uploading...';
+      } else if (item.kind === 'video') {
+        sub.textContent = item.durationSec ? `Video • ${Math.round(item.durationSec)}s` : 'Video ready';
+      } else {
+        sub.textContent = 'Image ready';
+      }
+      meta.append(nm, sub);
+      chip.appendChild(meta);
 
       const del = document.createElement('button');
       del.type = 'button';
@@ -2866,8 +2947,14 @@
       del.textContent = '×';
       del.title = 'Remove';
       del.onclick = () => {
-        if (item.thumbUrl) URL.revokeObjectURL(item.thumbUrl);
-        state.attachedMediaRefs.splice(idx, 1);
+        if (item.thumbUrl && item.thumbUrl.startsWith('blob:')) {
+          try { URL.revokeObjectURL(item.thumbUrl); } catch {}
+        }
+        if (item.videoObjUrl) {
+          try { URL.revokeObjectURL(item.videoObjUrl); } catch {}
+        }
+        const rmIdx = state.attachedMediaRefs.indexOf(item);
+        if (rmIdx >= 0) state.attachedMediaRefs.splice(rmIdx, 1);
         renderRefMediaStrip();
         updateDetectedIntentUI();
       };
@@ -2876,7 +2963,7 @@
     });
   }
 
-  async function extractBrowserVideoKeyframes(file, maxFrames = 10) {
+  async function extractBrowserVideoKeyframes(file, maxFrames = 8) {
     const out = { durationSec: 0, keyframes: [], thumbUrl: '' };
     if (!file || !file.type.startsWith('video/')) return out;
     const objUrl = URL.createObjectURL(file);
@@ -2888,7 +2975,7 @@
       video.src = objUrl;
 
       await new Promise((resolve, reject) => {
-        const tm = setTimeout(() => reject(new Error('metadata timeout')), 6000);
+        const tm = setTimeout(() => reject(new Error('metadata timeout')), 3500);
         video.onloadedmetadata = () => { clearTimeout(tm); resolve(); };
         video.onerror = () => { clearTimeout(tm); reject(new Error('video decode unsupported')); };
       });
@@ -2905,8 +2992,8 @@
       const ctx = canvas.getContext('2d');
       if (!ctx) return out;
 
-      const count = Math.max(4, Math.min(maxFrames, 10));
-      const startTs = Math.min(0.25, dur * 0.05);
+      const count = Math.max(4, Math.min(maxFrames, 8));
+      const startTs = Math.min(0.15, dur * 0.04);
       const endTs = Math.max(startTs + 0.1, dur - Math.min(0.25, dur * 0.05));
       const step = (endTs - startTs) / Math.max(1, count - 1);
 
@@ -2915,7 +3002,7 @@
         const seekOk = await new Promise(resolve => {
           let done = false;
           const finish = ok => { if (!done) { done = true; clearTimeout(stm); resolve(ok); } };
-          const stm = setTimeout(() => finish(false), 1800);
+          const stm = setTimeout(() => finish(false), 900);
           video.onseeked = () => finish(true);
           try { video.currentTime = ts; } catch { finish(false); }
         });
@@ -2941,32 +3028,65 @@
     if (!files.length) return;
     for (const file of files) {
       if (state.attachedMediaRefs.length >= 6) break;
-      try {
-        setStatusLog($('promptStatusLog'), `Preparing ${file.name || 'media'}...`);
-        let thumbUrl = file.type.startsWith('image/') ? URL.createObjectURL(file) : '';
-        const fd = new FormData();
-        fd.append('file', file, file.name || `screenshot_${Date.now()}.png`);
-        if (file.type.startsWith('video/')) {
-          const bk = await extractBrowserVideoKeyframes(file, 10);
-          if (bk.durationSec > 0) fd.append('duration_sec', String(bk.durationSec));
-          if (bk.keyframes.length) fd.append('keyframes_json', JSON.stringify(bk.keyframes));
-          if (bk.thumbUrl) thumbUrl = bk.thumbUrl;
+      const isVideo = file.type.startsWith('video/');
+      const tempItem = {
+        ref_id: '',
+        kind: isVideo ? 'video' : 'image',
+        name: file.name || (isVideo ? 'video.mp4' : 'image.png'),
+        thumbUrl: isVideo ? '' : URL.createObjectURL(file),
+        videoObjUrl: isVideo ? URL.createObjectURL(file) : '',
+        durationSec: 0,
+        uploading: true
+      };
+      state.attachedMediaRefs.push(tempItem);
+      renderRefMediaStrip();
+      state.modeOverride = null;
+      updateDetectedIntentUI();
+
+      const uploadTask = (async () => {
+        try {
+          setStatusLog($('promptStatusLog'), `Preparing ${tempItem.name}...`);
+          const fd = new FormData();
+          fd.append('file', file, file.name || `screenshot_${Date.now()}.png`);
+          if (isVideo) {
+            const bk = await extractBrowserVideoKeyframes(file, 8);
+            if (bk.durationSec > 0) {
+              fd.append('duration_sec', String(bk.durationSec));
+              tempItem.durationSec = bk.durationSec;
+            }
+            if (bk.keyframes.length) fd.append('keyframes_json', JSON.stringify(bk.keyframes));
+            if (bk.thumbUrl) {
+              tempItem.thumbUrl = bk.thumbUrl;
+              renderRefMediaStrip();
+            }
+          }
+          setStatusLog($('promptStatusLog'), `Uploading ${tempItem.name}...`);
+          const uploaded = await apiJson('/api/studio/references', { method: 'POST', body: fd });
+          if (!state.attachedMediaRefs.includes(tempItem)) return;
+          tempItem.ref_id = uploaded.ref_id;
+          tempItem.kind = uploaded.kind;
+          tempItem.name = uploaded.display_name || tempItem.name;
+          tempItem.uploading = false;
+          renderRefMediaStrip();
+          updateDetectedIntentUI();
+          setStatusLog($('promptStatusLog'), `✓ Attached: ${tempItem.name} — press Enter or → to clone!`, 'ok', 3500);
+        } catch (err) {
+          const rmIdx = state.attachedMediaRefs.indexOf(tempItem);
+          if (rmIdx >= 0) state.attachedMediaRefs.splice(rmIdx, 1);
+          if (tempItem.thumbUrl && tempItem.thumbUrl.startsWith('blob:')) {
+            try { URL.revokeObjectURL(tempItem.thumbUrl); } catch {}
+          }
+          if (tempItem.videoObjUrl) {
+            try { URL.revokeObjectURL(tempItem.videoObjUrl); } catch {}
+          }
+          renderRefMediaStrip();
+          updateDetectedIntentUI();
+          setStatusLog($('promptStatusLog'), `Attach Error: ${err.message}`, 'error');
         }
-        setStatusLog($('promptStatusLog'), `Uploading ${file.name || 'media'}...`);
-        const uploaded = await apiJson('/api/studio/references', { method: 'POST', body: fd });
-        state.attachedMediaRefs.push({
-          ref_id: uploaded.ref_id,
-          kind: uploaded.kind,
-          name: uploaded.display_name || file.name || 'media',
-          thumbUrl
-        });
-        renderRefMediaStrip();
-        state.modeOverride = null;
-        updateDetectedIntentUI();
-        setStatusLog($('promptStatusLog'), `✓ Attached: ${uploaded.display_name} — click Generate (→) to clone!`, 'ok', 3500);
-      } catch (err) {
-        setStatusLog($('promptStatusLog'), `Attach Error: ${err.message}`, 'error');
-      }
+      })();
+      pendingUploadPromises.add(uploadTask);
+      uploadTask.finally(() => pendingUploadPromises.delete(uploadTask));
+      await uploadTask;
     }
   }
 
@@ -3932,6 +4052,10 @@
 
   async function runGeneration(resumeRunId = null, resumePct = 80) {
     if (state.isGenerating) return;
+    if (pendingUploadPromises.size > 0) {
+      setStatusLog($('promptStatusLog'), 'Finishing media upload before generating...', '', 2500);
+      await waitForPendingMediaUploads();
+    }
     const unifiedText = ($('storyPromptInput')?.value || '').trim();
     const effMode = detectGenerationIntent();
     state.mode = effMode;
@@ -3940,6 +4064,7 @@
     const story = effMode === 'edit' ? '' : unifiedText;
     const prompt = effMode === 'edit' ? unifiedText : '';
 
+    const readyMediaRefs = state.attachedMediaRefs.filter(x => x && x.ref_id);
     if (!resumeRunId) {
       if (effMode === 'edit' && (!state.hasActiveVideo || !state.activeRunId)) {
         setStatusLog($('promptStatusLog'), 'Generate or load a video first before editing an active video.', 'error');
@@ -3950,7 +4075,7 @@
         $('storyPromptInput')?.focus();
         return;
       }
-      if (effMode !== 'edit' && unifiedText.length < 4 && !state.attachedMediaRefs.length) {
+      if (effMode !== 'edit' && unifiedText.length < 4 && !readyMediaRefs.length) {
         setStatusLog($('promptStatusLog'), 'Please write your story or prompt instructions, or attach reference media.', 'error');
         $('storyPromptInput')?.focus();
         return;
@@ -3960,7 +4085,7 @@
     const { provider, model } = getActiveModelPayload();
     const activeProv = state.providers.find(x => x.id === provider);
     const hasAnyVisionConnected = state.providers.some(x => x.connected && x.supports_vision);
-    if (state.attachedMediaRefs.length && !(activeProv && activeProv.connected && activeProv.supports_vision) && !hasAnyVisionConnected) {
+    if (readyMediaRefs.length && !(activeProv && activeProv.connected && activeProv.supports_vision) && !hasAnyVisionConnected) {
       setStatusLog(
         $('promptStatusLog'),
         'Clone Video / attached media requires a vision/video model (e.g. Gemini Flash). Configure a Gemini API key or select a vision model.',
@@ -3992,7 +4117,7 @@
       handle: $('storyHandleInput').value.trim() || '@zuppo.ai4',
       use_base_template: false,
       style_tier: state.styleTier || '2d_classic',
-      reference_ids: state.attachedMediaRefs.map(x => x.ref_id),
+      reference_ids: readyMediaRefs.map(x => x.ref_id),
       selected_characters: state.charAutoMatch ? [] : state.selectedCharacters,
       mode: resumeRunId ? effMode : (state.modeOverride || 'auto'),
       job_id: myJobId,
@@ -4010,9 +4135,9 @@
       : (effMode === 'edit'
           ? 'Applying requested scene edit...'
           : (effMode === 'clone' ? 'Matching reference media & timeline...' : 'Planning scenes...'));
-    const userPreviewTxt = (prompt || story || 'Reference media generation').slice(0, 180);
+    const userPreviewTxt = (prompt || story || 'Clone attached video/media').slice(0, 180);
     if (!resumeRunId) {
-      appendUserChatBubble(userPreviewTxt);
+      appendUserChatBubble(userPreviewTxt, readyMediaRefs);
     }
     const liveCard = createLiveGenerationCard(effMode, initMsg);
     startCircularProgressLoader(initMsg, resumeRunId ? resumePct : 2);
@@ -4118,8 +4243,10 @@
 
       await finishCircularProgressLoader(true);
       updateLiveGenerationCard(liveCard, { pct: 100, done: true });
-      if (res.model || res.provider) {
-        updateSidebarModelLabel(res.provider === 'zuppo_local' ? 'Zuppo Engine' : (res.model || res.provider));
+      updateSidebarModelLabel();
+      if ((effMode === 'clone' || effMode === 'edit') && $('storyPromptInput')) {
+        $('storyPromptInput').value = '';
+        autoResizePrompt();
       }
       loadPreviewRun(res);
       await loadRunsHistory();
@@ -4208,7 +4335,17 @@
         if (!state.isGenerating) runGeneration();
       } else if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
-        if (!state.isGenerating && !state.isChatting) sendAiChatMessage();
+        if (state.isGenerating || state.isChatting) return;
+        const txt = ($('storyPromptInput').value || '').trim();
+        const hasMedia = state.attachedMediaRefs.length > 0 || pendingUploadPromises.size > 0;
+        const isChatQuestion = /\?\s*$/.test(txt)
+          || /^(what|who|where|when|why|how|which|explain|describe|analyze|summarise|summarize|tell me|kya|kaise|kaun|kon|kahan|kab|kyu|kyun|batao|bata|samjhao)\b/i.test(txt);
+        const wantsDirectCloneOrEdit = (hasMedia || state.modeOverride === 'clone' || state.modeOverride === 'edit') && !isChatQuestion;
+        if (wantsDirectCloneOrEdit) {
+          runGeneration();
+        } else {
+          sendAiChatMessage();
+        }
       }
     });
   }

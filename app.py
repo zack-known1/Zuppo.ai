@@ -1745,6 +1745,7 @@ class StudioChatReq(BaseModel):
     story: str = Field("", max_length=12000)
     prompt: str = Field("", max_length=6000)
     active_run_id: Optional[str] = None
+    reference_ids: list[str] = Field(default_factory=list)
     history: list[dict[str, Any]] = Field(default_factory=list)
 
 
@@ -6599,6 +6600,9 @@ async def _call_gemini_raw(
     user: dict[str, Any],
     override_keys: Optional[list[str]] = None,
     has_remaining_fallback_keys: bool = False,
+    timeout_sec: float = 90.0,
+    is_chat: bool = False,
+    allow_model_fallback: bool = True,
 ) -> tuple[dict[str, Any], str]:
     conn = get_provider_connection("gemini", user)
     user_own_key = str(conn.get("user_api_key") or "").strip()
@@ -6624,7 +6628,7 @@ async def _call_gemini_raw(
 
     requested_model = normalize_gemini_model_name(use_model)
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=15.0)) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_sec, connect=10.0)) as client:
         _register_job_client(client, register=True)
         try:
             last_resp: Optional[httpx.Response] = None
@@ -6699,7 +6703,8 @@ async def _call_gemini_raw(
                     if _is_transient_gemini_error(resp.status_code, resp.text):
                         transient_exhausted = True
                         if att + 1 < max_attempts:
-                            await asyncio.sleep(_retry_after_delay(resp, att))
+                            wait_s = 0.5 if is_chat else _retry_after_delay(resp, att)
+                            await asyncio.sleep(wait_s)
                             continue
                         return resp
                     return resp
@@ -6707,14 +6712,15 @@ async def _call_gemini_raw(
 
             # 1. Try Primary Model across API keys (User Key FIRST -> Admin Key Pool #1, #2, ...)
             user_key_failed_quota = False
-            for k_idx, api_key in enumerate(keys_to_try):
+            effective_keys = keys_to_try[:3] if is_chat else keys_to_try
+            for k_idx, api_key in enumerate(effective_keys):
                 _check_job_not_cancelled()
                 is_user_key = bool(user_own_key and api_key == user_own_key)
-                has_next_key = (k_idx + 1 < len(keys_to_try)) or has_remaining_fallback_keys
+                has_next_key = (k_idx + 1 < len(effective_keys)) or has_remaining_fallback_keys
                 if not is_user_key and (user_key_failed_quota or user.get("_user_key_exhausted")):
                     await _emit_admin_api_switch_notice(user)
 
-                attempts_for_key = 2 if has_next_key else len(_GEMINI_RETRY_DELAYS)
+                attempts_for_key = (1 if is_chat else 2) if has_next_key else (2 if is_chat else len(_GEMINI_RETRY_DELAYS))
                 resp = await _post_with_retries(requested_model, api_key=api_key, max_attempts=attempts_for_key)
                 if resp is not None and resp.status_code == 200:
                     tok_est = max(1, (payload_chars + len(resp.text or "")) // 4)
@@ -6783,8 +6789,8 @@ async def _call_gemini_raw(
                                 detail=f"Gemini API ({requested_model}) {_format_gemini_error(resp.status_code, resp.text)}{models_note}",
                             )
 
-            # 3. Healthy backup model failover ONLY when no external fallback keys remain and primary model hit transient overload/quota
-            if transient_exhausted and not has_remaining_fallback_keys and (keys_to_try or oauth_headers):
+            # 3. Healthy backup model failover ONLY when allowed and no external fallback keys remain
+            if allow_model_fallback and transient_exhausted and not has_remaining_fallback_keys and (keys_to_try or oauth_headers):
                 _check_job_not_cancelled()
                 first_key = keys_to_try[0] if keys_to_try else ""
                 if not last_live_models:
@@ -7300,7 +7306,7 @@ async def _upload_video_to_gemini_file_api(
             "X-Goog-Upload-Header-Content-Type": mime,
             "Content-Type": mime,
         }
-        async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=15.0)) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_sec, connect=10.0)) as client:
             _register_job_client(client, register=True)
             try:
                 _check_job_not_cancelled()
@@ -7482,7 +7488,16 @@ async def _call_single_provider_with_key(
     reference_ids: Optional[list[str]],
     expect_json: bool = False,
     has_remaining_fallback_keys: bool = False,
+    timeout_sec: float = 90.0,
+    is_chat: bool = False,
+    allow_model_fallback: bool = True,
 ) -> tuple[dict[str, Any], str]:
+    prov_name = MODEL_CATALOG.get(provider, {}).get("name", provider)
+    eff_sys = (
+        system_prompt
+        .replace("{{ACTIVE_MODEL}}", use_model or "")
+        .replace("{{ACTIVE_PROVIDER}}", f"{prov_name} ({provider})")
+    )
     if provider == "gemini":
         # Upload any reference video via Gemini File API when API key is available
         resolved_media: list[dict[str, Any]] = []
@@ -7507,29 +7522,29 @@ async def _call_single_provider_with_key(
             is_thinking_model = ("2.5" in use_model) or ("3." in use_model) or ("gemini-3" in use_model)
             gen_cfg: dict[str, Any] = {
                 "temperature": 0.45,
-                "maxOutputTokens": 65536 if is_thinking_model else 16384,
+                "maxOutputTokens": 2048 if is_chat else (65536 if is_thinking_model else 16384),
             }
-            eff_tb = int(user.pop("_thinking_budget", 1024)) if user is not None else 1024
+            eff_tb = int(user.get("_thinking_budget", 0 if is_chat else 1024)) if user is not None else (0 if is_chat else 1024)
             if is_thinking_model and not expect_json:
-                if eff_tb > 0:
-                    gen_cfg["thinkingConfig"] = {
-                        "thinkingBudget": eff_tb,
-                        "includeThoughts": False,
-                    }
-                elif "2.5" in use_model:
-                    gen_cfg["thinkingConfig"] = {
-                        "thinkingBudget": 0,
-                        "includeThoughts": False,
-                    }
+                gen_cfg["thinkingConfig"] = {
+                    "thinkingBudget": max(0, eff_tb),
+                    "includeThoughts": False,
+                }
             if expect_json:
                 gen_cfg["responseMimeType"] = "application/json"
             return {
-                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "systemInstruction": {"parts": [{"text": eff_sys}]},
                 "contents": [{"role": "user", "parts": gp}],
                 "generationConfig": gen_cfg,
             }
 
-        ok_kw: dict[str, Any] = {"override_keys": [api_key]} if api_key else {}
+        ok_kw: dict[str, Any] = {
+            "timeout_sec": timeout_sec,
+            "is_chat": is_chat,
+            "allow_model_fallback": allow_model_fallback,
+        }
+        if api_key:
+            ok_kw["override_keys"] = [api_key]
         if has_remaining_fallback_keys:
             ok_kw["has_remaining_fallback_keys"] = True
         try:
@@ -7550,7 +7565,7 @@ async def _call_single_provider_with_key(
             extra = " [truncated by MAX_TOKENS]" if finish_reason == "MAX_TOKENS" else ""
             raise LLMParseError(f"{used_m}: {exc.reason}{extra}", exc.raw_text) from exc
 
-    async with httpx.AsyncClient(timeout=180.0) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_sec, connect=10.0)) as client:
         if provider == "claude":
             claude_content: Any = user_msg
             if media_list:
@@ -7572,9 +7587,9 @@ async def _call_single_provider_with_key(
                 },
                 json={
                     "model": use_model,
-                    "max_tokens": 16384,
+                    "max_tokens": 2048 if is_chat else 16384,
                     "temperature": 0.35,
-                    "system": system_prompt,
+                    "system": eff_sys,
                     "messages": [{"role": "user", "content": claude_content}],
                 },
             )
@@ -7598,25 +7613,27 @@ async def _call_single_provider_with_key(
 
         oai_user_content: Any = user_msg
         if media_list:
-            img_blocks = [
-                {
-                    "type": "image_url",
-                    "image_url": {"url": f"data:{mp['mime']};base64,{mp['b64']}"},
-                }
-                for mp in media_list if mp["kind"] == "image"
-            ]
+            img_blocks: list[dict[str, Any]] = []
+            for mp in media_list:
+                if mp.get("kind") == "image" and mp.get("b64"):
+                    if mp.get("ts_sec") is not None:
+                        img_blocks.append({"type": "text", "text": f"[Reference Video Frame @ {float(mp['ts_sec']):.1f}s]"})
+                    img_blocks.append({
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{mp['mime']};base64,{mp['b64']}"},
+                    })
             if img_blocks:
                 oai_user_content = [{"type": "text", "text": user_msg}, *img_blocks]
 
         # Lower free-tier TPM/payload caps on Groq / OpenRouter / Cerebras / Mistral
         is_free_oai = provider in {"groq", "openrouter", "cerebras", "mistral"}
-        max_tok = 8192 if is_free_oai else 16384
+        max_tok = 2048 if is_chat else (8192 if is_free_oai else 16384)
         payload: dict[str, Any] = {
             "model": use_model,
             "temperature": 0.35,
             "max_tokens": max_tok,
             "messages": [
-                {"role": "system", "content": system_prompt},
+                {"role": "system", "content": eff_sys},
                 {"role": "user", "content": oai_user_content},
             ],
         }
@@ -7626,8 +7643,15 @@ async def _call_single_provider_with_key(
         if resp.status_code == 400 and expect_json and "response_format" in resp.text:
             payload.pop("response_format", None)
             resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
+        if resp.status_code == 400 and any(k in resp.text.lower() for k in ("developer instruction", "system", "role")):
+            if isinstance(oai_user_content, list):
+                merged_user = [{"type": "text", "text": f"{eff_sys}\n\n{user_msg}"}, *oai_user_content[1:]]
+            else:
+                merged_user = f"{eff_sys}\n\n{user_msg}"
+            payload["messages"] = [{"role": "user", "content": merged_user}]
+            resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
         if resp.status_code in {400, 413} and any(k in resp.text.lower() for k in ("max_tokens", "payload", "too large", "context", "token")):
-            payload["max_tokens"] = 4096
+            payload["max_tokens"] = 1024 if is_chat else 4096
             resp = await client.post(f"{base_url}/chat/completions", headers=headers, json=payload)
         if resp.status_code != 200:
             if _is_model_not_found_error(resp.status_code, resp.text):
@@ -7636,11 +7660,24 @@ async def _call_single_provider_with_key(
                 _mark_key_cooldown(api_key, 60.0)
                 if api_key in get_server_key_pool(provider):
                     _record_pool_key_error(provider, api_key, resp.status_code, resp.text)
-            raise HTTPException(status_code=resp.status_code, detail=f"{MODEL_CATALOG[provider]['name']} error ({resp.status_code}): {_redact_secrets(resp.text)}")
+            raise HTTPException(status_code=resp.status_code, detail=f"{MODEL_CATALOG[provider]['name']} ({use_model}) error ({resp.status_code}): {_redact_secrets(resp.text)[:300]}")
         if (user.get("_record_usage", True)):
             _record_pool_key_usage(provider, api_key, tokens_est=max(1, len(user_msg) // 4))
         data = resp.json()
-        text = data["choices"][0]["message"]["content"]
+        choices = data.get("choices") or []
+        msg_obj = (choices[0].get("message") or {}) if choices and isinstance(choices[0], dict) else {}
+        raw_content = msg_obj.get("content")
+        if isinstance(raw_content, list):
+            text = "".join(str(part.get("text") or "") for part in raw_content if isinstance(part, dict)).strip()
+        else:
+            text = str(raw_content or "").strip()
+        if not text:
+            # Reasoning models sometimes place output in reasoning_content when content is empty
+            fallback_r = str(msg_obj.get("reasoning_content") or msg_obj.get("reasoning") or "").strip()
+            if fallback_r and not expect_json:
+                text = fallback_r
+        if not text:
+            raise HTTPException(status_code=502, detail=f"{MODEL_CATALOG[provider]['name']} ({use_model}) returned an empty response.")
         if not expect_json:
             return {"raw_text": text, "finish_reason": ""}, use_model
         return parse_json_from_llm(text), use_model
@@ -7655,15 +7692,20 @@ async def call_connected_model(
     media_parts: Optional[list[dict[str, Any]]] = None,
     reference_ids: Optional[list[str]] = None,
     expect_json: bool = True,
+    allow_model_fallback: bool = True,
+    allow_provider_fallback: bool = True,
+    timeout_sec: float = 90.0,
+    is_chat: bool = False,
 ) -> tuple[dict[str, Any], str, str]:
-    """Run user's own API key FIRST, then rotate Admin's key pool & fallback active models/providers seamlessly."""
+    """Run user's own API key FIRST, then rotate Admin's key pool & optionally fallback active models/providers."""
     provider = _normalize_provider_id(provider)
     media_list = media_parts or []
     free_cascade = ["gemini", "groq", "openrouter", "cerebras", "mistral"]
     cascade_order = [provider]
-    for fp in free_cascade:
-        if fp != provider and get_provider_connection(fp, user).get("connected"):
-            cascade_order.append(fp)
+    if allow_provider_fallback:
+        for fp in free_cascade:
+            if fp != provider and get_provider_connection(fp, user).get("connected"):
+                cascade_order.append(fp)
 
     last_err: Optional[Exception] = None
     tried_any_key = False
@@ -7678,9 +7720,12 @@ async def call_connected_model(
         candidate_models: list[str] = []
         if req_model:
             candidate_models.append(req_model)
-        for sm in selectable_models:
-            if sm and sm not in candidate_models:
-                candidate_models.append(sm)
+        if allow_model_fallback:
+            for sm in selectable_models:
+                if sm and sm not in candidate_models:
+                    candidate_models.append(sm)
+                if len(candidate_models) >= 5:
+                    break
         if not candidate_models and MODEL_CATALOG[pid]["models"]:
             candidate_models.append(MODEL_CATALOG[pid]["models"][0])
         base_url = conn["base_url"].rstrip("/")
@@ -7693,6 +7738,8 @@ async def call_connected_model(
         for pk in admin_keys:
             if pk not in keys_to_try:
                 keys_to_try.append(pk)
+        if is_chat:
+            keys_to_try = keys_to_try[:3]
 
         if user_own_key and _KEY_COOLDOWNS.get(_key_id_for_key(user_own_key), 0) > time.time() and admin_keys and pid == "gemini":
             user["_user_key_exhausted"] = True
@@ -7711,7 +7758,9 @@ async def call_connected_model(
                 tried_any_key = True
                 try:
                     raw, used_m = await _call_single_provider_with_key(
-                        pid, "", use_model, base_url, system_prompt, user_msg, user, media_list, reference_ids, expect_json=expect_json
+                        pid, "", use_model, base_url, system_prompt, user_msg, user, media_list, reference_ids,
+                        expect_json=expect_json, timeout_sec=timeout_sec, is_chat=is_chat,
+                        allow_model_fallback=allow_model_fallback,
                     )
                     return raw, pid, used_m
                 except (HTTPException, LLMParseError) as exc:
@@ -7740,6 +7789,9 @@ async def call_connected_model(
                         reference_ids,
                         expect_json=expect_json,
                         has_remaining_fallback_keys=has_next,
+                        timeout_sec=timeout_sec,
+                        is_chat=is_chat,
+                        allow_model_fallback=allow_model_fallback,
                     )
                     if pid != provider or used_m != model:
                         user["_backup_notice"] = user.get("_backup_notice") or f"Completed seamlessly with active model {pid}/{used_m}"
@@ -8861,16 +8913,29 @@ def _extract_chat_actions_block(raw_text: str) -> tuple[str, list[dict[str, str]
     return txt, recs
 
 
+def _model_supports_vision(provider: str, model_id: str) -> bool:
+    pid = _normalize_provider_id(provider)
+    if MODEL_CATALOG.get(pid, {}).get("supports_vision"):
+        return True
+    if pid == "openrouter":
+        low = str(model_id or "").lower()
+        return any(k in low for k in ("vision", "-vl", "gemini", "gpt-4o", "gpt-4.1", "claude-3", "claude-sonnet-4", "llama-4", "gemma-3", "mistral-small-3", "pixtral", "internvl"))
+    return False
+
+
 @app.post("/api/studio/chat")
 async def api_studio_chat(
     req: StudioChatReq,
     user: dict = Depends(require_verified_access),
 ):
-    """Real conversational AI chat via Gemini/Groq/connected LLM in the user's exact language (zero hardcoded replies)."""
+    """Real conversational AI chat via the user's selected LLM (strictly respecting model choice + attached media)."""
     _require_active_pass_unblocked(user, style_tier="2d_classic")
     user_msg = strip_markdown_text(req.message)
+    ref_ids = [str(r).strip() for r in (req.reference_ids or []) if str(r).strip()][:6]
+    if not user_msg and not ref_ids:
+        raise HTTPException(status_code=400, detail="Please enter a message or attach media.")
     if not user_msg:
-        raise HTTPException(status_code=400, detail="Please enter a message.")
+        user_msg = "Please analyze the attached video/image."
 
     active_meta: Optional[dict[str, Any]] = None
     if req.active_run_id:
@@ -8885,6 +8950,25 @@ async def api_studio_chat(
 
     chat_prov, fallback_model = _pick_chat_provider(req.provider or "gemini", user)
     chat_model = (req.model or "").strip() if chat_prov == _normalize_provider_id(req.provider or "") else fallback_model
+    if not chat_model:
+        chat_model = fallback_model or str((MODEL_CATALOG.get(chat_prov) or {}).get("models", [""])[0])
+
+    media_parts: list[dict[str, Any]] = []
+    routed_for_vision = False
+    if ref_ids:
+        if not _model_supports_vision(chat_prov, chat_model):
+            gem_conn = get_provider_connection("gemini", user)
+            if gem_conn.get("connected"):
+                gem_models = _get_selectable_models_for_provider("gemini")
+                chat_prov = "gemini"
+                chat_model = gem_models[0] if gem_models else "gemini-3.5-flash"
+                routed_for_vision = True
+            else:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Attached video/image inspection requires a vision model (e.g. Gemini Flash). {MODEL_CATALOG.get(chat_prov, {}).get('name', chat_prov)} is text-only and no Gemini key is configured.",
+                )
+        media_parts = await asyncio.to_thread(_build_media_parts_for_refs, ref_ids, user, chat_prov)
 
     active_summary = "No video generated yet."
     if active_meta:
@@ -8927,27 +9011,45 @@ async def api_studio_chat(
                 hist_lines.append(f"{role}: {txt}")
 
     sys_prompt = (
-        "You are a real, intelligent conversational AI assistant and creative video director inside Zuppo AI Studio (behaving naturally just like Gemini).\n"
+        "You are a real, intelligent conversational AI assistant and creative video director inside Zuppo AI Studio.\n"
+        "ACTIVE MODEL IDENTITY: You are currently running on model `{{ACTIVE_MODEL}}` via provider `{{ACTIVE_PROVIDER}}`.\n"
         "CRITICAL RULES:\n"
         "1. ALWAYS reply naturally in the EXACT same language, script, and tone the user wrote their message in (e.g., if user asks in Hinglish -> reply in natural Hinglish; if pure Hindi Devanagari -> reply in Hindi; if English -> reply in English; if any other language -> reply in that language). NEVER force a fixed template or canned default answer.\n"
-        "2. Answer whatever the user asks directly and helpfully — whether it is general conversation, story writing, hook ideas, script feedback, or reviewing/improving their active video.\n"
-        "3. Use clean Markdown formatting (bold headings, numbered points, short bullets, inline `code` when helpful) so your answer reads clearly.\n"
-        "4. ONLY when helpful (e.g., when suggesting a new story to generate or specific edits to the active video), you may optionally append a single `<actions>[...]</actions>` JSON array at the very end of your message:\n"
+        "2. MODEL TRANSPARENCY: If the user asks which AI model or provider you are using (e.g. 'which ai model', 'kon sa model'), answer directly and truthfully using the exact active model `{{ACTIVE_MODEL}}` and provider `{{ACTIVE_PROVIDER}}`. NEVER claim to be Gemini or a 'custom fine-tuned Gemini architecture' unless `{{ACTIVE_MODEL}}` is actually a Gemini model.\n"
+        "3. Answer whatever the user asks directly and helpfully — whether it is general conversation, analyzing attached video/image media, story writing, hook ideas, script feedback, or reviewing/improving their active video.\n"
+        "4. Use clean Markdown formatting (bold headings, numbered points, short bullets, inline `code` when helpful) so your answer reads clearly.\n"
+        "5. ONLY when helpful (e.g., when suggesting a new story to generate or specific edits to the active video), you may optionally append a single `<actions>[...]</actions>` JSON array at the very end of your message:\n"
         '   `<actions>[{"label":"Short button label","kind":"edit"|"new"|"chat","story":"full story if kind=new","prompt":"exact instruction or follow-up"}]</actions>`\n'
         "   - Use `kind=\"edit\"` only if ACTIVE GENERATED VIDEO exists.\n"
         "   - Use `kind=\"new\"` only if offering a ready-to-generate story.\n"
         "   - For normal Q&A/chat, you can omit `<actions>` completely."
     )
+    media_note = f"\nATTACHED MEDIA: {len(media_parts)} reference video/image part(s) attached below — inspect them carefully when answering.\n" if media_parts else ""
     user_prompt = (
         f"ACTIVE GENERATED VIDEO: {active_summary}\n"
+        + media_note
         + ("CONVERSATION HISTORY:\n" + "\n".join(hist_lines) + "\n\n" if hist_lines else "")
         + f"USER MESSAGE:\n{user_msg}"
     )
 
     user["_thinking_budget"] = 0
-    raw_res, used_p, used_m = await call_connected_model(
-        chat_prov, chat_model, sys_prompt, user_prompt, user, expect_json=False
-    )
+    try:
+        raw_res, used_p, used_m = await call_connected_model(
+            chat_prov,
+            chat_model,
+            sys_prompt,
+            user_prompt,
+            user,
+            media_parts=media_parts,
+            reference_ids=ref_ids,
+            expect_json=False,
+            allow_model_fallback=False,
+            allow_provider_fallback=False,
+            timeout_sec=30.0,
+            is_chat=True,
+        )
+    finally:
+        user.pop("_thinking_budget", None)
     raw_reply = str(raw_res.get("raw_text") or "").strip()
     if not raw_reply:
         raise HTTPException(status_code=502, detail="AI model returned an empty response.")
@@ -8959,6 +9061,7 @@ async def api_studio_chat(
         "recommendations": recs,
         "provider": used_p,
         "model": used_m,
+        "routed_for_vision": routed_for_vision,
     }
 
 
