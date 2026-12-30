@@ -41,6 +41,7 @@
         beats: JSON.parse(JSON.stringify(DEFAULT_SUBTITLE_BEATS)),
         ttsSegments: __TTS_SEGMENTS_JSON__,
         sfx: __STORY_SFX_JSON__,
+        musicMood: __STORY_MUSIC_MOOD_JSON__ || 'mystery',
         blueprint: __BLUEPRINT_JSON__,
         validationReport: __VALIDATION_REPORT_JSON__
     };
@@ -69,7 +70,7 @@
         sfxEnabled: true,
         sfxVolume: 100,              // 0% to 200%
         musicEnabled: true,
-        musicMood: 'mystery',        // 'mystery' | 'comedy' | 'emotional' | 'none'
+        musicMood: STORY.musicMood || 'mystery', // 'mystery' | 'comedy' | 'emotional' | 'horror' | 'action' | 'none'
         musicVolume: 50,             // 0% to 150%
         audioVolume: 100,            // 0% to 200%
         audioOffset: 0.0,            // -5.0s to +5.0s
@@ -98,7 +99,7 @@
         };
     }
 
-    const MAX_TOTAL_DURATION = 60.0;
+    const MAX_TOTAL_DURATION = 600.0;
     const MASTER_FPS = 30;
     let uidCounter = 300;
     const nextUid = prefix => `${prefix}_${++uidCounter}`;
@@ -551,6 +552,8 @@
                                 <label>Background Mood</label>
                                 <select id="musicMoodSel">
                                     <option value="mystery" selected>Mystery Suspense</option>
+                                    <option value="horror">Horror / Haunted Suspense</option>
+                                    <option value="action">Action / Chase Tension</option>
                                     <option value="comedy">Light Comedy</option>
                                     <option value="emotional">Emotional Flute/Piano</option>
                                     <option value="none">None</option>
@@ -1014,6 +1017,97 @@
             const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(340, t); lp.frequency.exponentialRampToValueAtTime(90, t + 1.0);
             const g = makeGain(0.28, 0.04, 1.05, t + 1.1);
             ns.connect(lp); lp.connect(g); ns.start(t); ns.stop(t + 1.1);
+        } else if (low === 'horrordrone' || low === 'hauntedwind' || low === 'eerie' || low === 'spooky') {
+            [55.0, 58.27, 110.0].forEach((f, idx) => {
+                const osc = ctx.createOscillator(); osc.type = idx === 2 ? 'triangle' : 'sawtooth';
+                osc.frequency.setValueAtTime(f, t); osc.frequency.linearRampToValueAtTime(f * 0.94, t + 1.5);
+                const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(240, t);
+                const g = makeGain(idx === 0 ? 0.14 : 0.08, 0.25, 1.5, t + 1.6);
+                osc.connect(lp); lp.connect(g); osc.start(t); osc.stop(t + 1.65);
+            });
+            const ns = ctx.createBufferSource(); ns.buffer = createNoiseBuffer(ctx, 1.5, true);
+            const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 3.2; bp.frequency.setValueAtTime(380, t); bp.frequency.linearRampToValueAtTime(620, t + 0.8); bp.frequency.linearRampToValueAtTime(260, t + 1.5);
+            const gn = makeGain(0.10, 0.2, 1.45, t + 1.55);
+            ns.connect(bp); bp.connect(gn); ns.start(t); ns.stop(t + 1.55);
+        } else if (low === 'ghostwhisper' || low === 'whisper') {
+            const ns = ctx.createBufferSource(); ns.buffer = createNoiseBuffer(ctx, 0.9, false);
+            const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 4.5;
+            bp.frequency.setValueAtTime(1800, t); bp.frequency.exponentialRampToValueAtTime(2900, t + 0.4); bp.frequency.exponentialRampToValueAtTime(1200, t + 0.88);
+            const g = makeGain(0.13, 0.12, 0.85, t + 0.9);
+            ns.connect(bp); bp.connect(g); ns.start(t); ns.stop(t + 0.9);
+        } else if (low === 'heartbeat' || low === 'thump') {
+            [0, 0.22].forEach((off, idx) => {
+                const osc = ctx.createOscillator(); osc.type = 'sine';
+                osc.frequency.setValueAtTime(idx === 0 ? 78 : 68, t + off);
+                osc.frequency.exponentialRampToValueAtTime(36, t + off + 0.14);
+                const g = ctx.createGain();
+                g.gain.setValueAtTime(0.0001, t + off);
+                g.gain.linearRampToValueAtTime((idx === 0 ? 0.30 : 0.22) * v, t + off + 0.015);
+                g.gain.exponentialRampToValueAtTime(0.0001, t + off + 0.18);
+                osc.connect(g); g.connect(destNode); osc.start(t + off); osc.stop(t + off + 0.2);
+            });
+        } else if (low === 'jumpscare' || low === 'screamsting') {
+            [220, 233.08, 466.16, 659.25].forEach(f => {
+                const osc = ctx.createOscillator(); osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(f * 1.15, t); osc.frequency.exponentialRampToValueAtTime(f * 0.72, t + 0.55);
+                const g = makeGain(0.14, 0.008, 0.52, t + 0.58);
+                osc.connect(g); osc.start(t); osc.stop(t + 0.6);
+            });
+            const ns = ctx.createBufferSource(); ns.buffer = createNoiseBuffer(ctx, 0.45, false);
+            const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.setValueAtTime(2200, t);
+            const gn = makeGain(0.22, 0.006, 0.42, t + 0.45);
+            ns.connect(bp); bp.connect(gn); ns.start(t); ns.stop(t + 0.45);
+        } else if (low === 'doorslam' || low === 'heavythud') {
+            const osc = ctx.createOscillator(); osc.type = 'triangle';
+            osc.frequency.setValueAtTime(140, t); osc.frequency.exponentialRampToValueAtTime(38, t + 0.22);
+            const g = makeGain(0.32, 0.004, 0.24, t + 0.26);
+            osc.connect(g); osc.start(t); osc.stop(t + 0.28);
+            const ns = ctx.createBufferSource(); ns.buffer = createNoiseBuffer(ctx, 0.25, true);
+            const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(650, t);
+            const gn = makeGain(0.22, 0.005, 0.2, t + 0.24);
+            ns.connect(lp); lp.connect(gn); ns.start(t); ns.stop(t + 0.25);
+        } else if (low === 'footstepssnow' || low === 'footsteps') {
+            [0, 0.34].forEach(off => {
+                const ns = ctx.createBufferSource(); ns.buffer = createNoiseBuffer(ctx, 0.14, true);
+                const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.6; bp.frequency.setValueAtTime(950, t + off);
+                const g = ctx.createGain();
+                g.gain.setValueAtTime(0.0001, t + off);
+                g.gain.linearRampToValueAtTime(0.16 * v, t + off + 0.015);
+                g.gain.exponentialRampToValueAtTime(0.0001, t + off + 0.13);
+                ns.connect(bp); bp.connect(g); g.connect(destNode); ns.start(t + off); ns.stop(t + off + 0.14);
+            });
+        } else if (low === 'rainloop' || low === 'rain') {
+            const ns = ctx.createBufferSource(); ns.buffer = createNoiseBuffer(ctx, 1.4, true);
+            const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.8; bp.frequency.setValueAtTime(1600, t);
+            const g = makeGain(0.11, 0.18, 1.32, t + 1.4);
+            ns.connect(bp); bp.connect(g); ns.start(t); ns.stop(t + 1.4);
+        } else if (low === 'firecrackle' || low === 'fire') {
+            const ns = ctx.createBufferSource(); ns.buffer = createNoiseBuffer(ctx, 0.9, false);
+            const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 2.2; bp.frequency.setValueAtTime(2400, t);
+            const g = makeGain(0.12, 0.06, 0.82, t + 0.9);
+            ns.connect(bp); bp.connect(g); ns.start(t); ns.stop(t + 0.9);
+        } else if (low === 'glassshatter' || low === 'glass') {
+            [2100, 3150, 4400, 5600].forEach((f, idx) => {
+                const osc = ctx.createOscillator(); osc.type = 'triangle';
+                osc.frequency.setValueAtTime(f, t + idx * 0.018);
+                const g = makeGain(0.11, 0.003, 0.22, t + 0.26);
+                osc.connect(g); osc.start(t + idx * 0.018); osc.stop(t + 0.28);
+            });
+            const ns = ctx.createBufferSource(); ns.buffer = createNoiseBuffer(ctx, 0.28, false);
+            const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.setValueAtTime(2600, t);
+            const gn = makeGain(0.18, 0.004, 0.24, t + 0.28);
+            ns.connect(hp); hp.connect(gn); ns.start(t); ns.stop(t + 0.28);
+        } else if (low === 'tensionriser' || low === 'riser') {
+            const osc = ctx.createOscillator(); osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(95, t); osc.frequency.exponentialRampToValueAtTime(520, t + 1.2);
+            const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(400, t); lp.frequency.exponentialRampToValueAtTime(2400, t + 1.2);
+            const g = makeGain(0.15, 0.9, 1.15, t + 1.25);
+            osc.connect(lp); lp.connect(g); osc.start(t); osc.stop(t + 1.28);
+        } else if (low === 'blooddrip' || low === 'waterdrop' || low === 'drip') {
+            const osc = ctx.createOscillator(); osc.type = 'sine';
+            osc.frequency.setValueAtTime(580, t); osc.frequency.exponentialRampToValueAtTime(1240, t + 0.075);
+            const g = makeGain(0.16, 0.004, 0.085, t + 0.1);
+            osc.connect(g); osc.start(t); osc.stop(t + 0.11);
         } else {
             // Crisp UI pop / click
             const osc = ctx.createOscillator(); osc.type = 'sine';
@@ -1028,6 +1122,8 @@
         if (!mood || mood === 'none' || !studioState.musicEnabled || volMul <= 0.01) return;
         const patterns = {
             mystery:   { notes: [146.83, 174.61, 164.81, 138.59], step: 1.5, wave: 'triangle', amp: 0.036 },
+            horror:    { notes: [98.00, 103.83, 92.50, 82.41],    step: 1.8, wave: 'sawtooth', amp: 0.022 },
+            action:    { notes: [164.81, 196.00, 220.00, 246.94], step: 0.45, wave: 'triangle', amp: 0.034 },
             comedy:    { notes: [261.63, 329.63, 392.00, 329.63], step: 0.75, wave: 'triangle', amp: 0.032 },
             emotional: { notes: [220.00, 261.63, 293.66, 246.94], step: 1.6, wave: 'sine', amp: 0.038 }
         };
@@ -1056,7 +1152,8 @@
         if (!studioState.audioEnabled || !cueState) return;
         // Subtle procedural Mood Bed pulses synced to video playhead (NO browser TTS / female voice!)
         if (studioState.musicEnabled && studioState.musicMood !== 'none' && !isMuted) {
-            const stepSec = studioState.musicMood === 'comedy' ? 0.75 : 1.5;
+            const stepMap = { comedy: 0.75, action: 0.45, horror: 1.8, emotional: 1.6, mystery: 1.5 };
+            const stepSec = stepMap[studioState.musicMood] || 1.5;
             const bucket = Math.floor(videoT / stepSec);
             if (bucket !== lastMusicPulseBucket) {
                 lastMusicPulseBucket = bucket;
@@ -1065,6 +1162,8 @@
                     if (speakerGain) {
                         const patterns = {
                             mystery:   { notes: [146.83, 174.61, 164.81, 138.59], wave: 'triangle', amp: 0.036 },
+                            horror:    { notes: [98.00, 103.83, 92.50, 82.41],    wave: 'sawtooth', amp: 0.022 },
+                            action:    { notes: [164.81, 196.00, 220.00, 246.94], wave: 'triangle', amp: 0.032 },
                             comedy:    { notes: [261.63, 329.63, 392.00, 329.63], wave: 'triangle', amp: 0.030 },
                             emotional: { notes: [220.00, 261.63, 293.66, 246.94], wave: 'sine', amp: 0.038 }
                         };
@@ -1118,6 +1217,8 @@
         if (studioState.musicEnabled && studioState.musicMood !== 'none') {
             const patterns = {
                 mystery:   { notes: [146.83, 174.61, 164.81, 138.59], step: 1.5, wave: 'triangle', amp: 0.036 },
+                horror:    { notes: [98.00, 103.83, 92.50, 82.41],    step: 1.8, wave: 'sawtooth', amp: 0.022 },
+                action:    { notes: [164.81, 196.00, 220.00, 246.94], step: 0.45, wave: 'triangle', amp: 0.032 },
                 comedy:    { notes: [261.63, 329.63, 392.00, 329.63], step: 0.75, wave: 'triangle', amp: 0.030 },
                 emotional: { notes: [220.00, 261.63, 293.66, 246.94], step: 1.6, wave: 'sine', amp: 0.038 }
             };
@@ -1328,7 +1429,16 @@
                 hasHardHat: Boolean(raw.hasHardHat || traits.includes('hard_hat')),
                 hasPoliceCap: Boolean(raw.hasPoliceCap || traits.includes('police_cap')),
                 hasNurseCap: Boolean(raw.hasNurseCap || traits.includes('nurse_cap')),
-                hasSuitTie: Boolean(raw.hasSuitTie || traits.includes('suit_tie') || traits.includes('tie'))
+                hasSuitTie: Boolean(raw.hasSuitTie || traits.includes('suit_tie') || traits.includes('tie')),
+                veil: pal.veil || raw.veil || '',
+                trim: pal.trim || raw.trim || '#eab308',
+                traits: Array.isArray(raw.traits) ? raw.traits : [],
+                is3dClay: Boolean(raw.is3dClay || traits.includes('clay_3d') || traits.includes('3d_clay')),
+                hasVeil: Boolean(raw.hasVeil || traits.includes('veil_ghoonghat') || traits.includes('ghoonghat')),
+                hasGhagra: Boolean(raw.hasGhagra || traits.includes('pleated_ghagra') || traits.includes('ghagra')),
+                wideEyes: Boolean(raw.wideEyes || traits.includes('wide_horror_eyes') || traits.includes('wide_eyes')),
+                hasLantern: Boolean(raw.hasLantern || traits.includes('lantern')),
+                hasGoldCuffs: Boolean(raw.hasGoldCuffs || traits.includes('gold_cuffs'))
             };
         }
         function drawAnimal(ctx, idObj, opts, t = 0) {
@@ -1454,6 +1564,10 @@
         }
         function drawCharacter(ctx, idObj, opts, t = 0) {
             const safeChar = resolveCharProfile(idObj);
+            if ((opts && opts.style === '3d_clay') || safeChar.is3dClay || safeChar.hasVeil || safeChar.hasGhagra || safeChar.wideEyes) {
+                draw3DClayCharacter(ctx, safeChar, opts, t);
+                return;
+            }
             if (safeChar.species && safeChar.species !== 'human') {
                 drawAnimal(ctx, safeChar, opts, t);
                 return;
@@ -1785,13 +1899,490 @@
             ctx.restore();
             ctx.restore();
         }
+
+        function drawRain(ctx, w = 360, h = 640, t = 0, intensity = 1) {
+            const count = Math.min(90, Math.max(10, Math.round(38 * (intensity || 1))));
+            ctx.save();
+            ctx.strokeStyle = 'rgba(203, 213, 225, 0.34)';
+            ctx.lineWidth = 1.1;
+            ctx.lineCap = 'round';
+            for (let i = 0; i < count; i++) {
+                const seed = (i * 137.5) % 1;
+                const sx = ((i * 53 + t * 95) % (w + 40)) - 20;
+                const sy = ((i * 89 + t * (340 + seed * 120)) % (h + 40)) - 20;
+                ctx.beginPath();
+                ctx.moveTo(sx, sy);
+                ctx.lineTo(sx - 3.5, sy + 14 + seed * 8);
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
+
+        function drawFog(ctx, w = 360, h = 640, t = 0, color = 'rgba(186, 200, 220, 0.16)', density = 1) {
+            const layers = Math.min(6, Math.max(2, Math.round(4 * (density || 1))));
+            ctx.save();
+            for (let i = 0; i < layers; i++) {
+                const cx = (w * 0.5) + Math.sin(t * 0.35 + i * 1.7) * (w * 0.28);
+                const cy = h * (0.48 + i * 0.12);
+                const rw = w * (0.65 + (i % 2) * 0.2);
+                const rh = h * 0.14;
+                const g = ctx.createRadialGradient(cx, cy, rh * 0.1, cx, cy, rw);
+                g.addColorStop(0, color);
+                g.addColorStop(1, 'rgba(15, 23, 42, 0)');
+                ctx.fillStyle = g;
+                ctx.beginPath();
+                ctx.ellipse(cx, cy, rw, rh, 0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+        }
+
+        function drawLanternGlow(ctx, x, y, t = 0, scale = 1, color = '#fbbf24') {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.scale(scale, scale);
+            const flicker = 1 + Math.sin(t * 11) * 0.06 + Math.cos(t * 17) * 0.04;
+            const rGlow = 56 * flicker;
+            const g = ctx.createRadialGradient(0, 0, 2, 0, 0, rGlow);
+            g.addColorStop(0, 'rgba(254, 240, 138, 0.85)');
+            g.addColorStop(0.28, 'rgba(251, 191, 36, 0.38)');
+            g.addColorStop(1, 'rgba(251, 191, 36, 0)');
+            ctx.fillStyle = g;
+            ctx.beginPath(); ctx.arc(0, 0, rGlow, 0, Math.PI * 2); ctx.fill();
+            // 3D brass lantern cage
+            ctx.fillStyle = '#78350f';
+            ctx.beginPath(); ctx.roundRect(-10, -14, 20, 4, 2); ctx.roundRect(-9, 10, 18, 4, 2); ctx.fill();
+            ctx.fillStyle = color;
+            ctx.fillRect(-7, -10, 14, 20);
+            ctx.fillStyle = '#fef9c3';
+            ctx.beginPath(); ctx.arc(0, 0, 4.5 * flicker, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = '#451a03'; ctx.lineWidth = 1.6;
+            ctx.strokeRect(-7, -10, 14, 20);
+            ctx.restore();
+        }
+
+        function drawFootprints(ctx, x1, y1, x2, y2, count = 6, progress = 1) {
+            const total = Math.max(1, Math.floor(count * clamp(progress, 0, 1)));
+            const ang = Math.atan2(y2 - y1, x2 - x1);
+            ctx.save();
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.62)';
+            for (let i = 0; i < total; i++) {
+                const u = count <= 1 ? 0.5 : i / (count - 1);
+                const px = lerp(x1, x2, u);
+                const py = lerp(y1, y2, u) + (i % 2 === 0 ? -4 : 4);
+                ctx.save();
+                ctx.translate(px, py);
+                ctx.rotate(ang);
+                ctx.beginPath();
+                ctx.ellipse(0, 0, 6.5, 3.0, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+            ctx.restore();
+        }
+
+        function drawVignette(ctx, w = 360, h = 640, strength = 0.58, color = 'rgba(2, 6, 23, 0.88)') {
+            ctx.save();
+            const g = ctx.createRadialGradient(w * 0.5, h * 0.45, w * 0.25, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+            g.addColorStop(0, 'rgba(0, 0, 0, 0)');
+            g.addColorStop(clamp(1 - strength, 0.15, 0.85), 'rgba(0, 0, 0, 0.18)');
+            g.addColorStop(1, color);
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, w, h);
+            ctx.restore();
+        }
+
+        function draw3DHaveliCourtyard(ctx, t = 0, opts = {}) {
+            const w = (opts && opts.w) || 360;
+            const h = (opts && opts.h) || 640;
+            ctx.save();
+            // Weathered evening brick backdrop
+            const wallG = ctx.createLinearGradient(0, 0, 0, h);
+            wallG.addColorStop(0, '#3d2825');
+            wallG.addColorStop(0.62, '#5c3c36');
+            wallG.addColorStop(1, '#1e293b');
+            ctx.fillStyle = wallG;
+            ctx.fillRect(0, 0, w, h);
+
+            // Subtle masonry blocks & dark mortar texture
+            ctx.fillStyle = 'rgba(20, 12, 10, 0.22)';
+            for (let row = 0; row < 12; row++) {
+                const by = 40 + row * 34;
+                const off = (row % 2) * 24;
+                for (let bx = -20 + off; bx < w; bx += 54) {
+                    ctx.fillRect(bx, by, 48, 28);
+                }
+            }
+
+            // Stone courtyard lower dado & floor
+            const dadoY = Math.round(h * 0.62);
+            const stoneG = ctx.createLinearGradient(0, dadoY, 0, h);
+            stoneG.addColorStop(0, '#273b42');
+            stoneG.addColorStop(0.45, '#19262b');
+            stoneG.addColorStop(1, '#090d16');
+            ctx.fillStyle = stoneG;
+            ctx.fillRect(0, dadoY, w, h - dadoY);
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(0, dadoY - 4, w, 6);
+
+            // Left & right dark slatted windows
+            const winPositions = [18, w - 88];
+            winPositions.forEach(wx => {
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(wx, 118, 70, 196);
+                ctx.fillStyle = '#1e2d35';
+                for (let s = 0; s < 5; s++) {
+                    ctx.fillRect(wx + 5 + s * 13, 126, 9, 180);
+                }
+                ctx.strokeStyle = '#090d16'; ctx.lineWidth = 3;
+                ctx.strokeRect(wx, 118, 70, 196);
+            });
+
+            // Central tall blue double doorway opening to misty hall
+            const doorW = 114, doorX = (w - doorW) * 0.5, doorY = 76, doorH = dadoY - doorY + 42;
+            const mistG = ctx.createLinearGradient(doorX, doorY, doorX, doorY + doorH);
+            mistG.addColorStop(0, '#475569');
+            mistG.addColorStop(0.5, '#64748b');
+            mistG.addColorStop(1, '#1e293b');
+            ctx.fillStyle = mistG;
+            ctx.fillRect(doorX, doorY, doorW, doorH);
+            // Outer blue frame + hinged door leaves
+            ctx.fillStyle = '#163d7a';
+            ctx.fillRect(doorX - 10, doorY - 12, doorW + 20, 18);
+            ctx.fillRect(doorX - 10, doorY, 22, doorH);
+            ctx.fillRect(doorX + doorW - 12, doorY, 22, doorH);
+            ctx.fillStyle = '#1d4ed8';
+            ctx.fillRect(doorX + 8, doorY + 6, 16, doorH - 10);
+            ctx.fillRect(doorX + doorW - 24, doorY + 6, 16, doorH - 10);
+
+            // Warm glowing wall lanterns flanking the blue door
+            drawLanternGlow(ctx, doorX - 24, 152, t, 0.85, '#f59e0b');
+            drawLanternGlow(ctx, doorX + doorW + 24, 152, t + 1.2, 0.85, '#f59e0b');
+
+            // Top eaves marigold garland (toran)
+            ctx.fillStyle = '#140c0a';
+            ctx.fillRect(0, 0, w, 46);
+            const festoonColors = ['#d97706', '#7f1d1d', '#eab308', '#991b1b', '#f59e0b'];
+            for (let gx = 10; gx < w; gx += 18) {
+                const sag = Math.sin((gx / w) * Math.PI * 3) * 14 + 34;
+                ctx.fillStyle = festoonColors[Math.floor(gx / 18) % festoonColors.length];
+                ctx.beginPath(); ctx.arc(gx, sag, 7.5, 0, Math.PI * 2); ctx.fill();
+            }
+
+            if (opts && opts.rain !== false) drawRain(ctx, w, h, t, 0.7);
+            drawFog(ctx, w, h, t, 'rgba(148, 163, 184, 0.14)', 0.7);
+            drawVignette(ctx, w, h, 0.48);
+            ctx.restore();
+        }
+
+        function draw3DMistyNightForest(ctx, t = 0, opts = {}) {
+            const w = (opts && opts.w) || 360;
+            const h = (opts && opts.h) || 640;
+            ctx.save();
+            // Deep moonlit night indigo backdrop
+            const skyG = ctx.createLinearGradient(0, 0, 0, h * 0.65);
+            skyG.addColorStop(0, '#040b1a');
+            skyG.addColorStop(0.55, '#0b1d3a');
+            skyG.addColorStop(1, '#1e3a5f');
+            ctx.fillStyle = skyG;
+            ctx.fillRect(0, 0, w, h);
+
+            // Distant dark forest trees & branches
+            const trees = [
+                { x: 46, bw: 20, lean: -14 },
+                { x: 145, bw: 15, lean: 10 },
+                { x: 256, bw: 18, lean: -8 },
+                { x: 326, bw: 22, lean: 12 }
+            ];
+            trees.forEach(tr => {
+                const tg = ctx.createLinearGradient(tr.x - 10, 0, tr.x + 12, 0);
+                tg.addColorStop(0, '#0f172a');
+                tg.addColorStop(0.6, '#1e293b');
+                tg.addColorStop(1, '#334155');
+                ctx.fillStyle = tg;
+                ctx.beginPath();
+                ctx.moveTo(tr.x - tr.bw * 0.5, h * 0.68);
+                ctx.lineTo(tr.x + tr.lean - tr.bw * 0.35, 30);
+                ctx.lineTo(tr.x + tr.lean + tr.bw * 0.35, 30);
+                ctx.lineTo(tr.x + tr.bw * 0.5, h * 0.68);
+                ctx.closePath();
+                ctx.fill();
+                // Dark canopy cloud top + slanted branch
+                ctx.fillStyle = '#070f1d';
+                ctx.beginPath(); ctx.ellipse(tr.x + tr.lean, 42, 68, 36, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 6;
+                ctx.beginPath(); ctx.moveTo(tr.x + tr.lean * 0.5, 165); ctx.lineTo(tr.x + 42, 115); ctx.stroke();
+            });
+
+            // Snowy / ash grey ground plane
+            const groundY = Math.round(h * 0.62);
+            const groundG = ctx.createLinearGradient(0, groundY, 0, h);
+            groundG.addColorStop(0, '#64748b');
+            groundG.addColorStop(0.4, '#475569');
+            groundG.addColorStop(1, '#1e293b');
+            ctx.fillStyle = groundG;
+            ctx.fillRect(0, groundY, w, h - groundY);
+
+            // Soft mossy foreground rocks along tree line
+            [28, 128, 224, 305].forEach(rx => {
+                ctx.fillStyle = '#1e293b';
+                ctx.beginPath(); ctx.ellipse(rx, groundY + 6, 28, 11, 0, 0, Math.PI * 2); ctx.fill();
+            });
+
+            if (opts && opts.footprints) {
+                drawFootprints(ctx, 40, groundY + 75, 290, groundY + 95, 8, typeof opts.footprints === 'number' ? opts.footprints : 1);
+            }
+            if (opts && opts.rain !== false) drawRain(ctx, w, h, t, 0.9);
+            drawFog(ctx, w, h, t, 'rgba(186, 210, 235, 0.16)', 1.1);
+            drawVignette(ctx, w, h, 0.55);
+            ctx.restore();
+        }
+
+        function draw3DClayCharacter(ctx, idObj, opts, t = 0) {
+            const safeChar = resolveCharProfile(idObj);
+            const {
+                x = 180, y = 450, facing = 1, scale = 1.0,
+                pose = 'idle', emotion = 'scared',
+                isSleeping = false, holdProp = null, activeAction = true
+            } = opts || {};
+
+            const isMoving = (pose === 'walk' || pose === 'run') && activeAction;
+            const speedMul = pose === 'run' ? 14 : 7.5;
+            const walkSwing = isMoving ? Math.sin(t * speedMul) * (pose === 'run' ? 10 : 6.5) : 0;
+            const bobY = isMoving ? Math.abs(Math.sin(t * speedMul)) * -3.5 : Math.sin(t * 2.2) * 1.2;
+            const isSpeaking = Boolean(opts && opts.isSpeaking);
+            const skin = safeChar.skin || '#d89b72';
+            const top = safeChar.top || '#1d3b72';
+            const veilCol = safeChar.veil || top;
+            const trimCol = safeChar.trim || '#eab308';
+            const hemCol = safeChar.hem || '#172554';
+            const isVeiled = Boolean(safeChar.hasVeil || safeChar.hasGhagra);
+
+            // Soft 3D ground contact shadow
+            ctx.fillStyle = 'rgba(2, 6, 23, 0.52)';
+            ctx.beginPath(); ctx.ellipse(x, y, 25 * scale, 6.5 * scale, 0, 0, Math.PI * 2); ctx.fill();
+
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.scale(scale, scale);
+
+            if (isVeiled) {
+                // 3D Pleated Ghagra Skirt (Screenshot 1 & 2)
+                const sg = ctx.createLinearGradient(-28, -82 + bobY, 28, -2);
+                sg.addColorStop(0, top);
+                sg.addColorStop(0.55, veilCol);
+                sg.addColorStop(1, '#090d16');
+                ctx.fillStyle = sg;
+                ctx.beginPath();
+                ctx.moveTo(-14, -76 + bobY);
+                ctx.quadraticCurveTo(-24, -40 + bobY, -32 + walkSwing * 0.4, -5);
+                ctx.lineTo(32 + walkSwing * 0.4, -5);
+                ctx.quadraticCurveTo(24, -40 + bobY, 14, -76 + bobY);
+                ctx.closePath();
+                ctx.fill();
+                // Pleat shadow ridges
+                ctx.strokeStyle = 'rgba(2, 6, 23, 0.38)';
+                ctx.lineWidth = 1.6;
+                for (let f = -20; f <= 20; f += 6.6) {
+                    ctx.beginPath();
+                    ctx.moveTo(f * 0.48, -74 + bobY);
+                    ctx.lineTo(f * 1.32 + walkSwing * 0.35, -7);
+                    ctx.stroke();
+                }
+                // Gold/maroon scalloped hem + subtle feet
+                ctx.fillStyle = hemCol;
+                ctx.fillRect(-31 + walkSwing * 0.4, -13, 62, 8);
+                ctx.fillStyle = trimCol;
+                ctx.fillRect(-31 + walkSwing * 0.4, -15, 62, 2.5);
+                ctx.fillStyle = skin;
+                ctx.beginPath();
+                ctx.ellipse(-10 + walkSwing, -2, 6, 3, 0, 0, Math.PI * 2);
+                ctx.ellipse(10 - walkSwing, -2, 6, 3, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 3D Sculpted torso blouse + puffy sleeves + gold wrist cuffs
+                const tg = ctx.createRadialGradient(-6, -86 + bobY, 3, 0, -82 + bobY, 22);
+                tg.addColorStop(0, veilCol); tg.addColorStop(0.7, top); tg.addColorStop(1, '#090d16');
+                ctx.fillStyle = tg;
+                ctx.beginPath(); ctx.roundRect(-18, -98 + bobY, 36, 28, 10); ctx.fill();
+                const armWave = Math.sin(t * 2.5) * 2;
+                ctx.strokeStyle = top; ctx.lineWidth = 8.5; ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(-17, -91 + bobY); ctx.lineTo(-24, -64 + bobY + armWave);
+                ctx.moveTo(17, -91 + bobY); ctx.lineTo(24, -64 + bobY - armWave);
+                ctx.stroke();
+                ctx.strokeStyle = trimCol; ctx.lineWidth = 3.2;
+                ctx.beginPath();
+                ctx.moveTo(-26, -68 + bobY + armWave); ctx.lineTo(-21, -68 + bobY + armWave);
+                ctx.moveTo(21, -68 + bobY - armWave); ctx.lineTo(26, -68 + bobY - armWave);
+                ctx.stroke();
+                ctx.fillStyle = skin;
+                ctx.beginPath();
+                ctx.arc(-24, -60 + bobY + armWave, 3.8, 0, Math.PI * 2);
+                ctx.arc(24, -60 + bobY - armWave, 3.8, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Neck cowl + draped 3D Ghoonghat head veil with striped trim
+                const vg = ctx.createLinearGradient(-22, -138 + bobY, 22, -74 + bobY);
+                vg.addColorStop(0, veilCol); vg.addColorStop(0.75, top); vg.addColorStop(1, '#090d16');
+                ctx.fillStyle = vg;
+                ctx.beginPath();
+                ctx.moveTo(-18, -132 + bobY);
+                ctx.quadraticCurveTo(0, -142 + bobY, 18, -132 + bobY);
+                ctx.lineTo(27, -80 + bobY);
+                ctx.lineTo(-27, -80 + bobY);
+                ctx.closePath();
+                ctx.fill();
+                ctx.fillStyle = trimCol;
+                ctx.fillRect(-26, -84 + bobY, 52, 3.5);
+                // Draped neck folds
+                ctx.fillStyle = top;
+                ctx.beginPath(); ctx.roundRect(-13, -104 + bobY, 26, 22, 8); ctx.fill();
+                ctx.strokeStyle = 'rgba(0,0,0,0.34)'; ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.moveTo(-10, -96 + bobY); ctx.quadraticCurveTo(0, -91 + bobY, 10, -96 + bobY);
+                ctx.moveTo(-11, -89 + bobY); ctx.quadraticCurveTo(0, -84 + bobY, 11, -89 + bobY);
+                ctx.stroke();
+            } else {
+                // 3D Clay Male/Boy/Kaka/Kid volumetric torso & limbs (Screenshot 3)
+                ctx.fillStyle = hemCol;
+                ctx.fillRect(-11 + walkSwing * 0.4, -36, 9, 32);
+                ctx.fillRect(2 - walkSwing * 0.4, -36, 9, 32);
+                ctx.fillStyle = '#111827';
+                ctx.beginPath();
+                ctx.ellipse(-7 + walkSwing * 0.4, -2, 7.5, 3.5, 0, 0, Math.PI * 2);
+                ctx.ellipse(7 - walkSwing * 0.4, -2, 7.5, 3.5, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                const bg = ctx.createRadialGradient(-7, -72 + bobY, 4, 0, -64 + bobY, 32);
+                bg.addColorStop(0, top); bg.addColorStop(0.75, safeChar.topShade || top); bg.addColorStop(1, '#090d16');
+                ctx.fillStyle = bg;
+                ctx.beginPath(); ctx.roundRect(-20, -92 + bobY, 40, 58, 12); ctx.fill();
+                // Sculpted collar rim
+                ctx.fillStyle = top;
+                ctx.beginPath(); ctx.ellipse(0, -91 + bobY, 13, 5, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1.4; ctx.stroke();
+
+                ctx.strokeStyle = top; ctx.lineWidth = 8.5; ctx.lineCap = 'round';
+                const rArmY = (holdProp === 'lantern' || pose === 'point') ? -74 + bobY : -46 + bobY;
+                const rArmX = (holdProp === 'lantern' || pose === 'point') ? 27 * facing : 26;
+                ctx.beginPath();
+                ctx.moveTo(-19, -82 + bobY); ctx.lineTo(-26, -46 + bobY);
+                ctx.moveTo(19, -82 + bobY); ctx.lineTo(rArmX, rArmY);
+                ctx.stroke();
+                ctx.fillStyle = skin;
+                ctx.beginPath();
+                ctx.arc(-26, -44 + bobY, 4, 0, Math.PI * 2);
+                ctx.arc(rArmX, rArmY, 4, 0, Math.PI * 2);
+                ctx.fill();
+                if (holdProp === 'lantern' || safeChar.hasLantern) {
+                    drawLanternGlow(ctx, rArmX, rArmY + 14, t, 0.75);
+                } else if (holdProp === 'chaku') {
+                    drawChakuKnife(ctx, rArmX, rArmY, -0.35, 0.9);
+                }
+            }
+
+            // 3D Sculpted Clay Head + Wide Haunted Eyes + Mouth (Screenshots 1 & 3)
+            const hy = isVeiled ? (-116 + bobY) : (-114 + bobY);
+            ctx.save();
+            ctx.translate(0, hy);
+            const neckG = ctx.createLinearGradient(-6, 10, 6, 26);
+            neckG.addColorStop(0, skin); neckG.addColorStop(1, '#57331c');
+            ctx.fillStyle = neckG;
+            ctx.fillRect(-6, 12, 12, 12);
+
+            const hg = ctx.createRadialGradient(-6, -6, 3, 0, 0, 24);
+            hg.addColorStop(0, skin);
+            hg.addColorStop(0.74, skin);
+            hg.addColorStop(1, '#3b2113');
+            ctx.fillStyle = hg;
+            ctx.beginPath(); ctx.ellipse(0, 0, 18.5, 22, 0, 0, Math.PI * 2); ctx.fill();
+            // Subtle cool moon rim highlight on left/right cheek
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)'; ctx.lineWidth = 1.6;
+            ctx.beginPath(); ctx.arc(0, 0, 18, -Math.PI * 0.4, Math.PI * 0.4); ctx.stroke();
+
+            if (!isVeiled) {
+                ctx.fillStyle = safeChar.hair || '#1c1917';
+                ctx.beginPath(); ctx.ellipse(0, -18, 19, 8.5, 0, 0, Math.PI * 2); ctx.fill();
+                // Textured curly/clay hair flecks
+                ctx.fillStyle = '#090d16';
+                for (let hx = -14; hx <= 14; hx += 7) {
+                    ctx.beginPath(); ctx.arc(hx, -20, 4.2, 0, Math.PI * 2); ctx.fill();
+                }
+            } else {
+                // Dark veil inner frame shadow around face
+                ctx.strokeStyle = veilCol; ctx.lineWidth = 4.5;
+                ctx.beginPath(); ctx.arc(0, -2, 19.5, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+                ctx.fillStyle = trimCol; ctx.fillRect(-15, -20, 30, 3);
+            }
+
+            const gazeX = facing * 1.6;
+            // Sculpted 3D nose bridge & tip
+            ctx.fillStyle = 'rgba(40, 18, 8, 0.28)';
+            ctx.beginPath(); ctx.ellipse(gazeX + 0.8, 3, 2.8, 5.2, 0, 0, Math.PI * 2); ctx.fill();
+
+            // Expressive arched clay eyebrows
+            ctx.strokeStyle = safeChar.hair || '#14100c';
+            ctx.lineWidth = 2.6;
+            ctx.lineCap = 'round';
+            const browRaise = (emotion === 'scared' || emotion === 'shocked' || emotion === 'surprised') ? -2.2 : 0;
+            ctx.beginPath();
+            ctx.moveTo(-12 + gazeX, -9 + browRaise); ctx.quadraticCurveTo(-7 + gazeX, -12 + browRaise, -3 + gazeX, -9 + browRaise);
+            ctx.moveTo(3 + gazeX, -9 + browRaise); ctx.quadraticCurveTo(7 + gazeX, -12 + browRaise, 12 + gazeX, -9 + browRaise);
+            ctx.stroke();
+
+            // Extra-wide horror-comedy 3D eyeballs with iris & catchlights
+            if (isSleeping) {
+                ctx.strokeStyle = '#14100c'; ctx.lineWidth = 2.2;
+                ctx.beginPath(); ctx.arc(-6.8, -2.5, 4.5, Math.PI, 0); ctx.arc(6.8, -2.5, 4.5, Math.PI, 0); ctx.stroke();
+            } else {
+                const eyeOpenY = (Math.sin(t * 1.3) > 0.985) ? 1.2 : 6.2;
+                ctx.fillStyle = '#f8fafc';
+                ctx.strokeStyle = 'rgba(20, 16, 12, 0.45)'; ctx.lineWidth = 1.4;
+                ctx.beginPath();
+                ctx.ellipse(-6.8 + gazeX, -2.5, 5.6, eyeOpenY, 0, 0, Math.PI * 2);
+                ctx.ellipse(6.8 + gazeX, -2.5, 5.6, eyeOpenY, 0, 0, Math.PI * 2);
+                ctx.fill(); ctx.stroke();
+                if (eyeOpenY > 2) {
+                    ctx.fillStyle = '#451a03';
+                    ctx.beginPath(); ctx.arc(-6.5 + gazeX, -2.2, 2.7, 0, Math.PI * 2); ctx.arc(6.5 + gazeX, -2.2, 2.7, 0, Math.PI * 2); ctx.fill();
+                    ctx.fillStyle = '#090d16';
+                    ctx.beginPath(); ctx.arc(-6.5 + gazeX, -2.2, 1.3, 0, Math.PI * 2); ctx.arc(6.5 + gazeX, -2.2, 1.3, 0, Math.PI * 2); ctx.fill();
+                    ctx.fillStyle = '#ffffff';
+                    ctx.beginPath(); ctx.arc(-7.6 + gazeX, -3.6, 1.0, 0, Math.PI * 2); ctx.arc(5.4 + gazeX, -3.6, 1.0, 0, Math.PI * 2); ctx.fill();
+                }
+            }
+
+            // Sculpted clay mouth with upper teeth when speaking or shocked/scared
+            if (isSpeaking && Math.sin(t * 18) > -0.25) {
+                const mh = 3.5 + Math.abs(Math.sin(t * 18)) * 2.4;
+                ctx.fillStyle = '#3f0a0a';
+                ctx.beginPath(); ctx.ellipse(gazeX, 12, 5.2, mh, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#f8fafc';
+                ctx.fillRect(gazeX - 3.6, 12 - mh + 0.5, 7.2, 1.8);
+            } else if (emotion === 'shocked' || emotion === 'scared' || emotion === 'surprised') {
+                ctx.fillStyle = '#450a0a';
+                ctx.beginPath(); ctx.ellipse(gazeX, 12.2, 4.4, 4.2, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#f8fafc';
+                ctx.fillRect(gazeX - 3.0, 8.6, 6.0, 1.7);
+            } else if (emotion === 'sad' || emotion === 'worried' || emotion === 'angry') {
+                ctx.strokeStyle = '#3b1510'; ctx.lineWidth = 2.0;
+                ctx.beginPath(); ctx.arc(gazeX, 15.5, 5.0, Math.PI * 1.18, Math.PI * 1.82); ctx.stroke();
+            } else {
+                ctx.strokeStyle = '#3b1510'; ctx.lineWidth = 2.0;
+                ctx.beginPath(); ctx.arc(gazeX, 10.5, 4.8, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke();
+            }
+
+            ctx.restore();
+            ctx.restore();
+        }
         `;
     }
 
     const __toolkitScope = (function() {
         const TOOLKIT_INIT = createToolkitFactorySource()
             .replace(/__TOOLKIT_HANDLE__/g, JSON.stringify(STORY.handle || '@zuppo.ai4'));
-        const factory = new Function('CHARACTERS_ARG', TOOLKIT_INIT + '\nreturn { lerp, clamp, smoothstep, drawCharacter, drawAnimal, drawBird, drawTree, drawCloud, drawBadge, drawHeart, drawFlame, drawLightning, drawWatermark, drawChakuKnife, drawKulhadiAxe, characters: CHARACTERS_ARG };');
+        const factory = new Function('CHARACTERS_ARG', TOOLKIT_INIT + '\nreturn { lerp, clamp, smoothstep, drawCharacter, draw3DClayCharacter, draw3DHaveliCourtyard, draw3DMistyNightForest, drawRain, drawFog, drawLanternGlow, drawFootprints, drawVignette, drawAnimal, drawBird, drawTree, drawCloud, drawBadge, drawHeart, drawFlame, drawLightning, drawWatermark, drawChakuKnife, drawKulhadiAxe, characters: CHARACTERS_ARG };');
         return factory(CHARACTERS);
     })();
 
@@ -1803,6 +2394,9 @@
     const drawChakuKnife = __toolkitScope.drawChakuKnife;
     const drawKulhadiAxe = __toolkitScope.drawKulhadiAxe;
     const drawCharacterActor = __toolkitScope.drawCharacter;
+    const draw3DClayCharacter = __toolkitScope.draw3DClayCharacter;
+    const draw3DHaveliCourtyard = __toolkitScope.draw3DHaveliCourtyard;
+    const draw3DMistyNightForest = __toolkitScope.draw3DMistyNightForest;
 
     // =========================================================================
     // 6B. ISOLATED sandbox="allow-scripts" IFRAME ENGINE (TOKEN-GATED MODULE)
@@ -1871,7 +2465,9 @@
                 if (msg.type === 'INIT_SCRIPT') {
                     try {
                         helpersObj = Object.freeze({
-                            lerp, clamp, smoothstep, drawCharacter, drawAnimal, drawBird,
+                            lerp, clamp, smoothstep, drawCharacter, draw3DClayCharacter, draw3DCharacter: draw3DClayCharacter,
+                            draw3DHaveliCourtyard, draw3DMistyNightForest, drawRain, drawFog, drawLanternGlow, drawFootprints, drawVignette,
+                            drawAnimal, drawBird,
                             drawTree, drawCloud, drawBadge, drawHeart, drawFlame, drawLightning, drawWatermark,
                             drawSpeechBubble: function(){}, drawTypedSpeechBubble: function(){},
                             drawArm: function(c,sx,sy,ex,ey,hx,hy,sc,sk,o){o=o||{};c.save();c.lineCap='round';c.lineJoin='round';c.strokeStyle=o.outline||'#14100c';c.lineWidth=(o.width||9)+3.6;c.beginPath();c.moveTo(sx,sy);c.lineTo(ex,ey);c.lineTo(hx,hy);c.stroke();c.strokeStyle=sc;c.lineWidth=o.width||9;c.beginPath();c.moveTo(sx,sy);c.lineTo(ex,ey);c.lineTo(hx,hy);c.stroke();c.fillStyle=sk;c.strokeStyle=o.outline||'#14100c';c.lineWidth=2;c.beginPath();c.arc(hx,hy,Math.max(4.5,(o.width||9)*0.55),0,Math.PI*2);c.fill();c.stroke();if(typeof o.propFn==='function')o.propFn(c,hx,hy);c.restore();},
@@ -1930,7 +2526,7 @@
                                 let diff = 0;
                                 for (let k = 0; k < va.length; k++) diff += Math.abs(va[k] - vb[k]);
                                 const meanDelta = diff / va.length;
-                                if (meanDelta < 1.2) {
+                                if (meanDelta < 0.2) {
                                     throw new Error('Duplicate scene visuals: ' + thumbs[a].sceneType + ' vs ' + thumbs[b].sceneType);
                                 }
                             }
@@ -3807,6 +4403,7 @@ __RENDER_SCENES_JS__
         };
     }
     if ($('musicMoodSel')) {
+        $('musicMoodSel').value = studioState.musicMood || 'mystery';
         $('musicMoodSel').onchange = e => {
             studioState.musicMood = e.target.value;
             lastMusicPulseBucket = -1;

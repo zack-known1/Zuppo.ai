@@ -1029,9 +1029,11 @@
       state.styleTier = '2d_classic';
     }
     const cBtn = $('tierClassicBtn');
+    const c3dBtn = $('tier3dClayBtn');
     const pBtn = $('tierPremiumBtn');
     const pBadge = $('tierProBadge');
-    if (cBtn) cBtn.classList.toggle('active', state.styleTier !== 'premium');
+    if (cBtn) cBtn.classList.toggle('active', state.styleTier === '2d_classic' || !state.styleTier);
+    if (c3dBtn) c3dBtn.classList.toggle('active', state.styleTier === '3d_clay');
     if (pBtn) {
       pBtn.classList.toggle('active', state.styleTier === 'premium');
       pBtn.classList.toggle('locked', !hasPremium);
@@ -2435,6 +2437,12 @@
       syncStyleTierUI();
     };
   }
+  if ($('tier3dClayBtn')) {
+    $('tier3dClayBtn').onclick = () => {
+      state.styleTier = '3d_clay';
+      syncStyleTierUI();
+    };
+  }
   if ($('tierPremiumBtn')) {
     $('tierPremiumBtn').onclick = () => {
       const hasPremium = Boolean(
@@ -3206,7 +3214,17 @@
     { id: 'animal_cow', category: 'animals', name: 'Cow', species: 'cow', palette: { skin: '#fecdd3', fur: '#f8fafc', belly: '#ffffff', top: '#f8fafc', bottom: '#1e293b', hair: '#1e293b' }, traits: [] },
     { id: 'animal_bird', category: 'animals', name: 'Bird', species: 'bird', palette: { skin: '#facc15', fur: '#38bdf8', belly: '#bae6fd', top: '#38bdf8', bottom: '#0284c7', hair: '#0284c7' }, traits: [] },
     { id: 'fantasy_ghost', category: 'animals', name: 'Friendly Ghost', species: 'ghost', palette: { skin: '#f8fafc', fur: '#e2e8f0', belly: '#f8fafc', top: '#e2e8f0', bottom: '#cbd5e1', hair: '#cbd5e1' }, traits: [] },
-    { id: 'fantasy_robot', category: 'animals', name: 'Friendly Robot', species: 'robot', palette: { skin: '#38bdf8', fur: '#64748b', belly: '#94a3b8', top: '#475569', bottom: '#334155', hair: '#38bdf8' }, traits: [] }
+    { id: 'fantasy_robot', category: 'animals', name: 'Friendly Robot', species: 'robot', palette: { skin: '#38bdf8', fur: '#64748b', belly: '#94a3b8', top: '#475569', bottom: '#334155', hair: '#38bdf8' }, traits: [] },
+
+    // 3D Clay & Horror-Comedy Characters
+    { id: 'ghoonghat_blue', category: '3d_horror', name: 'Ghoonghat Bride (Blue)', species: 'human', palette: { skin: '#d89b72', top: '#1d3b72', bottom: '#172554', veil: '#3b66a8', trim: '#eab308', hair: '#0f172a' }, traits: ['clay_3d', 'veil_ghoonghat', 'pleated_ghagra', 'wide_horror_eyes', 'gold_cuffs'] },
+    { id: 'ghoonghat_purple', category: '3d_horror', name: 'Ghoonghat Bride (Purple)', species: 'human', palette: { skin: '#d89b72', top: '#5b2166', bottom: '#3b0764', veil: '#9d5ca8', trim: '#eab308', hair: '#0f172a' }, traits: ['clay_3d', 'veil_ghoonghat', 'pleated_ghagra', 'wide_horror_eyes', 'gold_cuffs'] },
+    { id: 'ghoonghat_maroon', category: '3d_horror', name: 'Ghoonghat Bride (Maroon)', species: 'human', palette: { skin: '#d4956a', top: '#7c2d23', bottom: '#45120d', veil: '#b4533c', trim: '#f59e0b', hair: '#0f172a' }, traits: ['clay_3d', 'veil_ghoonghat', 'pleated_ghagra', 'wide_horror_eyes', 'gold_cuffs'] },
+    { id: 'ghoonghat_teal', category: '3d_horror', name: 'Ghoonghat Bride (Teal)', species: 'human', palette: { skin: '#d4956a', top: '#0e4f63', bottom: '#b91c1c', veil: '#155e75', trim: '#fbbf24', hair: '#0f172a' }, traits: ['clay_3d', 'veil_ghoonghat', 'pleated_ghagra', 'wide_horror_eyes', 'gold_cuffs'] },
+    { id: 'clay_3d_hero', category: '3d_horror', name: '3D Clay Boy (Horror-Comedy)', species: 'human', palette: { skin: '#e09f67', top: '#0e7490', bottom: '#1e293b', hair: '#1c1917' }, traits: ['clay_3d', 'wide_horror_eyes'] },
+    { id: 'clay_3d_kaka', category: '3d_horror', name: '3D Clay Kaka (Ochre)', species: 'human', palette: { skin: '#d49663', top: '#b4692e', bottom: '#3f2c1f', hair: '#27272a' }, traits: ['clay_3d', 'wide_horror_eyes', 'lantern'] },
+    { id: 'horror_chudail_3d', category: '3d_horror', name: '3D Haunted Spirit', species: 'ghost', palette: { skin: '#cbd5e1', top: '#312e81', bottom: '#0f172a', veil: '#475569', trim: '#94a3b8', hair: '#020617' }, traits: ['clay_3d', 'veil_ghoonghat', 'wide_horror_eyes'] },
+    { id: 'clay_3d_kid', category: '3d_horror', name: '3D Clay Kid', species: 'human', palette: { skin: '#e5a773', top: '#dc2626', bottom: '#1e3a8a', hair: '#1c1917' }, traits: ['clay_3d', 'wide_horror_eyes'] }
   ];
 
   const ROLE_OPTIONS = ['Auto-Assign', 'Lead Hero', 'Doctor', 'Boss', 'Villain', 'Detective', 'Supporting'];
@@ -3276,7 +3294,115 @@
     ctx.save();
     ctx.scale(W / 100, H / 136);
     const cx = 50, feetY = 128;
-    const isClassic = (state.styleTier || '2d_classic') !== 'premium';
+    const is3dClay = (state.styleTier === '3d_clay') || traits.includes('clay_3d') || traits.includes('veil_ghoonghat') || traits.includes('pleated_ghagra') || traits.includes('wide_horror_eyes');
+    const isClassic = !is3dClay && (state.styleTier || '2d_classic') !== 'premium';
+
+    if (is3dClay && (sp === 'human' || sp === 'ghost')) {
+      // 3D Volumetric Clay & Veiled Ghoonghat Avatar Preview
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+      ctx.beginPath(); ctx.ellipse(cx, feetY, 22, 5, 0, 0, Math.PI * 2); ctx.fill();
+      const trimCol = pal.trim || '#eab308';
+      const veilCol = pal.veil || top;
+      const isVeiled = traits.includes('veil_ghoonghat') || traits.includes('pleated_ghagra');
+
+      if (isVeiled) {
+        // Pleated bell-shaped ghagra skirt with vertical folds + gold/red scalloped border
+        const skirtG = ctx.createLinearGradient(cx - 24, feetY - 68, cx + 24, feetY - 4);
+        skirtG.addColorStop(0, top);
+        skirtG.addColorStop(0.5, veilCol);
+        skirtG.addColorStop(1, bot);
+        ctx.fillStyle = skirtG;
+        ctx.beginPath();
+        ctx.moveTo(cx - 12, feetY - 64);
+        ctx.quadraticCurveTo(cx - 20, feetY - 34, cx - 26, feetY - 6);
+        ctx.lineTo(cx + 26, feetY - 6);
+        ctx.quadraticCurveTo(cx + 20, feetY - 34, cx + 12, feetY - 64);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.32)'; ctx.lineWidth = 1.4;
+        for (let f = -16; f <= 16; f += 6.4) {
+          ctx.beginPath();
+          ctx.moveTo(cx + f * 0.45, feetY - 62);
+          ctx.lineTo(cx + f * 1.25, feetY - 8);
+          ctx.stroke();
+        }
+        // Decorative bottom border
+        ctx.fillStyle = bot; ctx.fillRect(cx - 26, feetY - 12, 52, 6);
+        ctx.fillStyle = trimCol; ctx.fillRect(cx - 26, feetY - 14, 52, 2.5);
+        // Draped torso + arms + gold wrist cuffs
+        ctx.fillStyle = top;
+        ctx.beginPath(); ctx.roundRect(cx - 15, feetY - 84, 30, 26, 9); ctx.fill();
+        ctx.strokeStyle = top; ctx.lineWidth = 6.5; ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx - 14, feetY - 78); ctx.lineTo(cx - 22, feetY - 48);
+        ctx.moveTo(cx + 14, feetY - 78); ctx.lineTo(cx + 22, feetY - 48);
+        ctx.stroke();
+        ctx.strokeStyle = trimCol; ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(cx - 23.5, feetY - 52); ctx.lineTo(cx - 18.5, feetY - 52);
+        ctx.moveTo(cx + 18.5, feetY - 52); ctx.lineTo(cx + 23.5, feetY - 52);
+        ctx.stroke();
+        ctx.fillStyle = skin;
+        ctx.beginPath(); ctx.arc(cx - 22, feetY - 45, 3.2, 0, Math.PI * 2); ctx.arc(cx + 22, feetY - 45, 3.2, 0, Math.PI * 2); ctx.fill();
+        // Neck cowl & Ghoonghat head veil
+        ctx.fillStyle = veilCol;
+        ctx.beginPath();
+        ctx.moveTo(cx - 14, feetY - 114);
+        ctx.quadraticCurveTo(cx, feetY - 124, cx + 14, feetY - 114);
+        ctx.lineTo(cx + 23, feetY - 68);
+        ctx.lineTo(cx - 23, feetY - 68);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = trimCol;
+        ctx.fillRect(cx - 22, feetY - 71, 44, 3);
+      } else {
+        // 3D Clay volumetric torso & trousers
+        ctx.fillStyle = bot;
+        ctx.fillRect(cx - 10, feetY - 34, 8, 30);
+        ctx.fillRect(cx + 2, feetY - 34, 8, 30);
+        const bodyG = ctx.createRadialGradient(cx - 5, feetY - 62, 3, cx, feetY - 54, 24);
+        bodyG.addColorStop(0, top); bodyG.addColorStop(1, '#090d16');
+        ctx.fillStyle = bodyG;
+        ctx.beginPath(); ctx.roundRect(cx - 16, feetY - 76, 32, 44, 10); ctx.fill();
+        ctx.strokeStyle = top; ctx.lineWidth = 6.2; ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx - 15, feetY - 68); ctx.lineTo(cx - 23, feetY - 44);
+        ctx.moveTo(cx + 15, feetY - 68); ctx.lineTo(cx + 23, feetY - 44);
+        ctx.stroke();
+        ctx.fillStyle = skin;
+        ctx.beginPath(); ctx.arc(cx - 23, feetY - 42, 3.4, 0, Math.PI * 2); ctx.arc(cx + 23, feetY - 42, 3.4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillRect(cx - 5, feetY - 84, 10, 10);
+      }
+
+      // 3D Sculpted Clay Head + wide haunted expressive eyes
+      const hy = feetY - 98;
+      const skinG = ctx.createRadialGradient(cx - 5, hy - 5, 3, cx, hy, 20);
+      skinG.addColorStop(0, skin); skinG.addColorStop(0.75, skin); skinG.addColorStop(1, 'rgba(30,15,10,0.85)');
+      ctx.fillStyle = skinG;
+      ctx.beginPath(); ctx.ellipse(cx, hy, 15.5, 18.5, 0, 0, Math.PI * 2); ctx.fill();
+      if (!isVeiled) {
+        ctx.fillStyle = hair;
+        ctx.beginPath(); ctx.ellipse(cx, hy - 15, 16, 7.5, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      // Sculpted brows + wide horror-comedy eyes with iris & catchlights
+      ctx.strokeStyle = '#14100c'; ctx.lineWidth = 2.0;
+      ctx.beginPath(); ctx.moveTo(cx - 10, hy - 8); ctx.lineTo(cx - 3, hy - 9); ctx.moveTo(cx + 3, hy - 9); ctx.lineTo(cx + 10, hy - 8); ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath(); ctx.ellipse(cx - 5.8, hy - 2.5, 4.6, 5.0, 0, 0, Math.PI * 2); ctx.ellipse(cx + 5.8, hy - 2.5, 4.6, 5.0, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#451a03';
+      ctx.beginPath(); ctx.arc(cx - 5.8, hy - 2.2, 2.3, 0, Math.PI * 2); ctx.arc(cx + 5.8, hy - 2.2, 2.3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#090d16';
+      ctx.beginPath(); ctx.arc(cx - 5.8, hy - 2.2, 1.1, 0, Math.PI * 2); ctx.arc(cx + 5.8, hy - 2.2, 1.1, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(cx - 6.6, hy - 3.2, 0.7, 0, Math.PI * 2); ctx.arc(cx + 5.0, hy - 3.2, 0.7, 0, Math.PI * 2); ctx.fill();
+      // Sculpted mouth with tiny upper teeth
+      ctx.fillStyle = '#450a0a';
+      ctx.beginPath(); ctx.ellipse(cx, hy + 10, 4.2, 3.2, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(cx - 2.8, hy + 7.4, 5.6, 1.5);
+      ctx.restore();
+      return;
+    }
 
     // Ground shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';

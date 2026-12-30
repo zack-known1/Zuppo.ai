@@ -8317,7 +8317,8 @@ async def _run_studio_generate_pipeline(
 
     user["_progress_cb"] = progress_cb
 
-    style_tier = "premium" if str(req.style_tier or "2d_classic").strip().lower() == "premium" else "2d_classic"
+    raw_tier = str(req.style_tier or "2d_classic").strip().lower()
+    style_tier = raw_tier if raw_tier in {"premium", "3d_clay"} else "2d_classic"
     _require_active_pass_unblocked(user, style_tier=style_tier)
     _check_job_not_cancelled()
     is_resuming = bool(req.resume_run_id)

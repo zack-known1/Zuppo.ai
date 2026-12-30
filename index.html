@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261230_02" />
+  <link rel="stylesheet" href="static/style.css?v=20261230_03" />
 </head>
 <body>
   <!-- =====================================================================
@@ -618,6 +618,7 @@
           <button type="button" class="char-tab-btn" data-charcat="professions">Professions</button>
           <button type="button" class="char-tab-btn" data-charcat="seniors_kids">Seniors &amp; Kids</button>
           <button type="button" class="char-tab-btn" data-charcat="animals">Animals &amp; Others</button>
+          <button type="button" class="char-tab-btn" data-charcat="3d_horror">3D &amp; Horror</button>
           <button type="button" class="char-tab-btn" data-charcat="custom">My Custom</button>
         </div>
 
@@ -657,6 +658,7 @@
                       <option value="professions">Professions</option>
                       <option value="seniors_kids">Seniors &amp; Kids</option>
                       <option value="animals">Animals &amp; Others</option>
+                      <option value="3d_horror">3D &amp; Horror</option>
                     </select>
                   </div>
                   <div class="field" style="flex:0.9;">
@@ -698,6 +700,11 @@
                   <label class="char-trait-chk"><input type="checkbox" value="headphones" /> Headphones</label>
                   <label class="char-trait-chk"><input type="checkbox" value="long_hair" /> Long Hair</label>
                   <label class="char-trait-chk"><input type="checkbox" value="bun" /> Hair Bun</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="clay_3d" /> 3D Clay Look</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="veil_ghoonghat" /> Veiled Ghoonghat</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="pleated_ghagra" /> Pleated Ghagra</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="wide_horror_eyes" /> Wide Haunted Eyes</label>
+                  <label class="char-trait-chk"><input type="checkbox" value="lantern" /> Glowing Lantern</label>
                 </div>
                 <div class="row-actions" style="justify-content:flex-end;">
                   <button type="button" class="btn green sm" id="saveCustomCharBtn">💾 Save Character</button>
@@ -882,6 +889,10 @@
                     <span>2D Classic</span>
                     <span class="tier-tag free-tag">FREE</span>
                   </button>
+                  <button type="button" class="tier-pill" id="tier3dClayBtn" data-tier="3d_clay" title="3D Clay Horror &amp; Volumetric Characters (Free)">
+                    <span>3D Clay</span>
+                    <span class="tier-tag free-tag">3D</span>
+                  </button>
                   <button type="button" class="tier-pill" id="tierPremiumBtn" data-tier="premium" title="Premium Full-Body Characters (10 downloads/day)">
                     <span>Premium</span>
                     <span class="tier-tag pro-badge" id="tierProBadge">PRO</span>
@@ -1034,6 +1045,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261230_02"></script>
+  <script src="static/app.js?v=20261230_03"></script>
 </body>
 </html>

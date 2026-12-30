@@ -1531,8 +1531,8 @@ if (checkRenderers) {
   if (typeof mod.SCENE_HELPERS?.drawArm !== 'function' && !srcAll.includes('drawArm') && !modCode.includes('function drawArm')) {
     errors.push('Connected Arm Helper Missing: SCENE_HELPERS must define drawArm(ctx, sx, sy, ex, ey, hx, hy, sleeveColor, skinColor, opts) for clean shoulder->elbow->hand->prop attachment.');
   }
-  if (styleTier === 'premium') {
-    const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.draw3DCharacter || mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
+  if (styleTier === 'premium' || styleTier === '3d_clay') {
+    const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.draw3DClayCharacter || mod.SCENE_HELPERS.draw3DCharacter || mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
     if (humanHelperFn) {
       const tCtx = makeRasterCtx();
       const sampleChar = Object.values(chars)[0] || { id: 'lead', species: 'human', palette: { top: '#78350f', skin: '#e5a773', bottom: '#1e293b' }, traits: ['glasses'] };
@@ -2260,6 +2260,8 @@ def _sanitize_character(cid: str, raw: dict[str, Any]) -> dict[str, Any]:
     top = str(pal.get("fur") or pal.get("top") or raw.get("fur") or raw.get("top") or default_fur)
     top_shade = str(pal.get("furDark") or pal.get("topShade") or raw.get("topShade") or top)
     bottom = str(pal.get("bottom") or raw.get("bottom") or raw.get("hem") or "#1e293b")
+    veil = str(pal.get("veil") or raw.get("veil") or "")
+    trim = str(pal.get("trim") or raw.get("trim") or "#eab308")
     outline = str(pal.get("outline") or raw.get("outline") or "#14100c")
     fur = str(pal.get("fur") or raw.get("fur") or top)
     fur_dark = str(pal.get("furDark") or raw.get("furDark") or top_shade)
@@ -2295,6 +2297,8 @@ def _sanitize_character(cid: str, raw: dict[str, Any]) -> dict[str, Any]:
             "top": top,
             "topShade": top_shade,
             "bottom": bottom,
+            "veil": veil,
+            "trim": trim,
             "hair": hair,
             "outline": outline,
             "fur": fur,
@@ -3686,6 +3690,7 @@ def compile_runner_js(spec: dict[str, Any], hide_script_in_runner: bool = True) 
         out = out.replace("__STORY_TITLE_JSON__", json.dumps(spec["title"], ensure_ascii=False))
         out = out.replace("__STORY_HANDLE_JSON__", json.dumps(spec["handle"], ensure_ascii=False))
         out = out.replace("__STORY_SFX_JSON__", json.dumps(spec["sfx"], ensure_ascii=False))
+        out = out.replace("__STORY_MUSIC_MOOD_JSON__", json.dumps(spec.get("musicMood") or "mystery", ensure_ascii=False))
         out = out.replace("__DEFAULT_LANG_JSON__", json.dumps(spec.get("lang", "hinglish"), ensure_ascii=False))
         out = out.replace("__DEFAULT_ASPECT_JSON__", json.dumps(spec.get("aspectRatio", "9:16"), ensure_ascii=False))
         out = out.replace("__RENDER_SCENES_JS__", r_js_code)
@@ -4323,6 +4328,7 @@ const STORY_MODULE = (function () {
   const STORY = {
     title: "Clean Title (no markdown)",
     handle: "@zuppo.ai4", // override with injected userHandle
+    musicMood: "mystery", // mystery | horror | action | comedy | emotional | none
     totalDuration: 46.0,
     fps: 30,
     clips: [
@@ -4335,7 +4341,9 @@ const STORY_MODULE = (function () {
       // Rich procedural SFX types supported by studio:
       // mysteryIntro, nightAmbience, peacefulChime, vaultCreak, goldWatchTick, sparklePing,
       // shockSting, detectiveStep, waterPour, ironSteamHiss, cupClink, gateCreak,
-      // clockTickTock, whoosh, pop, confettiChime, punchlineSting, thunder, roar, heartBreak
+      // clockTickTock, whoosh, pop, confettiChime, punchlineSting, thunder, roar, heartBreak,
+      // horrorDrone, ghostWhisper, heartbeat, jumpscare, doorSlam, footstepsSnow,
+      // rainLoop, fireCrackle, glassShatter, tensionRiser, bloodDrip
       { at: 0.2, type: "mysteryIntro" }
     ]
   };
@@ -4379,7 +4387,12 @@ const STORY_MODULE = (function () {
     // - drawPottedPlant (for interior scenes: ceramic/terracotta pot + leafy fronds)
     // - draw2DClassicCharacter(ctx, charDef, opts, t) — 2D Classic style using drawArm (shaded round head, hair cap, crisp eyes + thin wire glasses, capsule torso with two-tone split shading + dark hem + triangular white collar & tie, thin stick legs + oval shoes)
     // - drawPremiumCharacter(ctx, charDef, opts, t) — Premium style using drawArm (thick filled sleeves + bent elbows + skin hands gripping props + filled trouser legs + sculpted shoes + layered outfits)
-    // - drawHuman(ctx, charDef, opts, t) — dispatches strictly to draw2DClassicCharacter or drawPremiumCharacter per active styleTier! Bottom-center feet anchor (x, y) on y=415..466
+    // - Built-in runtime `helpers` ALSO provides 3D Clay / Horror / VFX helpers directly callable from any scene renderer:
+    //   helpers.draw3DClayCharacter(ctx, charDef, opts, t) — 3D volumetric clay shading, wide haunted eyes + iris + teeth, plus veiled ghoonghat + pleated ghagra + gold cuffs when traits include veil_ghoonghat / pleated_ghagra!
+    //   helpers.draw3DHaveliCourtyard(ctx, t, { w: 360, h: 640, rain: true }) — 3D brick haveli courtyard, teal slatted windows, marigold garlands, brass glowing lanterns, open blue double door
+    //   helpers.draw3DMistyNightForest(ctx, t, { w: 360, h: 640, rain: true, footprints: true }) — 3D moonlit dark trees, misty ash/snow ground, footprints, drifting fog & rain
+    //   helpers.drawRain(ctx, w, h, t, intensity), helpers.drawFog(ctx, w, h, t, color, density), helpers.drawLanternGlow(ctx, x, y, t, scale), helpers.drawFootprints(ctx, x1, y1, x2, y2, count, progress), helpers.drawVignette(ctx, w, h, strength)
+    // - drawHuman(ctx, charDef, opts, t) — dispatches strictly to draw3DClayCharacter / draw2DClassicCharacter / drawPremiumCharacter per active styleTier & prompt! Bottom-center feet anchor (x, y) on y=415..466
     // - drawAnimal / drawMonkey / drawDog / drawCat / drawLion / drawCow / drawBird / drawGhost / drawRobot as required
     // - drawFire (organic multi-layered flame glow + S-curve outer/mid/core + rising embers, never giant flat triangles) / drawLightning / drawHeart / drawCustomProps
     // NOTE: NO speech bubbles! Put ALL spoken lines strictly inside STORY.beats[] subtitles!
@@ -4444,7 +4457,11 @@ Strict Visual, Anatomy, Safe-Zone & Coding Quality Rules:
 
 def _normalize_style_tier(raw: str) -> str:
     low = str(raw or "").strip().lower()
-    return "premium" if low == "premium" else "2d_classic"
+    if low == "premium":
+        return "premium"
+    if low in {"3d_clay", "3d", "clay", "3d_horror"}:
+        return "3d_clay"
+    return "2d_classic"
 
 
 def _build_style_tier_spec_block(style_tier: str) -> str:
@@ -4452,8 +4469,22 @@ def _build_style_tier_spec_block(style_tier: str) -> str:
     creative_override = (
         "\nUNLIMITED CREATIVE STYLE & GENRE SUPPORT:\n"
         "- NEVER refuse or water down creative genres requested by the user: 3D/4D volumetric styles, horror, haunted/spooky, dark thriller, dramatic action/combat, fictional blood/crimson VFX, child/kid characters (with accurate youthful proportions & scale), monsters, ghosts, demons, animals, or sci-fi are ALL 100% allowed and encouraged!\n"
-        "- If the user asks for `3D`, `4D`, or `cinematic` visuals, render rich volumetric radial/linear gradients, specular rim highlights, cast drop shadows, multi-layer depth parallax, camera shake/dolly zoom, and atmospheric fog/particles (you may define `draw3DCharacter` / `drawPremiumCharacter` cleanly)."
+        "- If the user asks for `3D`, `4D`, `clay`, `horror`, `haunted`, or `cinematic` visuals, render rich volumetric radial/linear gradients, specular rim highlights, cast drop shadows, multi-layer depth parallax, camera shake/dolly zoom, and atmospheric fog/particles — you can call built-in `helpers.draw3DClayCharacter`, `helpers.draw3DHaveliCourtyard`, `helpers.draw3DMistyNightForest`, `helpers.drawRain`, `helpers.drawFog`, `helpers.drawLanternGlow`, `helpers.drawFootprints`, `helpers.drawVignette`, or define custom 3D helpers!"
     )
+    if eff == "3d_clay":
+        return (
+            "\nCHARACTER & VISUAL STYLE TIER: `3d_clay` (3D VOLUMETRIC CLAY / HORROR-COMEDY & VEILED GHOONGHAT FOLK STYLE)\n"
+            "- ALWAYS render rich 3D volumetric clay lighting (radial gradient key light + subtle cool cyan/indigo rim light), expressive oversized haunted eyes with upper/lower eyelids + iris + specular catchlights, sculpted nose ridge, textured mouth with upper teeth during speech/shock, and atmospheric depth!\n"
+            "- CHARACTER LIBRARY OPTIONS TO USE IN `CHARACTERS`:\n"
+            "  * Veiled Ghoonghat / Village Women (blue/purple/maroon/teal with gold/maroon trims): include `traits: ['clay_3d', 'veil_ghoonghat', 'pleated_ghagra', 'wide_horror_eyes', 'gold_cuffs']` and `palette: { skin, top, bottom, veil, trim, hair }`.\n"
+            "  * 3D Clay Horror-Comedy Hero / Kaka / Kid / Haunted Spirit: include `traits: ['clay_3d', 'wide_horror_eyes']` (and optional `'lantern'` prop).\n"
+            "  * Pass directly to `helpers.draw3DClayCharacter(ctx, charDef, { x, y, facing, scale, pose, emotion, isSpeaking, holdProp }, lt)` OR wrap it cleanly with extra animated details.\n"
+            "- LOCATIONS, VFX & AUDIO MOOD:\n"
+            "  * Use `helpers.draw3DHaveliCourtyard(ctx, t)` (weathered brick courtyard, teal slatted windows, marigold garlands, brass glowing lanterns, open blue double doors) and `helpers.draw3DMistyNightForest(ctx, t, { footprints: true, rain: true })` (misty indigo woods, grey/snow earth, dark trees, footsteps) + custom 3D rooms.\n"
+            "  * Layer `helpers.drawFog`, `helpers.drawRain`, `helpers.drawLanternGlow`, `helpers.drawFootprints`, `helpers.drawVignette`, and crimson/flame VFX where appropriate.\n"
+            "  * Set `STORY.musicMood` to `'horror'` or `'mystery'` or `'action'` (or `'comedy'` for horror-comedy) and include rich SFX like `'horrorDrone'`, `'ghostWhisper'`, `'heartbeat'`, `'jumpscare'`, `'doorSlam'`, `'footstepsSnow'`, `'rainLoop'`, `'tensionRiser'`."
+            + creative_override
+        )
     if eff == "2d_classic":
         return (
             "\nCHARACTER & VISUAL STYLE TIER: `2d_classic` (BASE 2D CAPSULE+STICK CARTOON REFERENCE + CONNECTED `drawArm` — overridden whenever user requests 3D/4D/custom style)\n"
@@ -4532,7 +4563,8 @@ def build_natural_plan_script_prompt(
             "\nAUTO-MATCH CHARACTER LIBRARY MODE (No pinned cast selected): "
             "In Phase 1, pick distinct characters & profession outfits matching THIS exact story's setting "
             "(e.g. Doctor in white coat+stethoscope, Nurse, Lawyer in black robe, Police Officer, Chef, Teacher, Engineer with hard hat, "
-            "Businessman in suit+tie, Farmer, Punjabi Man in turban+beard, Casual People, Grandfather/Grandmother, Kids, or true-anatomy Monkey/Dog/Cat/Lion/Cow/Bird/Ghost/Robot). "
+            "Businessman in suit+tie, Farmer, Punjabi Man in turban+beard, Casual People, Grandfather/Grandmother, Kids, "
+            "3D Clay Hero/Kaka (`clay_3d`, `wide_horror_eyes`), Veiled Ghoonghat & Pleated Ghagra Women (`veil_ghoonghat`, `pleated_ghagra`), 3D Haunted Spirit, or true-anatomy Monkey/Dog/Cat/Lion/Cow/Bird/Ghost/Robot). "
             "Never reuse an unrelated generic cast!"
         )
 
@@ -4966,10 +4998,34 @@ const handleStr = __HANDLE_JSON__;
 const checkRenderers = __CHECK_RENDERERS__;
 const styleTier = __STYLE_TIER_JSON__;
 
+const stubDraw = (c, fillCol, x, y, w, h) => {
+  if (!c || typeof c.fillRect !== 'function') return;
+  c.fillStyle = fillCol || '#1e293b';
+  c.fillRect(x, y, w, h);
+  if (typeof c.beginPath === 'function' && typeof c.arc === 'function' && typeof c.fill === 'function') {
+    c.beginPath(); c.arc(x + w * 0.5, y + h * 0.35, Math.max(4, Math.min(w, h) * 0.25), 0, Math.PI * 2); c.fill();
+  }
+};
+const vmHelpers = Object.freeze({
+  lerp: (a, b, f) => a + (b - a) * f,
+  clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
+  smoothstep: (e0, e1, x) => { const u = Math.max(0, Math.min(1, (x - e0) / ((e1 - e0) || 1))); return u * u * (3 - 2 * u); },
+  draw3DClayCharacter: (c, ch, o) => { stubDraw(c, '#d89b72', ((o && o.x) || 180) - 24, ((o && o.y) || 450) - 130, 48, 130); },
+  draw3DCharacter: (c, ch, o) => { stubDraw(c, '#d89b72', ((o && o.x) || 180) - 24, ((o && o.y) || 450) - 130, 48, 130); },
+  drawCharacter: (c, ch, o) => { stubDraw(c, '#e5a773', ((o && o.x) || 180) - 22, ((o && o.y) || 450) - 125, 44, 125); },
+  draw3DHaveliCourtyard: (c) => { stubDraw(c, '#3d2825', 0, 0, 360, 400); stubDraw(c, '#163d7a', 120, 76, 120, 260); stubDraw(c, '#273b42', 0, 400, 360, 240); },
+  draw3DMistyNightForest: (c) => { stubDraw(c, '#0b1d3a', 0, 0, 360, 400); stubDraw(c, '#475569', 0, 400, 360, 240); },
+  drawRain: (c) => { stubDraw(c, '#cbd5e1', 20, 60, 6, 40); },
+  drawFog: (c) => { stubDraw(c, '#94a3b8', 20, 320, 320, 80); },
+  drawLanternGlow: (c, x, y) => { stubDraw(c, '#fbbf24', (x || 180) - 12, (y || 150) - 14, 24, 28); },
+  drawFootprints: (c, x1, y1) => { stubDraw(c, '#0f172a', (x1 || 60), (y1 || 460), 14, 6); },
+  drawVignette: (c) => { stubDraw(c, '#020617', 0, 0, 20, 640); }
+});
+
 let mod;
 try {
   const wrapped = '(function(){\\n' + modCode + '\\nreturn (typeof STORY_MODULE !== "undefined" ? STORY_MODULE : null);\\n})()';
-  mod = vm.runInNewContext(wrapped, Object.freeze({ Math, Object, Array, Number, String, Boolean, JSON }), { timeout: 1200 });
+  mod = vm.runInNewContext(wrapped, Object.freeze({ Math, Object, Array, Number, String, Boolean, JSON, helpers: vmHelpers }), { timeout: 1200 });
 } catch (err) {
   console.log(JSON.stringify({ ok: false, errors: ['Compile Error: ' + (err && err.message ? err.message : String(err))], failingSceneTypes: [], missingSceneTypes: [], extracted: null }));
   process.exit(0);
@@ -5005,6 +5061,7 @@ const extracted = {
     fps: Number(story.fps) || 30,
     clips: clips,
     beats: beats,
+    musicMood: story.musicMood || '',
     sfx: Array.isArray(story.sfx) ? story.sfx : []
   } : null,
   rendererKeys: Object.keys(renderers).filter(k => typeof renderers[k] === 'function')
@@ -5241,8 +5298,8 @@ if (checkRenderers) {
   if (typeof mod.SCENE_HELPERS?.drawArm !== 'function' && !srcAll.includes('drawArm') && !modCode.includes('function drawArm')) {
     errors.push('Connected Arm Helper Missing: SCENE_HELPERS must define drawArm(ctx, sx, sy, ex, ey, hx, hy, sleeveColor, skinColor, opts) for clean shoulder->elbow->hand->prop attachment.');
   }
-  if (styleTier === 'premium') {
-    const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.draw3DCharacter || mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
+  if (styleTier === 'premium' || styleTier === '3d_clay') {
+    const humanHelperFn = (mod.SCENE_HELPERS && (mod.SCENE_HELPERS.draw3DClayCharacter || mod.SCENE_HELPERS.draw3DCharacter || mod.SCENE_HELPERS.drawPremiumCharacter || mod.SCENE_HELPERS.drawHuman || mod.SCENE_HELPERS.drawCharacter)) || null;
     if (humanHelperFn) {
       const tCtx = makeRasterCtx();
       const sampleChar = Object.values(chars)[0] || { id: 'lead', species: 'human', palette: { top: '#78350f', skin: '#e5a773', bottom: '#1e293b' }, traits: ['glasses'] };
@@ -5486,6 +5543,22 @@ def build_sanitized_story_meta(
     valid_aspect = aspect_ratio if aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else "9:16"
     sub_on = not _wants_no_subtitles(instructions)
 
+    raw_mood = str(raw_story.get("musicMood") or "").strip().lower()
+    if raw_mood in {"mystery", "horror", "action", "comedy", "emotional", "none"}:
+        eff_music_mood = raw_mood
+    else:
+        mood_probe = f"{eff_title} {instructions}".lower()
+        if any(k in mood_probe for k in ("horror", "haunted", "ghost", "bhoot", "chudail", "daayan", "scary", "daravni", "blood", "haveli", "kaka")):
+            eff_music_mood = "horror"
+        elif any(k in mood_probe for k in ("action", "fight", "chase", "battle", "danger", "police", "4d")):
+            eff_music_mood = "action"
+        elif any(k in mood_probe for k in ("comedy", "funny", "laugh", "joke")):
+            eff_music_mood = "comedy"
+        elif any(k in mood_probe for k in ("emotional", "sad", "heartbreak", "cry")):
+            eff_music_mood = "emotional"
+        else:
+            eff_music_mood = "mystery"
+
     return {
         "id": run_id,
         "title": eff_title,
@@ -5493,6 +5566,7 @@ def build_sanitized_story_meta(
         "handle": eff_handle,
         "lang": eff_lang,
         "aspectRatio": valid_aspect,
+        "musicMood": eff_music_mood,
         "duration": total_dur,
         "totalDuration": total_dur,
         "fps": MASTER_FPS,
