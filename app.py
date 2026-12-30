@@ -112,6 +112,7 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = _resolve_data_dir()
 STATIC_DIR = BASE_DIR / "static"
 PROJECTS_DIR = DATA_DIR / "projects"
+CHATS_DIR = DATA_DIR / "chats"
 SOCIAL_THUMBS_DIR = DATA_DIR / "social_thumbs"
 SECRET_FILE = DATA_DIR / ".studio_secret"
 CONFIG_FILE = DATA_DIR / ".studio_config.json"
@@ -120,7 +121,10 @@ ACCESS_FILE = DATA_DIR / ".studio_access.json"
 
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+CHATS_DIR.mkdir(parents=True, exist_ok=True)
 SOCIAL_THUMBS_DIR.mkdir(parents=True, exist_ok=True)
+CHAT_RETENTION_DAYS = 14
+CHAT_RETENTION_MS = CHAT_RETENTION_DAYS * 24 * 60 * 60 * 1000
 
 
 def _load_dotenv_file() -> None:
@@ -9351,6 +9355,96 @@ async def api_get_run_blueprint(run_id: str, _user: dict = Depends(require_verif
         "can_undo": h_idx > 0,
         "can_redo": bool(history) and h_idx < len(history) - 1,
     }
+
+
+def _user_chat_store_path(email: str) -> Path:
+    clean = (email or "").strip().lower() or "anonymous"
+    digest = hashlib.sha256(clean.encode("utf-8")).hexdigest()[:24]
+    return CHATS_DIR / f"chats_{digest}.json"
+
+
+def _prune_and_load_user_chats(email: str) -> list[dict[str, Any]]:
+    path = _user_chat_store_path(email)
+    if not path.exists():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        items = raw.get("chats", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+    except Exception:
+        items = []
+    now_ms = int(time.time() * 1000)
+    kept = []
+    for it in items:
+        if not isinstance(it, dict) or not it.get("chat_id"):
+            continue
+        upd = int(it.get("updated_at_ms") or it.get("created_at_ms") or now_ms)
+        if (now_ms - upd) <= CHAT_RETENTION_MS:
+            kept.append(it)
+    kept.sort(key=lambda x: int(x.get("updated_at_ms") or x.get("created_at_ms") or 0), reverse=True)
+    kept = kept[:80]
+    if len(kept) != len(items):
+        try:
+            path.write_text(json.dumps({"chats": kept}, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+    return kept
+
+
+def _save_user_chats_list(email: str, chats: list[dict[str, Any]]) -> None:
+    path = _user_chat_store_path(email)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write_json(path, {"chats": chats[:80], "updated_at_ms": int(time.time() * 1000)})
+
+
+class ChatSessionUpsertReq(BaseModel):
+    chat_id: str = Field(..., min_length=1, max_length=120)
+    title: str = Field("", max_length=160)
+    messages: list[dict[str, Any]] = Field(default_factory=list)
+    active_run_id: Optional[str] = None
+    created_at_ms: Optional[int] = None
+    updated_at_ms: Optional[int] = None
+
+
+@app.get("/api/studio/chats")
+async def api_list_user_chats(_user: dict = Depends(require_verified_access), response: Response = None):
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, private"
+    email = (_user.get("email") or "").strip().lower()
+    chats = _prune_and_load_user_chats(email)
+    return {"chats": chats, "retention_days": CHAT_RETENTION_DAYS}
+
+
+@app.post("/api/studio/chats")
+async def api_upsert_user_chat(req: ChatSessionUpsertReq, _user: dict = Depends(require_verified_access)):
+    email = (_user.get("email") or "").strip().lower()
+    chats = _prune_and_load_user_chats(email)
+    now_ms = int(time.time() * 1000)
+    cid = re.sub(r"[^a-zA-Z0-9_-]", "", req.chat_id)[:96] or f"chat_{now_ms}"
+    clean_msgs = [m for m in (req.messages or []) if isinstance(m, dict)][-60:]
+    existing = next((c for c in chats if c.get("chat_id") == cid), None)
+    entry = {
+        "chat_id": cid,
+        "title": (req.title or (existing.get("title") if existing else "") or "Untitled Chat").strip()[:120] or "Untitled Chat",
+        "messages": clean_msgs,
+        "active_run_id": req.active_run_id or (existing.get("active_run_id") if existing else None),
+        "created_at_ms": int(req.created_at_ms or (existing.get("created_at_ms") if existing else now_ms)),
+        "updated_at_ms": int(req.updated_at_ms or now_ms),
+    }
+    remaining = [c for c in chats if c.get("chat_id") != cid]
+    remaining.insert(0, entry)
+    remaining.sort(key=lambda x: int(x.get("updated_at_ms") or 0), reverse=True)
+    _save_user_chats_list(email, remaining)
+    return {"ok": True, "chat": entry, "retention_days": CHAT_RETENTION_DAYS}
+
+
+@app.delete("/api/studio/chats/{chat_id}")
+async def api_delete_user_chat(chat_id: str, _user: dict = Depends(require_verified_access)):
+    email = (_user.get("email") or "").strip().lower()
+    chats = _prune_and_load_user_chats(email)
+    cid = re.sub(r"[^a-zA-Z0-9_-]", "", chat_id)
+    kept = [c for c in chats if c.get("chat_id") != cid]
+    _save_user_chats_list(email, kept)
+    return {"ok": True, "remaining": len(kept)}
 
 
 @app.post("/api/studio/import-script")

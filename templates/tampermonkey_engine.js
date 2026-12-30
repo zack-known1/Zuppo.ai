@@ -21,6 +21,20 @@
     const CHARACTERS_LIST = Object.freeze(__CHARACTERS_LIST_JSON__);
     const STAGE2_MODULE_JS = __STAGE2_MODULE_JS_JSON__;
     const RENDER_SCENE_BODY = __RENDER_SCENE_BODY_JSON__;
+    const HORROR_3D_PBR_SRC = __HORROR_3D_PBR_ENGINE_JSON__;
+
+    function loadHorror3DPBREngine() {
+        if (typeof HORROR_3D_PBR_SRC !== 'string' || HORROR_3D_PBR_SRC.length < 40) return null;
+        try {
+            const m = { exports: {} };
+            const fn = new Function('module', 'exports', HORROR_3D_PBR_SRC);
+            fn(m, m.exports);
+            return m.exports || (typeof globalThis !== 'undefined' ? globalThis.Horror3DPBR : null);
+        } catch (e) {
+            return null;
+        }
+    }
+    const HORROR_3D_PBR = loadHorror3DPBREngine();
 
     // =========================================================================
     // 2. INSHOT NON-LINEAR CLIPS (PER-CLIP SPEED, SRC TRIM & ZOOM)
@@ -36,7 +50,7 @@
         title: __STORY_TITLE_JSON__,
         mode: __MODE_JSON__ || 'new',
         handle: __STORY_HANDLE_JSON__,
-        fps: 30,
+        fps: __STORY_FPS_JSON__ || 30,
         clips: JSON.parse(JSON.stringify(DEFAULT_CLIPS)),
         beats: JSON.parse(JSON.stringify(DEFAULT_SUBTITLE_BEATS)),
         ttsSegments: __TTS_SEGMENTS_JSON__,
@@ -100,7 +114,7 @@
     }
 
     const MAX_TOTAL_DURATION = 600.0;
-    const MASTER_FPS = 30;
+    const MASTER_FPS = Math.max(12, Math.min(60, Number(STORY.fps) || 30));
     let uidCounter = 300;
     const nextUid = prefix => `${prefix}_${++uidCounter}`;
     const roundTenth = v => Math.max(0, Math.round(v * 10) / 10);
@@ -2464,9 +2478,35 @@
                 if (!msg || typeof msg !== 'object') return;
                 if (msg.type === 'INIT_SCRIPT') {
                     try {
+                        let sandboxHorror3DPBR = null;
+                        if (typeof msg.horror3dPbrSrc === 'string' && msg.horror3dPbrSrc.length > 40) {
+                            try {
+                                const hm = { exports: {} };
+                                (new Function('module', 'exports', msg.horror3dPbrSrc))(hm, hm.exports);
+                                sandboxHorror3DPBR = hm.exports || null;
+                            } catch (_) { sandboxHorror3DPBR = null; }
+                        }
+                        const render3DPBRHorrorScene = function(c, t, o) {
+                            const opts = Object.assign({}, o || {});
+                            if (!opts.width) opts.width = (c && c.canvas && c.canvas.width > 360) ? c.canvas.width : 720;
+                            if (!opts.height) opts.height = (c && c.canvas && c.canvas.height > 640) ? c.canvas.height : 1280;
+                            if (!opts.destWidth) opts.destWidth = 360;
+                            if (!opts.destHeight) opts.destHeight = 640;
+                            if (sandboxHorror3DPBR && typeof sandboxHorror3DPBR.render3DPBRHorrorScene === 'function') {
+                                sandboxHorror3DPBR.render3DPBRHorrorScene(c, t || 0, opts);
+                                return;
+                            }
+                            draw3DHaveliCourtyard(c, t || 0, { w: 360, h: 640 });
+                        };
+                        const drawHorrorSubtitleHUD = function(c, w, h, t, o) {
+                            if (sandboxHorror3DPBR && typeof sandboxHorror3DPBR.drawHorrorSubtitleHUD === 'function') {
+                                sandboxHorror3DPBR.drawHorrorSubtitleHUD(c, w || 360, h || 640, t || 0, o || {});
+                            }
+                        };
                         helpersObj = Object.freeze({
                             lerp, clamp, smoothstep, drawCharacter, draw3DClayCharacter, draw3DCharacter: draw3DClayCharacter,
                             draw3DHaveliCourtyard, draw3DMistyNightForest, drawRain, drawFog, drawLanternGlow, drawFootprints, drawVignette,
+                            render3DPBRHorrorScene, drawHorrorSubtitleHUD, Horror3DPBR: sandboxHorror3DPBR,
                             drawAnimal, drawBird,
                             drawTree, drawCloud, drawBadge, drawHeart, drawFlame, drawLightning, drawWatermark,
                             drawSpeechBubble: function(){}, drawTypedSpeechBubble: function(){},
@@ -2599,6 +2639,7 @@
                     type: 'INIT_SCRIPT',
                     stage2ModuleJs: SANDBOX_MODULE_URL ? '' : (STAGE2_MODULE_JS || ''),
                     renderSceneBody: SANDBOX_MODULE_URL ? '' : (RENDER_SCENE_BODY || ''),
+                    horror3dPbrSrc: typeof HORROR_3D_PBR_SRC === 'string' ? HORROR_3D_PBR_SRC : '',
                     characters: CHARACTERS,
                     handle: STORY.handle || '@zuppo.ai4',
                     clips: STORY.clips

@@ -3652,6 +3652,28 @@ def repair_invalid_scenes_in_spec(
     return repaired
 
 
+def _load_horror_3d_pbr_src() -> str:
+    p = Path(__file__).parent / "static" / "horror_3d_pbr_engine.js"
+    try:
+        if p.exists():
+            return p.read_text(encoding="utf-8")
+    except Exception:
+        pass
+    return ""
+
+
+def _fill_base(out: str, spec: dict[str, Any], stg2_js: str) -> str:
+    return out
+
+
+def _replace_horror_and_fps(out: str, spec: dict[str, Any]) -> str:
+    fps_val = int(spec.get("fps") or MASTER_FPS)
+    fps_val = 24 if fps_val == 24 else 30
+    out = out.replace("__STORY_FPS_JSON__", json.dumps(fps_val))
+    out = out.replace("__HORROR_3D_PBR_ENGINE_JSON__", json.dumps(_load_horror_3d_pbr_src(), ensure_ascii=False))
+    return out
+
+
 def compile_runner_js(spec: dict[str, Any], hide_script_in_runner: bool = True) -> str:
     """Compile the studio preview runner template with sanitized storyMeta.
 
@@ -3694,6 +3716,7 @@ def compile_runner_js(spec: dict[str, Any], hide_script_in_runner: bool = True) 
         out = out.replace("__DEFAULT_LANG_JSON__", json.dumps(spec.get("lang", "hinglish"), ensure_ascii=False))
         out = out.replace("__DEFAULT_ASPECT_JSON__", json.dumps(spec.get("aspectRatio", "9:16"), ensure_ascii=False))
         out = out.replace("__RENDER_SCENES_JS__", r_js_code)
+        out = _replace_horror_and_fps(out, spec)
         return out
 
     compiled = _fill(render_js_code, body, stage2_mod)
@@ -4392,6 +4415,8 @@ const STORY_MODULE = (function () {
     //   helpers.draw3DHaveliCourtyard(ctx, t, { w: 360, h: 640, rain: true }) — 3D brick haveli courtyard, teal slatted windows, marigold garlands, brass glowing lanterns, open blue double door
     //   helpers.draw3DMistyNightForest(ctx, t, { w: 360, h: 640, rain: true, footprints: true }) — 3D moonlit dark trees, misty ash/snow ground, footprints, drifting fog & rain
     //   helpers.drawRain(ctx, w, h, t, intensity), helpers.drawFog(ctx, w, h, t, color, density), helpers.drawLanternGlow(ctx, x, y, t, scale), helpers.drawFootprints(ctx, x1, y1, x2, y2, count, progress), helpers.drawVignette(ctx, w, h, strength)
+    //   helpers.render3DPBRHorrorScene(ctx, t, { duration: clipSrcDur, width: 720, height: 1280, showHudOverlay: false }) — TRUE WebGL2 Cook-Torrance PBR 3D Haveli Courtyard + 3 standing fluted-gown women + flickering doorframe lanterns + catenary marigold/burgundy garlands + open cobalt double doors + drifting mist + multi-layer rain + slow dolly camera push-in (use fps: 24 for Blender indie-3D-CGI feel!)
+    //   helpers.drawHorrorSubtitleHUD(ctx, 360, 640, t, { hudLine1, hudHighlightWord, hudLine2Rest }) — crisp optional bottom HUD overlay
     // - drawHuman(ctx, charDef, opts, t) — dispatches strictly to draw3DClayCharacter / draw2DClassicCharacter / drawPremiumCharacter per active styleTier & prompt! Bottom-center feet anchor (x, y) on y=415..466
     // - drawAnimal / drawMonkey / drawDog / drawCat / drawLion / drawCow / drawBird / drawGhost / drawRobot as required
     // - drawFire (organic multi-layered flame glow + S-curve outer/mid/core + rising embers, never giant flat triangles) / drawLightning / drawHeart / drawCustomProps
@@ -5019,7 +5044,9 @@ const vmHelpers = Object.freeze({
   drawFog: (c) => { stubDraw(c, '#94a3b8', 20, 320, 320, 80); },
   drawLanternGlow: (c, x, y) => { stubDraw(c, '#fbbf24', (x || 180) - 12, (y || 150) - 14, 24, 28); },
   drawFootprints: (c, x1, y1) => { stubDraw(c, '#0f172a', (x1 || 60), (y1 || 460), 14, 6); },
-  drawVignette: (c) => { stubDraw(c, '#020617', 0, 0, 20, 640); }
+  drawVignette: (c) => { stubDraw(c, '#020617', 0, 0, 20, 640); },
+  render3DPBRHorrorScene: (c) => { stubDraw(c, '#5A433A', 0, 0, 360, 380); stubDraw(c, '#144A8E', 120, 76, 120, 240); stubDraw(c, '#1E3563', 55, 220, 60, 220); stubDraw(c, '#4E235C', 150, 220, 60, 220); stubDraw(c, '#1E3563', 245, 220, 60, 220); },
+  drawHorrorSubtitleHUD: (c) => { stubDraw(c, '#F5C518', 80, 520, 200, 36); }
 });
 
 let mod;
@@ -5559,6 +5586,13 @@ def build_sanitized_story_meta(
         else:
             eff_music_mood = "mystery"
 
+    raw_fps = int(_to_float(raw_story.get("fps"), float(MASTER_FPS), 12.0, 60.0))
+    instr_low = f"{eff_title} {instructions}".lower()
+    if raw_fps == 24 or any(k in instr_low for k in ("24fps", "24 fps", "blender", "pbr", "indie-3d", "3d-cgi", "three mysterious shadows")):
+        eff_fps = 24
+    else:
+        eff_fps = MASTER_FPS
+
     return {
         "id": run_id,
         "title": eff_title,
@@ -5569,7 +5603,7 @@ def build_sanitized_story_meta(
         "musicMood": eff_music_mood,
         "duration": total_dur,
         "totalDuration": total_dur,
-        "fps": MASTER_FPS,
+        "fps": eff_fps,
         "subtitleEnabled": sub_on,
         "characters": characters,
         "charactersList": characters_list,

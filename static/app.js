@@ -43,6 +43,10 @@
     isGenerating: false,
     isChatting: false,
     chatHistory: [],
+    chatUiMessages: [],
+    activeChatId: '',
+    activeChatCreatedAt: 0,
+    recentChats: [],
     currentJobId: '',
     abortController: null,
     cancelledJobIds: new Set(),
@@ -59,6 +63,7 @@
   const SESSION_META_KEY = 'zuppo_user_session_meta_v1';
 
   const SAMPLE_PROMPTS = {
+    horror3dPbr: 'Render a stylized 3D CGI horror courtyard scene at 24fps using helpers.render3DPBRHorrorScene and helpers.drawHorrorSubtitleHUD: weathered taupe brick haveli upper wall, slate-teal lower concrete wainscoting, open cobalt blue double doors with dark rivets revealing cool misty depth, recessed louvered windows, two flickering pale-yellow doorframe lanterns, swaying mustard & burgundy catenary garlands, and three stiffly standing wide-eyed veiled women (navy indigo outer, royal plum center) with fluted pleated gowns, neck cowls, striped shoulder ribbons, and gold wrist cuffs under multi-layer diagonal rain with "On that dark rainy night, three mysterious shadows" HUD subtitles.',
     woodcutter: 'A poor woodcutter was cutting trees near a river in the forest when his axe accidentally slipped into the deep water. Seeing his honesty, a river spirit appeared and gifted him a golden axe. Joyfully, he returned home.',
     teaStall: 'Two goofy friends opened a roadside tea and snack stall. On opening day, the crowd grew so huge that one accidentally mixed salt into the tea! Instead of getting angry, the customer burst out laughing at their hilarious apology.',
     twoFriends: 'Two friends were walking through a dense forest when a giant bear suddenly appeared. One climbed a tree while the other lay still on the ground holding his breath. The bear sniffed him and walked away. Moral: A true friend never abandons you in danger.'
@@ -253,7 +258,7 @@
     return secs ? `${mins}m ${secs}s` : `${mins}m`;
   }
 
-  function appendUserChatBubble(text, attachments = []) {
+  function appendUserChatBubble(text, attachments = [], skipPersist = false) {
     const feed = $('aiDirectorFeed');
     if (!feed) return null;
     clearEmptyGreetingIfAny();
@@ -289,6 +294,12 @@
     msg.appendChild(body);
     feed.appendChild(msg);
     scrollAiFeedToBottom();
+    if (!skipPersist && text) {
+      const attClean = Array.isArray(attachments)
+        ? attachments.filter(Boolean).map(a => ({ name: a.name || '', kind: a.kind || 'image', ref_id: a.ref_id || '' }))
+        : [];
+      recordUiChatEntry({ kind: 'user', text: String(text), attachments: attClean, ts: Date.now() });
+    }
     return msg;
   }
 
@@ -331,7 +342,7 @@
     return wrap;
   }
 
-  function appendAiChatBubble({ metaLabel = 'Gemini', text = '', scenes = null, recommendations = null } = {}) {
+  function appendAiChatBubble({ metaLabel = 'Gemini', text = '', scenes = null, recommendations = null, skipPersist = false } = {}) {
     const feed = $('aiDirectorFeed');
     if (!feed) return null;
     clearEmptyGreetingIfAny();
@@ -369,6 +380,19 @@
 
     feed.appendChild(msg);
     scrollAiFeedToBottom();
+    if (!skipPersist && text && !/Thinking\.\.\./i.test(metaLabel || '')) {
+      const cleanScenes = Array.isArray(scenes)
+        ? scenes.slice(0, 12).map(s => ({ title: s.title || s.sceneType || 'Scene', sceneType: s.sceneType || '', duration: Number(s.srcDuration || s.duration || 0) }))
+        : null;
+      recordUiChatEntry({
+        kind: 'ai',
+        metaLabel: metaLabel || '',
+        text: String(text),
+        scenes: cleanScenes,
+        recommendations: Array.isArray(recommendations) ? recommendations.slice(0, 6) : null,
+        ts: Date.now()
+      });
+    }
     return msg;
   }
 
@@ -497,8 +521,251 @@
     scrollAiFeedToBottom();
   }
 
-  function resetAiDirectorFeed(clearComposerInput = false) {
+  const CHAT_RETENTION_DAYS = 14;
+  const CHAT_RETENTION_MS = CHAT_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+
+  function _chatStorageUserKey() {
+    const em = (state.user?.email || 'default').trim().toLowerCase().replace(/[^a-z0-9_.@-]/g, '_');
+    return em || 'default';
+  }
+
+  function _recentChatsKey() {
+    return `zuppo_recent_chats_v1_${_chatStorageUserKey()}`;
+  }
+
+  function _activeChatIdKey() {
+    return `zuppo_active_chat_id_v1_${_chatStorageUserKey()}`;
+  }
+
+  function makeNewChatId() {
+    return 'chat_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+  }
+
+  function pruneExpiredChats(list) {
+    const now = Date.now();
+    return (Array.isArray(list) ? list : [])
+      .filter(c => c && c.chat_id && (now - Number(c.updated_at_ms || c.created_at_ms || now)) <= CHAT_RETENTION_MS)
+      .sort((a, b) => Number(b.updated_at_ms || 0) - Number(a.updated_at_ms || 0))
+      .slice(0, 80);
+  }
+
+  function saveRecentChatsLocal(chats) {
+    const pruned = pruneExpiredChats(chats);
+    state.recentChats = pruned;
+    try {
+      localStorage.setItem(_recentChatsKey(), JSON.stringify(pruned));
+      if (state.activeChatId) localStorage.setItem(_activeChatIdKey(), state.activeChatId);
+    } catch {}
+    renderRecentChatsPanel();
+    return pruned;
+  }
+
+  function loadRecentChatsLocal() {
+    try {
+      const raw = localStorage.getItem(_recentChatsKey());
+      const parsed = raw ? JSON.parse(raw) : [];
+      state.recentChats = pruneExpiredChats(parsed);
+      return state.recentChats;
+    } catch {
+      state.recentChats = [];
+      return [];
+    }
+  }
+
+  function deriveChatTitle(msgs, fallback = 'New Chat') {
+    const firstUser = (msgs || []).find(m => m && m.kind === 'user' && String(m.text || '').trim());
+    const txt = firstUser ? String(firstUser.text).trim() : String(state.activeVideoTitle || fallback || 'New Chat').trim();
+    return txt.replace(/\s+/g, ' ').slice(0, 56) || 'New Chat';
+  }
+
+  function formatRecentAge(ms) {
+    const d = new Date(Number(ms) || Date.now());
+    const diffMs = Math.max(0, Date.now() - d.getTime());
+    const daysOld = Math.floor(diffMs / 86400000);
+    const daysLeft = Math.max(1, CHAT_RETENTION_DAYS - daysOld);
+    const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (daysOld === 0) return `Today • ${timeStr} • ${daysLeft}d left`;
+    if (daysOld === 1) return `Yesterday • ${timeStr} • ${daysLeft}d left`;
+    return `${daysOld}d ago • ${daysLeft}d left`;
+  }
+
+  function syncChatToServerAsync(chatEntry) {
+    if (!state.user || !state.accessVerified || !chatEntry || !chatEntry.chat_id) return;
+    fetch('/api/studio/chats', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(chatEntry)
+    }).catch(() => {});
+  }
+
+  function saveCurrentChatSession(syncServer = true) {
+    if (!state.chatUiMessages.length) return null;
+    if (!state.activeChatId) state.activeChatId = makeNewChatId();
+    if (!state.activeChatCreatedAt) state.activeChatCreatedAt = Date.now();
+    const entry = {
+      chat_id: state.activeChatId,
+      title: deriveChatTitle(state.chatUiMessages),
+      messages: state.chatUiMessages.slice(-60),
+      active_run_id: (state.hasActiveVideo && state.activeRunId) ? state.activeRunId : null,
+      created_at_ms: state.activeChatCreatedAt,
+      updated_at_ms: Date.now()
+    };
+    const rest = (state.recentChats || []).filter(c => c.chat_id !== entry.chat_id);
+    saveRecentChatsLocal([entry, ...rest]);
+    if (syncServer) syncChatToServerAsync(entry);
+    return entry;
+  }
+
+  function recordUiChatEntry(entry) {
+    if (!entry) return;
+    if (!state.activeChatId) {
+      state.activeChatId = makeNewChatId();
+      state.activeChatCreatedAt = Date.now();
+    }
+    state.chatUiMessages.push(entry);
+    if (state.chatUiMessages.length > 60) state.chatUiMessages = state.chatUiMessages.slice(-60);
+    saveCurrentChatSession(true);
+  }
+
+  function restoreChatSession(chatObj) {
+    if (!chatObj) return;
+    if (state.activeChatId !== chatObj.chat_id && state.chatUiMessages.length) {
+      saveCurrentChatSession(true);
+    }
+    state.activeChatId = chatObj.chat_id;
+    state.activeChatCreatedAt = Number(chatObj.created_at_ms || Date.now());
+    state.chatUiMessages = Array.isArray(chatObj.messages) ? chatObj.messages.slice(-60) : [];
+    state.chatHistory = state.chatUiMessages
+      .filter(m => m && m.text)
+      .map(m => ({ role: m.kind === 'user' ? 'user' : 'assistant', text: m.text }))
+      .slice(-20);
+    try { localStorage.setItem(_activeChatIdKey(), state.activeChatId); } catch {}
+
+    const feed = $('aiDirectorFeed');
+    if (feed) feed.innerHTML = '';
+    if (!state.chatUiMessages.length) {
+      resetAiDirectorFeed(false, false);
+    } else {
+      state.chatUiMessages.forEach(m => {
+        if (m.kind === 'user') {
+          appendUserChatBubble(m.text, m.attachments || [], true);
+        } else {
+          appendAiChatBubble({
+            metaLabel: m.metaLabel || '',
+            text: m.text || '',
+            scenes: m.scenes || null,
+            recommendations: m.recommendations || null,
+            skipPersist: true
+          });
+        }
+      });
+    }
+    if (chatObj.active_run_id && Array.isArray(state.runs)) {
+      const matched = state.runs.find(r => r.run_id === chatObj.active_run_id);
+      if (matched && state.activeRunId !== matched.run_id) {
+        loadPreviewRun(matched);
+      }
+    }
+    renderRecentChatsPanel();
+  }
+
+  function renderRecentChatsPanel() {
+    const list = $('recentChatsList');
+    const badge = $('recentChatsCountBadge');
+    const items = pruneExpiredChats(state.recentChats || []);
+    if (badge) badge.textContent = String(items.length);
+    if (!list) return;
+    list.innerHTML = '';
+    if (!items.length) {
+      const emp = document.createElement('div');
+      emp.className = 'recent-empty-note';
+      emp.textContent = 'No recent chats yet. Starting a New Chat saves your conversation here for 14 days.';
+      list.appendChild(emp);
+      return;
+    }
+    items.forEach(c => {
+      const row = document.createElement('div');
+      row.className = `recent-chat-item${c.chat_id === state.activeChatId ? ' is-active' : ''}`;
+      const main = document.createElement('div');
+      main.className = 'recent-chat-main';
+      const title = document.createElement('div');
+      title.className = 'recent-chat-name';
+      title.textContent = c.title || 'Untitled Chat';
+      const meta = document.createElement('div');
+      meta.className = 'recent-chat-meta';
+      const msgCount = Array.isArray(c.messages) ? c.messages.length : 0;
+      meta.textContent = `${formatRecentAge(c.updated_at_ms || c.created_at_ms)} • ${msgCount} msg${msgCount === 1 ? '' : 's'}${c.active_run_id ? ' • 🎬' : ''}`;
+      main.appendChild(title);
+      main.appendChild(meta);
+      main.onclick = () => {
+        restoreChatSession(c);
+        $('recentChatsPanel')?.classList.add('hidden');
+        $('toggleRecentChatsBtn')?.classList.remove('active');
+      };
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'recent-chat-del';
+      del.title = 'Delete this chat from Recent';
+      del.innerHTML = '&times;';
+      del.onclick = ev => {
+        ev.stopPropagation();
+        const remaining = (state.recentChats || []).filter(x => x.chat_id !== c.chat_id);
+        saveRecentChatsLocal(remaining);
+        if (state.user && state.accessVerified) {
+          fetch(`/api/studio/chats/${encodeURIComponent(c.chat_id)}`, { method: 'DELETE' }).catch(() => {});
+        }
+        if (state.activeChatId === c.chat_id) {
+          state.activeChatId = makeNewChatId();
+          state.activeChatCreatedAt = Date.now();
+          state.chatUiMessages = [];
+          state.chatHistory = [];
+          resetAiDirectorFeed(false, false);
+        }
+      };
+
+      row.appendChild(main);
+      row.appendChild(del);
+      list.appendChild(row);
+    });
+  }
+
+  async function initPersistentRecentChats() {
+    const localList = loadRecentChatsLocal();
+    let mergedMap = new Map();
+    localList.forEach(c => mergedMap.set(c.chat_id, c));
+    try {
+      const serverData = await apiJson('/api/studio/chats');
+      const serverChats = Array.isArray(serverData.chats) ? serverData.chats : [];
+      serverChats.forEach(sc => {
+        if (!sc || !sc.chat_id) return;
+        const prev = mergedMap.get(sc.chat_id);
+        if (!prev || Number(sc.updated_at_ms || 0) >= Number(prev.updated_at_ms || 0)) {
+          mergedMap.set(sc.chat_id, sc);
+        }
+      });
+    } catch {}
+    const merged = saveRecentChatsLocal(Array.from(mergedMap.values()));
+    let savedActiveId = '';
+    try { savedActiveId = localStorage.getItem(_activeChatIdKey()) || ''; } catch {}
+    const target = merged.find(c => c.chat_id === savedActiveId) || merged[0] || null;
+    if (target && Array.isArray(target.messages) && target.messages.length) {
+      restoreChatSession(target);
+    } else if (!state.activeChatId) {
+      state.activeChatId = makeNewChatId();
+      state.activeChatCreatedAt = Date.now();
+    }
+  }
+
+  function resetAiDirectorFeed(clearComposerInput = false, savePreviousFirst = false) {
+    if (savePreviousFirst && state.chatUiMessages.length) {
+      saveCurrentChatSession(true);
+    }
     state.chatHistory = [];
+    state.chatUiMessages = [];
+    state.activeChatId = makeNewChatId();
+    state.activeChatCreatedAt = Date.now();
+    try { localStorage.setItem(_activeChatIdKey(), state.activeChatId); } catch {}
     if (clearComposerInput && $('storyPromptInput')) {
       $('storyPromptInput').value = '';
       state.modeOverride = null;
@@ -508,12 +775,14 @@
     const modelLbl = getReadableModelLabel();
     updateSidebarModelLabel(modelLbl);
     const feed = $('aiDirectorFeed');
-    if (!feed) return;
-    feed.innerHTML = '';
-    const empty = document.createElement('div');
-    empty.className = 'ai-empty-greet';
-    empty.innerHTML = `<span style="font-size:18px;">✦</span><span>Ask ${modelLbl.replace(/</g, '&lt;')} anything, paste your story, or generate a video.</span>`;
-    feed.appendChild(empty);
+    if (feed) {
+      feed.innerHTML = '';
+      const empty = document.createElement('div');
+      empty.className = 'ai-empty-greet';
+      empty.innerHTML = `<span style="font-size:18px;">✦</span><span>Ask ${modelLbl.replace(/</g, '&lt;')} anything, paste your story, or generate a video.</span>`;
+      feed.appendChild(empty);
+    }
+    renderRecentChatsPanel();
   }
 
   const pendingUploadPromises = new Set();
@@ -556,7 +825,7 @@
     const startedAt = Date.now();
     const { provider, model } = getActiveModelPayload();
     const thinkingLabel = provider === 'zuppo_local' ? 'Zuppo Engine' : (model || provider || 'Gemini');
-    const thinkingCard = appendAiChatBubble({ metaLabel: `${thinkingLabel} • Thinking...`, text: '' });
+    const thinkingCard = appendAiChatBubble({ metaLabel: `${thinkingLabel} • Thinking...`, text: '', skipPersist: true });
 
     try {
       const res = await apiJson('/api/studio/chat', {
@@ -796,22 +1065,36 @@
       }
     });
   }
-  try {
-    localStorage.removeItem('zuppo_project_history_v1');
-    localStorage.removeItem('zuppo_prompt_draft');
-    localStorage.removeItem('zuppo_pinned_chars_v1');
-  } catch {}
+  if ($('toggleRecentChatsBtn') && $('recentChatsPanel')) {
+    $('toggleRecentChatsBtn').onclick = () => {
+      const willOpen = $('recentChatsPanel').classList.contains('hidden');
+      $('recentChatsPanel').classList.toggle('hidden', !willOpen);
+      $('toggleRecentChatsBtn').classList.toggle('active', willOpen);
+      if (willOpen) renderRecentChatsPanel();
+    };
+  }
+  if ($('closeRecentChatsBtn') && $('recentChatsPanel')) {
+    $('closeRecentChatsBtn').onclick = () => {
+      $('recentChatsPanel').classList.add('hidden');
+      $('toggleRecentChatsBtn')?.classList.remove('active');
+    };
+  }
+  window.addEventListener('beforeunload', () => {
+    if (state.chatUiMessages.length) saveCurrentChatSession(false);
+  });
   if ($('newAiChatBtn')) {
     $('newAiChatBtn').onclick = () => {
       togglePromptSidebar(true);
-      resetAiDirectorFeed(true);
+      $('recentChatsPanel')?.classList.add('hidden');
+      $('toggleRecentChatsBtn')?.classList.remove('active');
+      resetAiDirectorFeed(true, true);
       $('storyPromptInput')?.focus();
     };
   }
   if ($('clearAiChatBtn')) {
     $('clearAiChatBtn').onclick = () => {
       $('composerSettingsDropdown')?.classList.add('hidden');
-      resetAiDirectorFeed(true);
+      resetAiDirectorFeed(true, true);
     };
   }
   if ($('askAiChatBtn')) {
@@ -2510,6 +2793,7 @@
     }
     autoResizePrompt();
     await Promise.all([loadModelCatalog(), loadRunsHistory(), loadQuickLinks(), loadPublicSocialShowcase()]);
+    await initPersistentRecentChats();
     maybeRunFirstTimeOnboarding(user);
   }
 
@@ -3139,6 +3423,10 @@
     const key = $('samplePromptSelect').value;
     if (key && SAMPLE_PROMPTS[key]) {
       if ($('storyPromptInput')) $('storyPromptInput').value = SAMPLE_PROMPTS[key];
+      if (key === 'horror3dPbr') {
+        state.styleTier = '3d_clay';
+        syncStyleTierUI();
+      }
       state.modeOverride = 'new';
       updateDetectedIntentUI();
       autoResizePrompt();

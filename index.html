@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Zuppo AI Video Studio — Story to Video</title>
-  <link rel="stylesheet" href="static/style.css?v=20261230_03" />
+  <link rel="stylesheet" href="static/style.css?v=20261230_04" />
 </head>
 <body>
   <!-- =====================================================================
@@ -839,6 +839,7 @@
               <div class="composer-dropdowns">
                 <select id="samplePromptSelect" class="mini-select" title="Load a sample story">
                   <option value="">Samples</option>
+                  <option value="horror3dPbr">3D PBR Horror (24fps)</option>
                   <option value="woodcutter">Woodcutter</option>
                   <option value="teaStall">Tea Stall</option>
                   <option value="twoFriends">Two Friends</option>
@@ -939,9 +940,24 @@
             </svg>
             <span id="sidebarActiveModelLabel">Gemini</span>
           </div>
-          <button class="icon-btn sidebar-plus-btn" id="newAiChatBtn" type="button" title="New Chat">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
+          <div class="sidebar-hdr-actions">
+            <button class="recent-chats-btn" id="toggleRecentChatsBtn" type="button" title="View saved recent chats (retained 14 days)">
+              <span>Recent</span>
+              <span class="recent-count-badge" id="recentChatsCountBadge">0</span>
+            </button>
+            <button class="icon-btn sidebar-plus-btn" id="newAiChatBtn" type="button" title="New Chat (saves current chat to Recent)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- PERSISTENT RECENT CHATS DRAWER (RETAINED FOR 14 DAYS ACROSS REFRESH & TAB REOPEN) -->
+        <div class="recent-chats-panel hidden" id="recentChatsPanel" aria-label="Recent Chats">
+          <div class="recent-chats-hdr">
+            <span class="recent-chats-title">Recent Chats <small>(kept 14d)</small></span>
+            <button class="icon-btn recent-close-btn" id="closeRecentChatsBtn" type="button" title="Close Recent">&times;</button>
+          </div>
+          <div class="recent-chats-list" id="recentChatsList"></div>
         </div>
 
         <div class="composer-shell" id="composerDropZone">
@@ -1045,6 +1061,6 @@
     <div class="floating-toast hidden" id="promptStatusLog" title="Click to dismiss"></div>
   </section>
 
-  <script src="static/app.js?v=20261230_03"></script>
+  <script src="static/app.js?v=20261230_04"></script>
 </body>
 </html>
