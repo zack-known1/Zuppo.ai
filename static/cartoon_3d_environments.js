@@ -64,10 +64,63 @@
     });
   }
 
+  function addSkyDome3D(drawList, timeOfDay = 'night', t = 0) {
+    const tex = timeOfDay === 'day' ? 'skyDay' : (timeOfDay === 'sunset' ? 'skySunset' : 'skyNight');
+    const emiss = timeOfDay === 'day' ? [0.68, 0.85, 0.98] : (timeOfDay === 'sunset' ? [0.85, 0.45, 0.28] : [0.22, 0.34, 0.62]);
+    emit(drawList, 'skyDome', [0, 0, 0], [0, 0, 0], [1, 1, 1], [1, 1, 1], { tex, emissive: emiss, roughness: 1.0, rimStrength: 0.0, castShadow: false });
+    if (timeOfDay === 'day') {
+      emit(drawList, 'sphere', [8, 12, -22], [0, 0, 0], [2.4, 2.4, 2.4], [1.0, 0.94, 0.68], { emissive: [1.0, 0.92, 0.55], castShadow: false });
+      [[-7 + Math.sin(t * 0.15) * 0.8, 9.5, -18], [5 + Math.cos(t * 0.12) * 0.7, 10.5, -20]].forEach(([cx, cy, cz]) => {
+        emit(drawList, 'sphere', [cx, cy, cz], [0, 0, 0], [2.8, 1.3, 1.4], [0.98, 0.99, 1.0], { emissive: [0.5, 0.55, 0.62], castShadow: false });
+        emit(drawList, 'sphere', [cx + 1.1, cy - 0.2, cz], [0, 0, 0], [1.9, 1.0, 1.2], [0.98, 0.99, 1.0], { emissive: [0.5, 0.55, 0.62], castShadow: false });
+      });
+    } else if (timeOfDay === 'night') {
+      emit(drawList, 'sphere', [-7.5, 11.5, -22], [0, 0, 0], [1.9, 1.9, 1.9], [0.94, 0.96, 1.0], { emissive: [0.90, 0.94, 1.0], castShadow: false });
+    }
+  }
+
+  function addWorldProp3D(drawList, fxList, p, t = 0) {
+    if (!p) return;
+    const type = typeof p === 'string' ? p.toLowerCase() : String(p.type || p.name || '').toLowerCase();
+    const pos = Array.isArray(p.pos) ? p.pos : [Number(p.x) || 0, Number(p.y) || 0, Number(p.z) || -1.5];
+    const yaw = Number(p.yaw) || 0;
+    const sc = Number(p.scale) || 1.0;
+
+    if (type.includes('bench')) {
+      emit(drawList, 'box', [pos[0], pos[1] + 0.44 * sc, pos[2]], [0, yaw, 0], [1.5 * sc, 0.10 * sc, 0.48 * sc], [0.56, 0.32, 0.14], { tex: 'wood' });
+      emit(drawList, 'box', [pos[0], pos[1] + 0.22 * sc, pos[2]], [0, yaw, 0], [1.3 * sc, 0.44 * sc, 0.38 * sc], [0.20, 0.24, 0.30], { metallic: 0.4 });
+    } else if (type.includes('crate') || type.includes('box')) {
+      emit(drawList, 'box', [pos[0], pos[1] + 0.35 * sc, pos[2]], [0, yaw, 0], [0.7 * sc, 0.7 * sc, 0.7 * sc], [0.62, 0.40, 0.20], { tex: 'wood' });
+    } else if (type.includes('trash') || type.includes('bin') || type.includes('barrel')) {
+      emit(drawList, 'cylinder', [pos[0], pos[1] + 0.45 * sc, pos[2]], [0, 0, 0], [0.46 * sc, 0.90 * sc, 0.46 * sc], [0.28, 0.36, 0.44], { metallic: 0.5, roughness: 0.45 });
+    } else if (type.includes('lamp') || type.includes('streetlight')) {
+      emit(drawList, 'cylinder', [pos[0], pos[1] + 1.8 * sc, pos[2]], [0, 0, 0], [0.10 * sc, 3.6 * sc, 0.10 * sc], [0.18, 0.22, 0.28], { metallic: 0.6 });
+      emit(drawList, 'sphere', [pos[0], pos[1] + 3.6 * sc, pos[2]], [0, 0, 0], [0.34 * sc, 0.28 * sc, 0.34 * sc], [1.0, 0.90, 0.58], { emissive: [1.0, 0.85, 0.45] });
+      addGlowHalo(fxList, [pos[0], pos[1] + 3.6 * sc, pos[2]], 1.4 * sc, [1.0, 0.88, 0.55, 0.36]);
+    } else if (type.includes('neon')) {
+      const nCol = p.color ? Math3D.hexToRgb01(p.color) : [0.14, 0.88, 0.96];
+      emit(drawList, 'box', [pos[0], pos[1] + 1.8 * sc, pos[2]], [0, yaw, 0], [1.4 * sc, 0.46 * sc, 0.12 * sc], nCol, { emissive: nCol, roughness: 0.2 });
+      addGlowHalo(fxList, [pos[0], pos[1] + 1.8 * sc, pos[2] + 0.1], 1.7 * sc, [nCol[0], nCol[1], nCol[2], 0.35]);
+    } else if (type.includes('car') || type.includes('auto')) {
+      const cCol = type.includes('auto') ? [0.12, 0.68, 0.30] : [0.85, 0.18, 0.18];
+      emit(drawList, 'box', [pos[0], pos[1] + 0.55 * sc, pos[2]], [0, yaw, 0], [1.9 * sc, 0.68 * sc, 1.05 * sc], cCol, { roughness: 0.32, metallic: 0.3 });
+      emit(drawList, 'box', [pos[0], pos[1] + 1.05 * sc, pos[2]], [0, yaw, 0], [1.1 * sc, 0.52 * sc, 0.92 * sc], [0.75, 0.88, 0.98], { roughness: 0.2 });
+    } else if (type.includes('tree')) {
+      addTree3D(drawList, pos[0], pos[2], sc, Math.sin(t * 1.4));
+    } else if (type.includes('table') || type.includes('desk')) {
+      emit(drawList, 'box', [pos[0], pos[1] + 0.42 * sc, pos[2]], [0, yaw, 0], [1.4 * sc, 0.82 * sc, 0.78 * sc], [0.56, 0.32, 0.14], { tex: 'wood' });
+    } else if (type.includes('fire') || type.includes('campfire')) {
+      emit(drawList, 'cone', [pos[0], pos[1] + 0.26 * sc, pos[2]], [0, 0, 0], [0.35 * sc, 0.52 * sc, 0.35 * sc], [1.0, 0.55, 0.12], { emissive: [1.0, 0.48, 0.10] });
+      addGlowHalo(fxList, [pos[0], pos[1] + 0.35 * sc, pos[2]], 1.2 * sc, [1.0, 0.62, 0.18, 0.45]);
+    }
+  }
+
   function normalizeEnvName(rawEnv = '') {
     const e = String(rawEnv || '').toLowerCase();
     if (/moving_train|train_door|train_ride|running_train/.test(e)) return 'moving_train';
     if (/railway|station|platform|train|metro/.test(e)) return 'railway_station';
+    if (/alley|gali|lane/.test(e)) return 'alley';
+    if (/neon|cyber/.test(e)) return 'neon_city';
     if (/tea|chai|tapri|cafe|restaurant|dhaba|hotel/.test(e)) return e.includes('restaurant') || e.includes('cafe') ? 'restaurant' : 'tea_stall';
     if (/school|class|college/.test(e)) return 'school';
     if (/mall|shopping|store/.test(e)) return 'shopping_mall';
@@ -79,7 +132,7 @@
     if (/mountain|hill|snow/.test(e)) return 'mountains';
     if (/park|garden/.test(e)) return 'park';
     if (/village|gaon|hut/.test(e)) return 'village';
-    if (/city|building/.test(e)) return 'city';
+    if (/city|building|downtown/.test(e)) return 'city';
     if (/street|road|market|bazaar/.test(e)) return 'street';
     return 'railway_station';
   }
@@ -90,6 +143,7 @@
   function buildRailwayStation(drawList, fxList, renderer, opts, t) {
     const isMoving = opts.env === 'moving_train';
     const isNight = opts.timeOfDay !== 'day';
+    addSkyDome3D(drawList, isNight ? 'night' : 'day', t);
     const trainSpeed = isMoving ? 8.5 : 0.0;
     const trainShift = isMoving ? ((t * trainSpeed) % 10.0) : 0.0;
     const lampScroll = isMoving ? ((t * 6.5) % 8.0) : 0.0;
@@ -175,16 +229,42 @@
   }
 
   function buildStreetOrTeaStall(drawList, fxList, renderer, opts, t) {
-    const isNight = opts.timeOfDay === 'night';
+    const isNight = opts.timeOfDay !== 'day' || opts.env === 'neon_city' || opts.env === 'alley';
     const isStall = opts.env === 'tea_stall';
-    emit(drawList, 'planeTiled', [0, 0, 0], [0, 0, 0], [18, 1, 20], [0.75, 0.78, 0.85], { tex: 'asphalt', roughness: 0.75, castShadow: false });
-    // Sidewalk curb
-    emit(drawList, 'box', [0, 0.06, -3.6], [0, 0, 0], [16, 0.12, 4.4], [0.58, 0.60, 0.65], { tex: 'stationTile', roughness: 0.7 });
-    // Background Indian storefronts / buildings
-    [[-4.2, '#b45309'], [-0.6, '#0284c7'], [3.2, '#475569']].forEach(([bx, col]) => {
-      emit(drawList, 'box', [bx, 2.1, -6.5], [0, 0, 0], [3.2, 4.2, 2.2], Math3D.hexToRgb01(col), { tex: 'brick', roughness: 0.82 });
-      emit(drawList, 'box', [bx, 2.3, -5.36], [0, 0, 0], [1.1, 0.9, 0.08], [0.98, 0.88, 0.56], { emissive: isNight ? [0.85, 0.65, 0.25] : [0.15, 0.18, 0.22] });
-    });
+    const isAlley = opts.env === 'alley';
+    const isNeon = opts.env === 'neon_city' || opts.env === 'city';
+    addSkyDome3D(drawList, isNight ? 'night' : (opts.timeOfDay === 'sunset' ? 'sunset' : 'day'), t);
+
+    emit(drawList, 'planeTiled', [0, 0, 0], [0, 0, 0], [18, 1, 22], [0.75, 0.78, 0.85], { tex: 'asphalt', roughness: isAlley || isNeon ? 0.25 : 0.72, metallic: 0.1, castShadow: false });
+    if (!isAlley) {
+      emit(drawList, 'box', [0, 0.06, -3.6], [0, 0, 0], [16, 0.12, 4.4], [0.58, 0.60, 0.65], { tex: 'stationTile', roughness: 0.7 });
+    }
+
+    if (isAlley) {
+      // Narrow 3D Brick Alley Walls + Overhead Neon Signs + Crates & Trash Bins
+      emit(drawList, 'box', [-2.6, 2.4, -2], [0, 0, 0], [0.4, 4.8, 16], [0.48, 0.34, 0.30], { tex: 'brick', roughness: 0.88 });
+      emit(drawList, 'box', [2.6, 2.4, -2], [0, 0, 0], [0.4, 4.8, 16], [0.44, 0.32, 0.28], { tex: 'brick', roughness: 0.88 });
+      addWorldProp3D(drawList, fxList, { type: 'neon_sign', pos: [-2.32, 1.3, -2.2], yaw: 1.57, color: '#22d3ee' }, t);
+      addWorldProp3D(drawList, fxList, { type: 'neon_sign', pos: [2.32, 1.6, -4.5], yaw: -1.57, color: '#f472b6' }, t);
+      addWorldProp3D(drawList, fxList, { type: 'crate', pos: [-1.8, 0, -1.6] }, t);
+      addWorldProp3D(drawList, fxList, { type: 'trash', pos: [1.85, 0, -2.8] }, t);
+      addWorldProp3D(drawList, fxList, { type: 'streetlamp', pos: [0.0, 0, -6.2] }, t);
+    } else {
+      // Multi-story buildings / storefronts with glowing windows & neon signs
+      [[-4.2, '#b45309', '#22d3ee'], [-0.6, '#0284c7', '#f472b6'], [3.2, '#475569', '#facc15']].forEach(([bx, col, nCol], bi) => {
+        const bh = isNeon ? (5.2 + (bi % 2) * 1.4) : 4.2;
+        emit(drawList, 'box', [bx, bh * 0.5, -6.5], [0, 0, 0], [3.2, bh, 2.2], Math3D.hexToRgb01(col), { tex: 'brick', roughness: 0.78 });
+        emit(drawList, 'box', [bx, 2.3, -5.36], [0, 0, 0], [1.1, 0.9, 0.08], [0.98, 0.88, 0.56], { emissive: isNight ? [0.85, 0.65, 0.25] : [0.15, 0.18, 0.22] });
+        if (isNeon) {
+          emit(drawList, 'box', [bx, 3.8, -5.36], [0, 0, 0], [1.1, 0.7, 0.08], [0.56, 0.88, 0.98], { emissive: [0.22, 0.65, 0.85] });
+          addWorldProp3D(drawList, fxList, { type: 'neon_sign', pos: [bx, 0.15, -5.30], color: nCol, scale: 0.9 }, t);
+        }
+      });
+      if (isNeon) {
+        addWorldProp3D(drawList, fxList, { type: 'streetlamp', pos: [-2.4, 0, -1.8] }, t);
+        addWorldProp3D(drawList, fxList, { type: 'streetlamp', pos: [2.6, 0, -2.0] }, t);
+      }
+    }
 
     if (isStall) {
       // 3D Chai Tapri Stall (counter, red-yellow canopy, kettle & steaming kulhad cups)
@@ -192,25 +272,31 @@
       emit(drawList, 'box', [2.1, 2.25, -1.6], [0.15, -0.35, 0], [2.2, 0.16, 1.35], [0.88, 0.18, 0.14], { roughness: 0.65 });
       emit(drawList, 'cylinder', [1.25, 1.15, -2.0], [0, 0, 0], [0.08, 2.3, 0.08], [0.42, 0.24, 0.10]);
       emit(drawList, 'cylinder', [2.95, 1.15, -1.3], [0, 0, 0], [0.08, 2.3, 0.08], [0.42, 0.24, 0.10]);
-      // Tea kettle + kulhad cups on counter
       emit(drawList, 'sphere', [1.75, 1.18, -1.45], [0, 0, 0], [0.34, 0.28, 0.34], [0.76, 0.80, 0.84], { metallic: 0.8, roughness: 0.25 });
       [2.15, 2.38, 2.58].forEach((cx, ci) => {
         emit(drawList, 'kulhadCup', [cx, 1.04, -1.25 - ci * 0.08], [0, 0, 0], [1.4, 1.4, 1.4], [0.74, 0.40, 0.22], { roughness: 0.78 });
       });
     }
 
-    addTree3D(drawList, -3.5, -2.8, 1.0, Math.sin(t * 1.5));
-    addTree3D(drawList, 4.4, -3.2, 1.15, Math.cos(t * 1.3));
+    if (!isAlley) {
+      addTree3D(drawList, -3.5, -2.8, 1.0, Math.sin(t * 1.5));
+      addTree3D(drawList, 4.4, -3.2, 1.15, Math.cos(t * 1.3));
+    }
     if (opts.rain) addRainFX(renderer, fxList, t, 36);
 
     return {
-      skyColor: isNight ? '#0f172a' : '#38bdf8',
-      groundColor: '#334155',
-      fogColor: isNight ? '#1e293b' : '#bae6fd',
-      fogDensity: 0.02,
+      skyColor: isNight ? '#0a1430' : '#38bdf8',
+      groundColor: '#1e293b',
+      fogColor: isNight ? '#112244' : '#bae6fd',
+      fogDensity: isNight ? 0.032 : 0.015,
       sunDir: [0.55, 0.85, 0.6],
-      sunColor: isNight ? [0.6, 0.7, 0.9] : [1.45, 1.38, 1.24],
-      pointLights: [
+      sunColor: isNight ? [0.52, 0.66, 0.95] : [1.45, 1.38, 1.24],
+      pointLights: isNeon || isAlley ? [
+        { pos: [-2.0, 2.8, -2.0], col: [0.4, 2.2, 2.6] },
+        { pos: [2.2, 2.8, -3.0], col: [2.5, 0.7, 1.8] },
+        { pos: [0.0, 3.2, -5.0], col: [2.2, 1.8, 1.0] },
+        { pos: [0, 1.5, 1.5], col: [1.0, 1.2, 1.6] }
+      ] : [
         { pos: [2.1, 2.0, -1.4], col: [2.2, 1.6, 0.8] },
         { pos: [-2.0, 2.8, -2.5], col: [1.6, 1.4, 1.1] },
         { pos: [0, 0, 0], col: [0, 0, 0] },
@@ -290,12 +376,17 @@
 
   function buildOutdoorNature(drawList, fxList, renderer, opts, t) {
     const env = opts.env;
-    const isNight = env === 'forest' && opts.timeOfDay !== 'day';
+    const isNight = opts.timeOfDay === 'night' || (env === 'forest' && opts.timeOfDay !== 'day');
     const isMountain = env === 'mountains';
     const isVillage = env === 'village';
     const isPark = env === 'park';
+    addSkyDome3D(drawList, isNight ? 'night' : (opts.timeOfDay === 'sunset' ? 'sunset' : 'day'), t);
 
     emit(drawList, 'planeTiled', [0, 0, 0], [0, 0, 0], [22, 1, 22], [0.85, 0.92, 0.85], { tex: 'grass', roughness: 0.88, castShadow: false });
+    if (isPark) {
+      addWorldProp3D(drawList, fxList, { type: 'streetlamp', pos: [-2.3, 0, -1.9] }, t);
+      addWorldProp3D(drawList, fxList, { type: 'streetlamp', pos: [2.3, 0, -3.5] }, t);
+    }
     if (isPark || isVillage) {
       emit(drawList, 'box', [0, 0.015, 0], [0, 0, 0], [2.2, 0.03, 18], [0.76, 0.68, 0.56], { roughness: 0.8, castShadow: false });
     }
@@ -364,15 +455,22 @@
   function buildEnvironment3D(drawList, fxList, renderer, envRaw, opts = {}, t = 0) {
     const env = normalizeEnvName(envRaw);
     const mergedOpts = { ...opts, env };
-    if (env === 'railway_station' || env === 'moving_train') return buildRailwayStation(drawList, fxList, renderer, mergedOpts, t);
-    if (env === 'street' || env === 'tea_stall' || env === 'city') return buildStreetOrTeaStall(drawList, fxList, renderer, mergedOpts, t);
-    if (['house', 'school', 'restaurant', 'shopping_mall', 'hospital', 'office'].includes(env)) return buildIndoorRoom(drawList, fxList, mergedOpts, t);
-    if (env === 'haveli_courtyard') return buildHaveliCourtyard(drawList, fxList, renderer, mergedOpts, t);
-    return buildOutdoorNature(drawList, fxList, renderer, mergedOpts, t);
+    let lighting;
+    if (env === 'railway_station' || env === 'moving_train') lighting = buildRailwayStation(drawList, fxList, renderer, mergedOpts, t);
+    else if (env === 'street' || env === 'tea_stall' || env === 'city' || env === 'neon_city' || env === 'alley') lighting = buildStreetOrTeaStall(drawList, fxList, renderer, mergedOpts, t);
+    else if (['house', 'school', 'restaurant', 'shopping_mall', 'hospital', 'office'].includes(env)) lighting = buildIndoorRoom(drawList, fxList, mergedOpts, t);
+    else if (env === 'haveli_courtyard') lighting = buildHaveliCourtyard(drawList, fxList, renderer, mergedOpts, t);
+    else lighting = buildOutdoorNature(drawList, fxList, renderer, mergedOpts, t);
+
+    if (Array.isArray(opts.props)) {
+      opts.props.forEach(p => addWorldProp3D(drawList, fxList, p, t));
+    }
+    return lighting;
   }
 
   return {
     normalizeEnvName,
+    addWorldProp3D,
     buildEnvironment3D
   };
 });

@@ -8849,20 +8849,34 @@ async def _run_studio_generate_pipeline(
                 _check_job_not_cancelled()
                 ver = await asyncio.to_thread(inspect_and_verify_story_module, script_source, handle, True, style_tier)
 
-            # Last-resort per-scene isolation if <= 2 scenes failed after repair retries while majority succeeded
+            # Auto-upgrade any remaining failing sceneType(s) into genuine 3D Cartoon scenes via native 3D compiler
             if not ver.get("ok") and ver.get("extracted"):
                 failing_sts = list(ver.get("failingSceneTypes") or [])
-                all_r_keys = list((ver["extracted"] or {}).get("rendererKeys") or [])
-                if failing_sts and len(all_r_keys) >= 2 and len(failing_sts) < len(all_r_keys):
+                ext_story = (ver["extracted"] or {}).get("story") or {}
+                ext_chars = (ver["extracted"] or {}).get("characters") or {}
+                ext_clips = [c for c in (ext_story.get("clips") or []) if isinstance(c, dict)]
+                target_clips = [c for c in ext_clips if c.get("sceneType") in failing_sts] or ext_clips
+                if target_clips:
+                    _, _, local_3d_mod = build_local_stage2_module_for_clips(target_clips, ext_chars, handle=handle)
+                    _, local_batch_js = parse_plan_and_script_output(local_3d_mod)
+                    patched_src = merge_scene_renderers_into_story_module(script_source, local_batch_js or local_3d_mod)
+                    re_ver = await asyncio.to_thread(inspect_and_verify_story_module, patched_src, handle, True, style_tier)
+                    if re_ver.get("ok"):
+                        script_source = patched_src
+                        ver = re_ver
+                        validation_warnings.append(
+                            f"Upgraded {len(target_clips)} scene(s) to Native 3D Cartoon Engine"
+                        )
+                if not ver.get("ok"):
                     patched_src = isolate_broken_scene_in_module(
-                        script_source, failing_sts, list(ver.get("errors") or [])
+                        script_source, failing_sts or list((ver["extracted"] or {}).get("rendererKeys") or []), list(ver.get("errors") or [])
                     )
                     re_ver = await asyncio.to_thread(inspect_and_verify_story_module, patched_src, handle, True, style_tier)
                     if re_ver.get("ok"):
                         script_source = patched_src
                         ver = re_ver
                         validation_warnings.append(
-                            f"Isolated & recovered {len(failing_sts)} scene(s): {', '.join(failing_sts)}"
+                            f"Recovered {len(failing_sts)} scene(s) with 3D Cartoon renderer"
                         )
 
             if not ver.get("ok") or not ver.get("extracted"):

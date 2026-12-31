@@ -62,9 +62,11 @@
         Math3D.lerp(startPos[2], endPos[2], u)
       ];
 
+      const startYaw = a.yaw ?? (i === 0 ? 0.22 : -0.15);
+      const endYaw = a.endYaw ?? startYaw;
       const actorOpts = {
         pos: curPos,
-        yaw: a.yaw ?? (i === 0 ? 0.22 : -0.15),
+        yaw: Math3D.lerp(startYaw, endYaw, u),
         scale: a.scale ?? 1.0,
         pose: a.pose || a.anim || 'idle',
         emotion: a.emotion || 'neutral',
@@ -76,13 +78,14 @@
       Chars.renderCharacter3D(drawList, fxList, asset, actorOpts, lt);
     }
 
-    // 2. Build Genuine 3D Environment
+    // 2. Build Genuine 3D Environment + Custom Props
     const envLighting = Envs.buildEnvironment3D(drawList, fxList, renderer, sceneCfg.env || sceneCfg.location || 'railway_station', {
       timeOfDay: sceneCfg.timeOfDay || 'night',
       rain: Boolean(sceneCfg.rain),
       stationHindi: sceneCfg.stationHindi || 'नई दिल्ली',
       stationEng: sceneCfg.stationEng || 'NEW DELHI',
-      includeCrowd: sceneCfg.includeCrowd !== false
+      includeCrowd: sceneCfg.includeCrowd !== false,
+      props: Array.isArray(sceneCfg.props) ? sceneCfg.props : []
     }, lt);
 
     // 3. Compute Cinematic 3D Camera

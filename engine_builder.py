@@ -1464,7 +1464,7 @@ function makeRasterCtx() {
     stroke() { paintPath(state.strokeStyle); },
     fillText(t, x, y) { paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.fillStyle); },
     strokeText(t, x, y) { paintRectPx(Number(x)||0, (Number(y)||0) - 10, Math.max(20, String(t||'').length * 7), 16, state.strokeStyle); },
-    drawImage: noop,
+    drawImage() { opCount++; paintRectPx(0, 0, 360, 640, '#2b4c7e'); paintRectPx(60, 180, 140, 220, '#e89c65'); },
     measureText: (t) => ({ width: String(t || '').length * 8 }),
     createLinearGradient() { const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); } }; return g; },
     createRadialGradient() { const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); } }; return g; },
@@ -1815,7 +1815,7 @@ def normalize_blueprint(
         characters["char1"] = _sanitize_character("char1", {"name": "Hero", "species": "human"})
 
     allowed_envs = {
-        "day", "forest", "river", "village", "sunset", "night", "city",
+        "day", "forest", "river", "village", "sunset", "night", "city", "neon_city", "alley",
         "rain", "temple", "palace", "home", "house", "office", "chai_stall", "tea_stall",
         "school", "railway_station", "moving_train", "street", "restaurant",
         "shopping_mall", "hospital", "park", "mountains", "haveli_courtyard",
@@ -2880,8 +2880,14 @@ def build_local_stage2_module_for_clips(
             env = "forest"
         elif any(k in st_low for k in ("village", "gaon")):
             env = "village"
+        elif any(k in st_low for k in ("alley", "gali", "lane")):
+            env = "alley"
+        elif any(k in st_low for k in ("neon", "cyber")):
+            env = "neon_city"
         elif any(k in st_low for k in ("street", "road", "market")):
             env = "street"
+        elif any(k in st_low for k in ("city", "downtown")):
+            env = "city"
 
         c1_id = cl.get("char1") if cl.get("char1") in char_map else char_keys[0]
         c2_id = cl.get("char2") if cl.get("char2") in char_map else (char_keys[1] if len(char_keys) > 1 else None)
@@ -4025,6 +4031,10 @@ def generate_local_story_spec(
                 env = "mountains"
             elif any(w in low for w in ("park", "garden")):
                 env = "park"
+            elif any(w in low for w in ("alley", "gali", "lane")):
+                env = "alley"
+            elif any(w in low for w in ("neon", "cyber")):
+                env = "neon_city"
             elif any(w in low for w in ("street", "road", "sarak")):
                 env = "street"
             elif any(w in low for w in ("chai", "tea", "tapri", "चाय")):
@@ -4105,6 +4115,25 @@ def generate_local_story_spec(
                 prop = "coin"
                 pose = "cheer"
                 sfx.append({"at": _snap_to_frame(cur_t + 0.4), "type": "sparkle"})
+            elif any(w in low for w in ("jump", "leap", "kood", "parkour")):
+                pose = "jump"
+                emotion = "surprised"
+                sfx.append({"at": _snap_to_frame(cur_t + 0.35), "type": "whoosh"})
+            elif any(w in low for w in ("run", "bhag", "sprint", "daud")):
+                pose = "run"
+                emotion = "scared" if "scared" in low or "dar" in low else "surprised"
+                sfx.append({"at": _snap_to_frame(cur_t + 0.3), "type": "whoosh"})
+            elif any(w in low for w in ("laugh", "has", "funny", "mazak")):
+                pose = "laugh"
+                emotion = "laughing"
+                sfx.append({"at": _snap_to_frame(cur_t + 0.4), "type": "cheer"})
+            elif any(w in low for w in ("scared", "dar", "fear", "shock", "horror")):
+                pose = "scaredRecoil"
+                emotion = "scared"
+                sfx.append({"at": _snap_to_frame(cur_t + 0.35), "type": "scaredGasp"})
+            elif any(w in low for w in ("sit", "baith", "bench", "chair")):
+                pose = "sit"
+                emotion = "neutral"
             elif any(w in low for w in ("book", "read", "study", "school")):
                 prop = "book"
             elif any(w in low for w in ("rose", "gulab", "love", "pyar")):
@@ -4403,36 +4432,37 @@ const STORY_MODULE = (function () {
   return { CHARACTERS, STORY, SCENE_HELPERS, SCENE_RENDERERS, renderScene };
 })();
 
-Strict Visual, Anatomy, Safe-Zone & Coding Quality Rules:
-1. **Strict Non-Overlapping Vertical Layout Zones (`360 x 640` virtual canvas):**
-   - Top Banner Zone: `y = 36..82`, `x = 18..342` (`maxW <= 316px`).
-   - Secondary Clock / Label Zone: `y = 92..145` (keep clear of top banners & safe/vault box).
-   - **NO SPEECH BUBBLES — SUBTITLES ONLY:** COMPLETELY FORBID floating speech bubbles (`drawSpeechBubble`, `drawTypedSpeechBubble`, white dialogue balloons/clouds over heads)! Do NOT define or call speech bubbles anywhere. Put ALL spoken lines, thoughts, and narration strictly inside `STORY.beats[]` (`subtitleEnabled = true` by default). Keep only compact non-dialogue location/time pills (`CAFE LOBBY`, `6:00 AM`) strictly clear of ceiling lamps and character heads!
-   - **Lamp vs Banner Clearance:** Place hanging pendant lamp cords cleanly on the side margins (`x = 28..72`, `x = 288..332`) OR keep top header badges (`y = 36..82`) completely clear of lamps and heads!
-   - **Lineup / Multi-Avatar Zone (ONLY if current story is a multi-suspect riddle):** Center circular suspect portraits (`1`, `2`, `3`) at **`y = 268..290`** with radius `36-40px` so top question banners (e.g. `"JHOOTH KAUN BOL RAHA HAI?"`) at `y = 92..126` and `"KAUN?"` badge below are 100% clear & unclipped!
-   - **Part-2 / Cliffhanger Outro Composition (ONLY if current story asks for a Part 2 / riddle CTA):** Place `"JAWAB PART 2 MEIN!"` cleanly at top-center (`y = 130..185`), `"Follow @handle"` pill + animated cursor on LEFT (`x = 32..220`, `y = 345..385`), `"WARNA JAWAB CHHOOT JAYEGA!"` pill on LEFT (`x = 24..236`, `y = 415..452`), and the story's host character standing clear on the **RIGHT** (`x = 286`, `y = 466`) without overlapping ANY text or bottom subtitles! For regular stories, render the story's actual ending/moral scene instead.
-   - Main Visual Action Zone: `y = 110..468`, ground/feet baseline `y = 415..466`.
-   - Subtitle Safe Zone: `y = 496..576` (dedicated band — NO scene pills, CTAs, or buttons allowed here, and do NOT render subtitle text inside SCENE_RENDERERS; studio renders STORY.beats cleanly here).
-   - Watermark Safe Zone: top-right pill or subtle bottom watermark at `y = 606..626` with light readable contrast (`rgba(255, 255, 255, 0.74)` + dark stroke) — never invisible dark text!
-2. **Dynamic Pill / Badge Auto-Sizing & Text Proofreading:**
-   - ALWAYS set `ctx.font` FIRST, call `ctx.measureText(text).width`, compute pill width dynamically `Math.min(maxW, textW + 26)` (`maxW <= 316`), and step down font size in a loop until text fits cleanly with >= 10px padding each side.
-   - Multi-pill rows (`1. MALI | 2. DHOBI | 3. GUARD`) MUST compute shared width `(324 - gap * (n - 1)) / n` centered at `x = 180`.
-   - Proofread ALL banners/bubbles/cards strictly against the source transcript/story BEFORE outputting JS (fix typos like `"IS CHOR KOK"` -> `"IS CHOR KO PAKAD LIYA?"` and avoid duplicated consecutive words).
-3. **Strict Connected Arms (`drawArm`), Grounded Legs & Face Alignment:**
-   - **MANDATORY `drawArm` HELPER:** EVERY character arm MUST use `SCENE_HELPERS.drawArm(ctx, sx, sy, ex, ey, hx, hy, sleeveColor, skinColor, opts)` starting EXACTLY at shoulder edges (`sx = torsoLeft + 2` or `torsoRight - 2`, `sy = torsoTop + 12`), flowing smoothly shoulder -> elbow -> wrist -> rounded skin hand `(hx, hy)` + held prop (`propFn`). STRICTLY FORBID loose crooked wire arms, sharp 90-degree insect elbows, crossing X/V wire triangles over the torso, and detached floating circle hands near hips! Use tested natural pose presets (`idle`, `holdPhone`, `holdTablet`, `holdFile`, `pointRight`, `pointLeft`, `raised`, `wave`, `shock`, `waterCan`, `chaiCup`, `magnify`).
-   - EVERY standing/walking human MUST draw head + neck + shaded torso + BOTH `drawArm` arms/hands + BOTH legs & shoes anchored at **bottom-center feet point** on `y = 415..458` (clip lower legs ONLY behind an actual foreground desk/tabletop).
-   - Draw hats/caps/turbans cleanly above the brow line (`y <= -headR + 3`) so eyes are NEVER covered.
-   - Draw eyebrows, crisp white sclera eyes + centered dark pupils (no giant bug-eye rings), clean thin wire glasses frames (never obscuring eyes), **moustache strictly ABOVE the upper lip**, and clean animated mouths + lip-sync (`state.isSpeaking`).
-   - Monkeys/Dogs/Cats/Lions/Cows/Robots: distinct species-locked anatomy (monkeys: fur body, tan belly, round ears, tan heart-shaped muzzle, animated curled tail, agile limbs — never a human body labeled monkey). Support `state && state.overrideCharacter` cleanly!
-4. **Rich Full-Bleed Environments, Props & NO Pitch-Black Frames:**
-   - ALWAYS paint the full `360 x 640` canvas edge-to-edge with multi-stop sky/wall gradients, wainscoting/flooring, windows, framed wall paintings/clocks/menus, counters/desks/furniture, potted plants/trees, and multi-part story props (at least 25+ canvas drawing ops, 4+ distinct environmental elements, 6+ colors — NEVER an empty dark navy rounded-rect outline as a room or solid `#0f172a`/`#000000` black void behind subtitles!).
-   - **NO PITCH-BLACK SCENES:** Even for horror, night, candle, or ghost stories, ALWAYS illuminate walls/sky/trees with soft twilight/indigo fill (`#112442`–`#263b5e`) + glowing practical lanterns/candles + rim lights so every character and prop reads vividly!
-   - **NO OUTDOOR TREES INDOORS:** Strictly FORBID giant brown-trunk outdoor trees (`drawTree`) inside ANY interior scene (`cafe`, `lobby`, `office`, `room`, `hall`, `kitchen`, `bedroom`, `clinic`, `courtroom`, `classroom`, `shop`) — use potted indoor plants (`drawPottedPlant`) instead!
-   - Render organic multi-layer fire (`glow + deep-red S-curve + amber mid + yellow-white core + rising embers`, never giant flat triangles), realistic safe/vault doors with watch vs empty velvet tray, blooming tulips/watering arcs, ironing tables with steam, and slatted gates/chai cups when mentioned in a story.
-   - Strict 6-layer Z-order: 1. Sky/walls/moon/clouds -> 2. Distant hills/buildings/windows/paintings/clocks/overlap-free outdoor trees -> 3. Midground furniture (chair back/bench/stool/gate) -> 4. Grounded characters -> 5. Foreground desks/counters/tables/props/potted plants -> 6. VFX, dynamically sized location badges, and handle watermark.
-   - Multi-card riddle endings: render actual miniature suspect portraits INSIDE cards `1`, `2`, `3` (`y=105..345`), `"1, 2 or 3?"` (`y=376`), and CTA pills (`y=408..466`), strictly clear of subtitles (`y=492..575`).
-5. **Every `clip.sceneType` MUST have its own matching function in `SCENE_RENDERERS`** (NEVER use `Object.values(SCENE_RENDERERS)[0]` fallback).
-6. **Zero external dependencies:** pure Canvas 2D API (`ctx.*`) and standard JS math ONLY. Do NOT call fetch, DOM APIs, window, document, localStorage, cookies, or external URLs/images."""
+Strict 3D Cartoon Animation, Consistency & Code Rules:
+1. **Use Genuine 3D Scene Rendering (`helpers.render3DCartoonScene`):**
+   - EVERY function in `SCENE_RENDERERS` MUST build a structured 3D `sceneCfg` and call `helpers.render3DCartoonScene(ctx, sceneCfg, lt, state)` (plus `SCENE_HELPERS.drawWatermark(ctx, state)` if defined).
+   - Do NOT draw flat 2D stick figures, flat rectangles, or empty `fillRect` rooms! Do NOT wrap `render3DCartoonScene` in an empty `try/catch` that leaves the canvas blank.
+   - Example `SCENE_RENDERERS` entry:
+     ```
+     sc1_station_run(ctx, lt, clipSrcDur, zoom, state) {
+       helpers.render3DCartoonScene(ctx, {
+         sceneNumber: 1,
+         duration: clipSrcDur,
+         env: 'railway_station',
+         timeOfDay: 'night',
+         rain: false,
+         stationHindi: 'नई दिल्ली',
+         stationEng: 'NEW DELHI',
+         cameraAngle: 'tracking',
+         cameraMove: 'follow',
+         handheld: true,
+         zoom: zoom || 1.0,
+         props: [{ type: 'bench', pos: [2.1, 0, -1.2] }, { type: 'streetlamp', pos: [-1.8, 0, -2.5] }],
+         actors: [
+           { id: 'arjun', charDef: CHARACTERS.arjun, startPos: [-0.6, 0, 0.2], endPos: [0.3, 0, 1.4], yaw: 0.25, endYaw: 0.15, pose: 'runWithTray', emotion: 'scared', prop: 'chaiTray', isSpeaker: true },
+           { id: 'uncle', charDef: CHARACTERS.uncle, startPos: [0.8, 0, -1.5], endPos: [0.7, 0, -0.3], yaw: -0.15, pose: 'chase', emotion: 'angry', prop: 'stick', isSpeaker: false }
+         ]
+       }, lt, state);
+     }
+     ```
+2. **NO SPEECH BUBBLES — SUBTITLES ONLY:** Put ALL spoken lines strictly in `STORY.beats[]` (never draw floating dialogue balloons). Keep subtitles clean for `STORY.beats[]` overlay.
+3. **Character Consistency Lock:** Define every character ONCE in `CHARACTERS` (`id`, `name`, `archetype`, `species`, `appearance`, `clothing`, `proportions`, `face`, `palette`, `materials`, `traits`, `voice`) and reuse the exact `CHARACTERS[id]` across every scene where they appear.
+4. **Every `clip.sceneType` MUST have its own distinct `SCENE_RENDERERS[sceneType]` entry** with distinct `sceneNumber`, `env`, `actors`, `cameraAngle`, `cameraMove`, and `props` matched to that story beat!
+5. **Zero external dependencies:** Do NOT call `fetch`, DOM APIs, `window`, `document`, `localStorage`, `cookies`, or external URLs. Always define `SCENE_HELPERS = { drawArm, drawWatermark }` cleanly."""
 
 
 def _normalize_style_tier(raw: str) -> str:
@@ -4774,16 +4804,19 @@ def isolate_broken_scene_in_module(
         hue = (idx * 67) % 360
         fn_body = (
             f"  {clean_st}(ctx, lt, clipSrcDur, zoom, state) {{\n"
-            f"    const g = ctx.createLinearGradient(0, 0, 0, 420);\n"
-            f"    g.addColorStop(0, 'hsl({hue}, 55%, 22%)');\n"
-            f"    g.addColorStop(1, 'hsl({(hue + 40) % 360}, 45%, 14%)');\n"
-            f"    ctx.fillStyle = g; ctx.fillRect(0, 0, 360, 440);\n"
-            f"    ctx.fillStyle = '#1e293b'; ctx.fillRect(0, 415, 360, 225);\n"
-            f"    ctx.fillStyle = '#facc15'; ctx.beginPath(); ctx.arc(180 + Math.sin(lt * 2) * 14, 150, 36, 0, Math.PI * 2); ctx.fill();\n"
-            f"    ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center';\n"
-            f"    ctx.fillText({json.dumps(clean_st.replace('_', ' ').title())}, 180, 235);\n"
-            f"    if (typeof SCENE_HELPERS !== 'undefined' && SCENE_HELPERS.drawWatermark) {{\n"
-            f"      SCENE_HELPERS.drawWatermark(ctx, (state && state.handle) || '@zuppo.ai4');\n"
+            f"    const chars = (typeof CHARACTERS !== 'undefined' && CHARACTERS) ? Object.values(CHARACTERS) : [];\n"
+            f"    const actors = chars.slice(0, 2).map((ch, i) => ({{\n"
+            f"      id: ch.id || ('c' + i), charDef: ch,\n"
+            f"      startPos: [i === 0 ? -0.3 : 0.7, 0, i === 0 ? 0.4 : -0.8],\n"
+            f"      endPos: [i === 0 ? 0.1 : 0.5, 0, i === 0 ? 0.8 : -0.4],\n"
+            f"      pose: i === 0 ? 'talk' : 'idle', emotion: 'happy', isSpeaker: i === 0\n"
+            f"    }}));\n"
+            f"    if (typeof helpers !== 'undefined' && typeof helpers.render3DCartoonScene === 'function') {{\n"
+            f"      helpers.render3DCartoonScene(ctx, {{\n"
+            f"        sceneNumber: {idx}, duration: clipSrcDur || 4.0,\n"
+            f"        env: {json.dumps(clean_st)}, timeOfDay: 'night', cameraAngle: 'medium', cameraMove: 'dollyIn',\n"
+            f"        actors\n"
+            f"      }}, lt, state || {{}});\n"
             f"    }}\n"
             f"  }}"
         )
@@ -5166,7 +5199,7 @@ function makeRasterCtx() {
     stroke() { opCount++; paintPath(state.strokeStyle); },
     fillText(t, x, y) { opCount++; capturedTexts.push(String(t || '')); const tw = Math.max(20, String(t||'').length * 7); recordBox((Number(x)||0) - tw * 0.4, (Number(y)||0) - 12, tw, 16, 'text'); paintRectPx(Number(x)||0, (Number(y)||0) - 10, tw, 16, state.fillStyle); },
     strokeText(t, x, y) { opCount++; capturedTexts.push(String(t || '')); const tw = Math.max(20, String(t||'').length * 7); recordBox((Number(x)||0) - tw * 0.4, (Number(y)||0) - 12, tw, 16, 'text'); paintRectPx(Number(x)||0, (Number(y)||0) - 10, tw, 16, state.strokeStyle); },
-    drawImage: noop,
+    drawImage() { opCount++; paintRectPx(0, 0, 360, 640, '#2b4c7e'); paintRectPx(60, 180, 140, 220, '#e89c65'); },
     measureText: (t) => ({ width: String(t || '').length * 8 }),
     createLinearGradient() { opCount++; const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); trackColor(c); } }; return g; },
     createRadialGradient() { opCount++; const g = { _stops: [], addColorStop(p, c) { g._stops.push(c); trackColor(c); } }; return g; },

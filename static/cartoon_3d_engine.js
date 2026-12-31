@@ -487,6 +487,34 @@
         uvs: new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]),
         indices: new Uint16Array([0, 1, 2, 0, 2, 3])
       };
+    },
+
+    createSkyDome(latSegs = 12, lonSegs = 20, radius = 36) {
+      const pos = [], norm = [], uv = [], idx = [];
+      for (let y = 0; y <= latSegs; y++) {
+        const v = y / latSegs, phi = v * Math.PI;
+        const sp = Math.sin(phi), cp = Math.cos(phi);
+        for (let x = 0; x <= lonSegs; x++) {
+          const u = x / lonSegs, th = u * Math.PI * 2;
+          const nx = sp * Math.cos(th), ny = cp, nz = sp * Math.sin(th);
+          pos.push(nx * radius, ny * radius, nz * radius);
+          norm.push(-nx, -ny, -nz);
+          uv.push(u, v);
+        }
+      }
+      const stride = lonSegs + 1;
+      for (let y = 0; y < latSegs; y++) {
+        for (let x = 0; x < lonSegs; x++) {
+          const a = y * stride + x, b = a + stride;
+          idx.push(a, b, a + 1, b, b + 1, a + 1);
+        }
+      }
+      return {
+        positions: new Float32Array(pos),
+        normals: new Float32Array(norm),
+        uvs: new Float32Array(uv),
+        indices: new Uint16Array(idx)
+      };
     }
   };
 
@@ -693,6 +721,16 @@
         ctx.fillRect(0, 180, s, 76);
         ctx.fillStyle = '#bae6fd';
         for (let c = 0; c < 6; c++) ctx.fillRect(16 + c * 38, 192, 20, 48);
+      });
+    },
+    skyGradient(topHex = '#071026', midHex = '#10244d', horHex = '#1e3a6e') {
+      return makeCanvas(64, 256, (ctx, w, h) => {
+        const g = ctx.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0.0, topHex);
+        g.addColorStop(0.55, midHex);
+        g.addColorStop(1.0, horHex);
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
       });
     },
     softMist() {
@@ -1068,11 +1106,15 @@
         kulhadCup: this.uploadMesh(MeshBuilder.createLathe([[0.001, 0], [0.036, 0.005], [0.044, 0.045], [0.054, 0.095], [0.048, 0.10], [0.001, 0.088]], 16)),
         ghagraSkirt: this.uploadMesh(MeshBuilder.createLathe([[0.12, 0.85], [0.16, 0.58], [0.24, 0.26], [0.33, 0.02]], 28, 12, 0.022)),
         cone: this.uploadMesh(MeshBuilder.createCylinder(0.02, 0.5, 1.0, 16, true)),
-        quad: this.uploadMesh(MeshBuilder.createQuad())
+        quad: this.uploadMesh(MeshBuilder.createQuad()),
+        skyDome: this.uploadMesh(MeshBuilder.createSkyDome(12, 20, 38))
       };
 
       this.textures = {
         white: this.uploadTexture(TextureFactory.solidWhite(), true),
+        skyNight: this.uploadTexture(TextureFactory.skyGradient('#060d22', '#0f2147', '#1d3c73'), true),
+        skyDay: this.uploadTexture(TextureFactory.skyGradient('#0284c7', '#38bdf8', '#bae6fd'), true),
+        skySunset: this.uploadTexture(TextureFactory.skyGradient('#311042', '#b91c1c', '#f59e0b'), true),
         stationTile: this.uploadTexture(TextureFactory.stationPlatformTiles(), false),
         trainS1: this.uploadTexture(TextureFactory.trainCoachLivery('S1'), true),
         trainCoach: this.uploadTexture(TextureFactory.trainCoachLivery('S2'), true),
