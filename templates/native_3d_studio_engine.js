@@ -1,8 +1,8 @@
-// Compiled Studio Video Engine (based on Tampermonkey v38 InShot Studio)
+// Zuppo Native 3D Cartoon Studio Engine
 (function () {
     'use strict';
 
-    const HOST_ID = 'tm-zuppo-studio';
+    const HOST_ID = 'zuppo-native-3d-studio';
     const prevHost = document.getElementById(HOST_ID);
     if (prevHost) prevHost.remove();
 
@@ -22,6 +22,11 @@
     const STAGE2_MODULE_JS = __STAGE2_MODULE_JS_JSON__;
     const RENDER_SCENE_BODY = __RENDER_SCENE_BODY_JSON__;
     const HORROR_3D_PBR_SRC = __HORROR_3D_PBR_ENGINE_JSON__;
+    const CARTOON_3D_ENGINE_SRC = __CARTOON_3D_ENGINE_JSON__;
+    const CARTOON_3D_CHARS_SRC = __CARTOON_3D_CHARS_JSON__;
+    const CARTOON_3D_ENVS_SRC = __CARTOON_3D_ENVS_JSON__;
+    const CARTOON_3D_CAMERA_SRC = __CARTOON_3D_CAMERA_JSON__;
+    const CARTOON_3D_SCENE_SRC = __CARTOON_3D_SCENE_JSON__;
 
     function loadHorror3DPBREngine() {
         if (typeof HORROR_3D_PBR_SRC !== 'string' || HORROR_3D_PBR_SRC.length < 40) return null;
@@ -61,13 +66,14 @@
     };
 
     const FORMAT_PRESETS = Object.freeze({
-        '9:16': { label: '9:16 (Reels / Shorts)', vW: 360, vH: 640, pW: 720, pH: 1280, hdW: 1080, hdH: 1920, uhdW: 2160, uhdH: 3840 },
-        '16:9': { label: '16:9 (YouTube Wide)',   vW: 640, vH: 360, pW: 1280, pH: 720, hdW: 1920, hdH: 1080, uhdW: 3840, uhdH: 2160 },
-        '1:1':  { label: '1:1 (Square)',          vW: 480, vH: 480, pW: 960, pH: 960,  hdW: 1080, hdH: 1080, uhdW: 2160, uhdH: 2160 },
-        '4:5':  { label: '4:5 (Feed Portrait)',   vW: 400, vH: 500, pW: 800, pH: 1000, hdW: 1080, hdH: 1350, uhdW: 2160, uhdH: 2700 }
+        '9:16': { label: '9:16 (Reels / Shorts)', vW: 360, vH: 640, pW: 720, pH: 1280, hd720W: 720, hd720H: 1280, hdW: 1080, hdH: 1920, uhdW: 2160, uhdH: 3840 },
+        '16:9': { label: '16:9 (YouTube Wide)',   vW: 640, vH: 360, pW: 1280, pH: 720, hd720W: 1280, hd720H: 720, hdW: 1920, hdH: 1080, uhdW: 3840, uhdH: 2160 },
+        '1:1':  { label: '1:1 (Square)',          vW: 480, vH: 480, pW: 960, pH: 960, hd720W: 720, hd720H: 720,  hdW: 1080, hdH: 1080, uhdW: 2160, uhdH: 2160 },
+        '4:5':  { label: '4:5 (Feed Portrait)',   vW: 400, vH: 500, pW: 800, pH: 1000, hd720W: 720, hd720H: 900, hdW: 1080, hdH: 1350, uhdW: 2160, uhdH: 2700 }
     });
 
     const QUALITY_PRESETS = Object.freeze({
+        '720p':  { bitrate: 5_000_000,  label: '720p HD' },
         '1080p': { bitrate: 10_000_000, label: '1080p Full HD' },
         '4k':    { bitrate: 24_000_000, label: '4K Ultra HD' }
     });
@@ -102,14 +108,28 @@
         return FORMAT_PRESETS[studioState.aspectRatio] || FORMAT_PRESETS['9:16'];
     }
 
+    function isHardware4KSupported() {
+        try {
+            const c = document.createElement('canvas');
+            const gl = c.getContext('webgl2');
+            if (!gl) return false;
+            const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 0;
+            return maxTex >= 3840;
+        } catch (e) { return false; }
+    }
+
     function getQualityConfig(qKey) {
         const fmt = getCurrentFormat();
+        if (qKey === '720p') {
+            return { width: fmt.hd720W, height: fmt.hd720H, bitrate: QUALITY_PRESETS['720p'].bitrate, label: QUALITY_PRESETS['720p'].label, actualQuality: '720p' };
+        }
         const is4k = qKey === '4k';
         return {
             width: is4k ? fmt.uhdW : fmt.hdW,
             height: is4k ? fmt.uhdH : fmt.hdH,
             bitrate: QUALITY_PRESETS[is4k ? '4k' : '1080p'].bitrate,
-            label: QUALITY_PRESETS[is4k ? '4k' : '1080p'].label
+            label: QUALITY_PRESETS[is4k ? '4k' : '1080p'].label,
+            actualQuality: is4k ? '4k' : '1080p'
         };
     }
 
@@ -1122,6 +1142,36 @@
             osc.frequency.setValueAtTime(580, t); osc.frequency.exponentialRampToValueAtTime(1240, t + 0.075);
             const g = makeGain(0.16, 0.004, 0.085, t + 0.1);
             osc.connect(g); osc.start(t); osc.stop(t + 0.11);
+        } else if (low === 'trainhorn' || low === 'trainwhistle') {
+            [311.13, 392.00].forEach((f) => {
+                const osc = ctx.createOscillator(); osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(f, t); osc.frequency.linearRampToValueAtTime(f * 0.98, t + 0.9);
+                const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(1100, t);
+                const g = makeGain(0.14, 0.08, 0.95, t + 1.0);
+                osc.connect(lp); lp.connect(g); osc.start(t); osc.stop(t + 1.05);
+            });
+        } else if (low === 'trainchug' || low === 'railwayambience') {
+            for (let k = 0; k < 4; k++) {
+                const off = k * 0.28;
+                const ns = ctx.createBufferSource(); ns.buffer = createNoiseBuffer(ctx, 0.16, true);
+                const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(420, t + off);
+                const g = ctx.createGain();
+                g.gain.setValueAtTime(0.0001, t + off);
+                g.gain.linearRampToValueAtTime(0.14 * v, t + off + 0.02);
+                g.gain.exponentialRampToValueAtTime(0.0001, t + off + 0.15);
+                ns.connect(lp); lp.connect(g); g.connect(destNode); ns.start(t + off); ns.stop(t + off + 0.16);
+            }
+        } else if (low === 'impactthud' || low === 'impact') {
+            const osc = ctx.createOscillator(); osc.type = 'sine';
+            osc.frequency.setValueAtTime(128, t); osc.frequency.exponentialRampToValueAtTime(36, t + 0.2);
+            const g = makeGain(0.28, 0.004, 0.22, t + 0.24);
+            osc.connect(g); osc.start(t); osc.stop(t + 0.25);
+        } else if (low === 'scaredgasp' || low === 'gasp') {
+            const ns = ctx.createBufferSource(); ns.buffer = createNoiseBuffer(ctx, 0.35, false);
+            const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 3.5;
+            bp.frequency.setValueAtTime(750, t); bp.frequency.exponentialRampToValueAtTime(1450, t + 0.25);
+            const g = makeGain(0.15, 0.02, 0.32, t + 0.35);
+            ns.connect(bp); bp.connect(g); ns.start(t); ns.stop(t + 0.35);
         } else {
             // Crisp UI pop / click
             const osc = ctx.createOscillator(); osc.type = 'sine';
@@ -2503,10 +2553,41 @@
                                 sandboxHorror3DPBR.drawHorrorSubtitleHUD(c, w || 360, h || 640, t || 0, o || {});
                             }
                         };
+                        const __c3dScope = { Math, Object, Array, Number, String, Boolean, JSON, Float32Array, Uint16Array, Map, Set, document, console };
+                        const __loadC3D = (code) => {
+                            if (typeof code === 'string' && code.length > 40) {
+                                try {
+                                    const m = { exports: {} };
+                                    (new Function('module', 'exports', 'Cartoon3DEngine', 'Cartoon3DCharacters', 'Cartoon3DEnvironments', 'Cartoon3DCamera', code))(
+                                        m, m.exports,
+                                        globalThis.Cartoon3DEngine, globalThis.Cartoon3DCharacters, globalThis.Cartoon3DEnvironments, globalThis.Cartoon3DCamera
+                                    );
+                                    return m.exports;
+                                } catch (_) { return null; }
+                            }
+                            return null;
+                        };
+                        if (msg.cartoon3dEngineSrc) globalThis.Cartoon3DEngine = __loadC3D(msg.cartoon3dEngineSrc);
+                        if (msg.cartoon3dCharsSrc) globalThis.Cartoon3DCharacters = __loadC3D(msg.cartoon3dCharsSrc);
+                        if (msg.cartoon3dEnvsSrc) globalThis.Cartoon3DEnvironments = __loadC3D(msg.cartoon3dEnvsSrc);
+                        if (msg.cartoon3dCameraSrc) globalThis.Cartoon3DCamera = __loadC3D(msg.cartoon3dCameraSrc);
+                        if (msg.cartoon3dSceneSrc) globalThis.Cartoon3DScene = __loadC3D(msg.cartoon3dSceneSrc);
+                        const render3DCartoonScene = function(c, cfg, ltArg, stArg) {
+                            if (globalThis.Cartoon3DScene && typeof globalThis.Cartoon3DScene.render3DCartoonScene === 'function') {
+                                globalThis.Cartoon3DScene.render3DCartoonScene(c, cfg || {}, ltArg || 0, stArg || {});
+                                return;
+                            }
+                            render3DPBRHorrorScene(c, ltArg || 0, cfg || {});
+                        };
                         helpersObj = Object.freeze({
                             lerp, clamp, smoothstep, drawCharacter, draw3DClayCharacter, draw3DCharacter: draw3DClayCharacter,
                             draw3DHaveliCourtyard, draw3DMistyNightForest, drawRain, drawFog, drawLanternGlow, drawFootprints, drawVignette,
                             render3DPBRHorrorScene, drawHorrorSubtitleHUD, Horror3DPBR: sandboxHorror3DPBR,
+                            render3DCartoonScene,
+                            Cartoon3DEngine: globalThis.Cartoon3DEngine || null,
+                            Cartoon3DCharacters: globalThis.Cartoon3DCharacters || null,
+                            Cartoon3DEnvironments: globalThis.Cartoon3DEnvironments || null,
+                            Cartoon3DCamera: globalThis.Cartoon3DCamera || null,
                             drawAnimal, drawBird,
                             drawTree, drawCloud, drawBadge, drawHeart, drawFlame, drawLightning, drawWatermark,
                             drawSpeechBubble: function(){}, drawTypedSpeechBubble: function(){},
@@ -2578,17 +2659,22 @@
                 } else if (msg.type === 'RENDER_FRAME') {
                     const reqId = msg.reqId;
                     try {
-                        const scale = Math.max(1, Math.min(3, Number(msg.scale) || 1));
-                        const cw = Math.round(360 * scale);
-                        const ch = Math.round(640 * scale);
+                        const scale = Math.max(1, Math.min(6, Number(msg.scale) || 1));
+                        const baseW = Number(msg.baseW) || 360;
+                        const baseH = Number(msg.baseH) || 640;
+                        const cw = Math.round(baseW * scale);
+                        const ch = Math.round(baseH * scale);
                         if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
                         ctx.setTransform(scale, 0, 0, scale, 0, 0);
-                        ctx.clearRect(0, 0, 360, 640);
+                        ctx.clearRect(0, 0, baseW, baseH);
                         const stateArg = {
                             isSpeaking: Boolean(msg.isSpeaking),
                             mouthOpen: Boolean(msg.mouthOpen),
                             handle: msg.handle || '@zuppo.ai4',
                             overrideCharacter: msg.overrideCharacter || '',
+                            aspectRatio: msg.aspectRatio || '9:16',
+                            destWidth: cw,
+                            destHeight: ch,
                             characters: (helpersObj && helpersObj.characters) || {}
                         };
                         if (stage2Renderers) {
@@ -2640,6 +2726,11 @@
                     stage2ModuleJs: SANDBOX_MODULE_URL ? '' : (STAGE2_MODULE_JS || ''),
                     renderSceneBody: SANDBOX_MODULE_URL ? '' : (RENDER_SCENE_BODY || ''),
                     horror3dPbrSrc: typeof HORROR_3D_PBR_SRC === 'string' ? HORROR_3D_PBR_SRC : '',
+                    cartoon3dEngineSrc: typeof CARTOON_3D_ENGINE_SRC === 'string' ? CARTOON_3D_ENGINE_SRC : '',
+                    cartoon3dCharsSrc: typeof CARTOON_3D_CHARS_SRC === 'string' ? CARTOON_3D_CHARS_SRC : '',
+                    cartoon3dEnvsSrc: typeof CARTOON_3D_ENVS_SRC === 'string' ? CARTOON_3D_ENVS_SRC : '',
+                    cartoon3dCameraSrc: typeof CARTOON_3D_CAMERA_SRC === 'string' ? CARTOON_3D_CAMERA_SRC : '',
+                    cartoon3dSceneSrc: typeof CARTOON_3D_SCENE_SRC === 'string' ? CARTOON_3D_SCENE_SRC : '',
                     characters: CHARACTERS,
                     handle: STORY.handle || '@zuppo.ai4',
                     clips: STORY.clips
@@ -2662,7 +2753,12 @@
                     resolver(msg);
                 } else if (msg.bmp) {
                     const hadFrame = sandboxHasFrame;
-                    sandboxStageCtx.drawImage(msg.bmp, 0, 0, 360, 640);
+                    const fmtNow = getCurrentFormat();
+                    if (sandboxStageCanvas.width !== fmtNow.vW || sandboxStageCanvas.height !== fmtNow.vH) {
+                        sandboxStageCanvas.width = fmtNow.vW;
+                        sandboxStageCanvas.height = fmtNow.vH;
+                    }
+                    sandboxStageCtx.drawImage(msg.bmp, 0, 0, fmtNow.vW, fmtNow.vH);
                     msg.bmp.close();
                     sandboxHasFrame = true;
                     sandboxFrameInFlight = false;
@@ -2690,8 +2786,10 @@
         sandboxFrameInFlight = true;
         sandboxInFlightSince = performance.now();
         const reqId = ++sandboxReqCounter;
+        const fmtNow = getCurrentFormat();
         const payload = {
-            type: 'RENDER_FRAME', reqId, sceneType, lt, clipSrcDur, zoom, scale: 1,
+            type: 'RENDER_FRAME', reqId, sceneType, lt, clipSrcDur, zoom, scale: 2,
+            baseW: fmtNow.vW, baseH: fmtNow.vH, aspectRatio: studioState.aspectRatio,
             isSpeaking, mouthOpen, handle: STORY.handle || '@zuppo.ai4',
             overrideCharacter: overrideCharacter || ''
         };
@@ -2712,8 +2810,10 @@
                 clearTimeout(timer);
                 resolve(msg && msg.ok && msg.bmp ? msg.bmp : null);
             });
+            const fmtNow = getCurrentFormat();
             const payload = {
                 type: 'RENDER_FRAME', reqId, sceneType, lt, clipSrcDur, zoom, scale,
+                baseW: fmtNow.vW, baseH: fmtNow.vH, aspectRatio: studioState.aspectRatio,
                 isSpeaking, mouthOpen, handle: STORY.handle || '@zuppo.ai4',
                 overrideCharacter: overrideCharacter || ''
             };
@@ -2829,9 +2929,10 @@
     }
 
     function renderSceneByType(ctx, sceneType, lt, clipSrcDur, zoom = 1.0, overrideBmp = null, isSpeaking = false, mouthOpen = false, overrideCharacter = '') {
+        const curFmt = getCurrentFormat();
         if (overrideBmp) {
             try {
-                ctx.drawImage(overrideBmp, 0, 0, 360, 640);
+                ctx.drawImage(overrideBmp, 0, 0, curFmt.vW, curFmt.vH);
                 return;
             } catch (e) {}
         }
@@ -2843,7 +2944,7 @@
             requestSandboxPreviewBitmap(sceneType, lt, clipSrcDur, zoom, isSpeaking, mouthOpen, null, overrideCharacter);
             if (sandboxHasFrame) {
                 try {
-                    ctx.drawImage(sandboxStageCanvas, 0, 0, 360, 640);
+                    ctx.drawImage(sandboxStageCanvas, 0, 0, curFmt.vW, curFmt.vH);
                     return;
                 } catch (e) {}
             }
@@ -2887,9 +2988,10 @@ __RENDER_SCENES_JS__
         const isSpeaking = STORY.beats.some(b => videoT >= b.start && videoT < b.end);
         const mouthOpen = isSpeaking && ((videoT * 7.5) % 1 > 0.42);
 
+        const curFmt = getCurrentFormat();
         if (overrideBmp) {
             try {
-                ctx.drawImage(overrideBmp, 0, 0, 360, 640);
+                ctx.drawImage(overrideBmp, 0, 0, curFmt.vW, curFmt.vH);
                 return;
             } catch (e) {}
         }
@@ -2904,7 +3006,7 @@ __RENDER_SCENES_JS__
                     transFrac: frac
                 }, c.overrideCharacter || '');
                 if (sandboxHasFrame) {
-                    try { ctx.drawImage(sandboxStageCanvas, 0, 0, 360, 640); return; } catch (e) {}
+                    try { ctx.drawImage(sandboxStageCanvas, 0, 0, curFmt.vW, curFmt.vH); return; } catch (e) {}
                 }
                 renderProceduralEmergencyFallback(ctx, c.sceneType, localSrcTime, totalSrcEnd);
                 return;
@@ -3207,7 +3309,7 @@ __RENDER_SCENES_JS__
         try {
             ctx.scale(scale, scale);
 
-            if (fmt.vW === 360 && fmt.vH === 640) {
+            if ((fmt.vW === 360 && fmt.vH === 640) || overrideBmp || (USE_SANDBOX_RENDERER && sandboxHasFrame)) {
                 renderActiveClipAtVideoTime(ctx, videoElapsedSec, overrideBmp);
             } else {
                 stageCtx.clearRect(0, 0, 360, 640);
@@ -3864,6 +3966,9 @@ __RENDER_SCENES_JS__
 
     async function exportWithWebCodecsMP4(qKey) {
         if (typeof window.VideoEncoder !== 'function' || typeof window.VideoFrame !== 'function') return null;
+        if (qKey === '4k' && !isHardware4KSupported()) {
+            throw new Error('4K WebGL2 rendering requires GPU MAX_TEXTURE_SIZE >= 3840. Please export at 1080p or 720p.');
+        }
         const preset = getQualityConfig(qKey);
         const totalDur = getTotalVideoDuration();
         const totalFrames = Math.max(1, Math.round(totalDur * STORY.fps));
@@ -3941,7 +4046,7 @@ __RENDER_SCENES_JS__
         exportCanvas.width = preset.width; exportCanvas.height = preset.height;
         const frameDurationUs = Math.round(1_000_000 / STORY.fps);
 
-        const exportScale = qKey === '4k' ? 3 : 2;
+        const exportScale = qKey === '4k' ? (preset.width / Math.max(1, getCurrentFormat().vW)) : (preset.width / Math.max(1, getCurrentFormat().vW));
         for (let f = 0; f < totalFrames && !encodeError; f++) {
             while (vEnc.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 4));
             const frameT = f / STORY.fps;
@@ -4767,7 +4872,8 @@ __RENDER_SCENES_JS__
         const msg = e.data;
         if (!msg || typeof msg !== 'object') return;
         if (msg.type === 'EXPORT_MP4') {
-            handleDownloadQuality(msg.quality === '4k' ? '4k' : '1080p');
+            const qNorm = msg.quality === '4k' ? '4k' : (msg.quality === '720p' ? '720p' : '1080p');
+            handleDownloadQuality(qNorm);
         } else if (msg.type === 'REPLAY') {
             replayVideo();
         } else if (msg.type === 'TOGGLE_PAUSE') {

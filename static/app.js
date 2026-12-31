@@ -33,7 +33,7 @@
     editingCustomCharId: null,
     plan: 'free',
     styleAccess: ['2d_classic', 'classic_2d'],
-    styleTier: '2d_classic',
+    styleTier: '3d_clay',
     quota: null,
     activeRunId: null,
     activeVideoTitle: '',
@@ -63,6 +63,7 @@
   const SESSION_META_KEY = 'zuppo_user_session_meta_v1';
 
   const SAMPLE_PROMPTS = {
+    railwayChase: 'At New Delhi railway station at night (21:45), a cute 13-year-old Indian cartoon boy in a royal-blue hoodie with white drawstrings, dark grey trousers, and red-white sneakers runs across the platform carrying a tray of steaming kulhad chai cups, scared and sweating, while an angry balding uncle with glasses, a moustache, green sweater, and khaki trousers chases him with a wooden stick! Finally the uncle catches the moving S1 train and leans out shouting "Haath mat do!".',
     horror3dPbr: 'Render a stylized 3D CGI horror courtyard scene at 24fps using helpers.render3DPBRHorrorScene and helpers.drawHorrorSubtitleHUD: weathered taupe brick haveli upper wall, slate-teal lower concrete wainscoting, open cobalt blue double doors with dark rivets revealing cool misty depth, recessed louvered windows, two flickering pale-yellow doorframe lanterns, swaying mustard & burgundy catenary garlands, and three stiffly standing wide-eyed veiled women (navy indigo outer, royal plum center) with fluted pleated gowns, neck cowls, striped shoulder ribbons, and gold wrist cuffs under multi-layer diagonal rain with "On that dark rainy night, three mysterious shadows" HUD subtitles.',
     woodcutter: 'A poor woodcutter was cutting trees near a river in the forest when his axe accidentally slipped into the deep water. Seeing his honesty, a river spirit appeared and gifted him a golden axe. Joyfully, he returned home.',
     teaStall: 'Two goofy friends opened a roadside tea and snack stall. On opening day, the crowd grew so huge that one accidentally mixed salt into the tea! Instead of getting angry, the customer burst out laughing at their hilarious apology.',
@@ -3506,7 +3507,7 @@
     const key = $('samplePromptSelect').value;
     if (key && SAMPLE_PROMPTS[key]) {
       if ($('storyPromptInput')) $('storyPromptInput').value = SAMPLE_PROMPTS[key];
-      if (key === 'horror3dPbr') {
+      if (key === 'horror3dPbr' || key === 'railwayChase') {
         state.styleTier = '3d_clay';
         syncStyleTierUI();
       }
@@ -3543,6 +3544,9 @@
   // 2D. UNIVERSAL FULL-BODY CHARACTER LIBRARY + CUSTOM CREATOR
   // =========================================================================
   const BUILTIN_CHARACTER_PRESETS = [
+    // 3D Cartoon Movie Characters (Reference Style)
+    { id: 'arjun_3d', category: '3d_horror', archetype: 'boy_hoodie', name: 'Arjun (3D Cartoon Boy)', species: 'human', palette: { skin: '#e89c65', top: '#1d4ed8', bottom: '#334155', hair: '#0f172a', shoe: '#dc2626', shoeSole: '#f8fafc' }, traits: ['clay_3d', 'hoodie', 'drawstrings', 'sneakers'] },
+    { id: 'uncle_3d', category: '3d_horror', archetype: 'uncle_sweater', name: 'Sharma Uncle (3D)', species: 'human', palette: { skin: '#e29660', top: '#15803d', bottom: '#d6c7a9', hair: '#111827', shoe: '#1e293b' }, traits: ['clay_3d', 'sweater', 'glasses', 'moustache', 'balding'] },
     // Everyday People
     { id: 'casual_male_aarav', category: 'people', name: 'Aarav (Casual Man)', species: 'human', palette: { skin: '#e5a773', top: '#2563eb', bottom: '#1e293b', hair: '#1a1412' }, traits: [] },
     { id: 'casual_female_ananya', category: 'people', name: 'Ananya (Casual Woman)', species: 'human', palette: { skin: '#f0b884', top: '#ec4899', bottom: '#334155', hair: '#1a1412' }, traits: ['long_hair'] },
@@ -4938,9 +4942,9 @@
 
   function setPreviewToolbarEnabled(enabled) {
     $('previewEditorBtn').disabled = !enabled;
+    if ($('previewDownload720Btn')) $('previewDownload720Btn').disabled = !enabled;
     $('previewDownload1080Btn').disabled = !enabled;
     $('previewDownload4kBtn').disabled = !enabled;
-    if ($('previewExportUserJsBtn')) $('previewExportUserJsBtn').disabled = !enabled;
     if ($('actionsPopupHint')) $('actionsPopupHint').classList.toggle('hidden', enabled);
     if (!enabled && $('studioActionsWrap')) {
       $('studioActionsWrap').style.setProperty('--editor-offset', '0px');
@@ -4985,6 +4989,15 @@
     closeActionsPopup();
     sendToPreview({ type: 'TOGGLE_EDITOR' });
   };
+  if ($('previewDownload720Btn')) {
+    $('previewDownload720Btn').onclick = () => {
+      closeActionsPopup();
+      $('exportBar').classList.remove('hidden');
+      $('exportBarText').textContent = 'Starting 720p MP4 export...';
+      $('exportBarFill').style.width = '3%';
+      sendToPreview({ type: 'EXPORT_MP4', quality: '720p' });
+    };
+  }
   $('previewDownload1080Btn').onclick = () => {
     closeActionsPopup();
     $('exportBar').classList.remove('hidden');
@@ -4999,50 +5012,6 @@
     $('exportBarFill').style.width = '3%';
     sendToPreview({ type: 'EXPORT_MP4', quality: '4k' });
   };
-  if ($('previewExportUserJsBtn')) {
-    $('previewExportUserJsBtn').onclick = () => {
-      closeActionsPopup();
-      if (!state.activeRunId) return;
-      const a = document.createElement('a');
-      a.href = `/api/studio/runs/${encodeURIComponent(state.activeRunId)}/export-userscript`;
-      a.download = `${state.activeRunId}.user.js`;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => a.remove(), 5000);
-    };
-  }
-  if ($('openImportScriptBtn') && $('importScriptFileInput')) {
-    $('openImportScriptBtn').onclick = () => {
-      closeActionsPopup();
-      $('importScriptFileInput').click();
-    };
-    $('importScriptFileInput').onchange = async e => {
-      const f = e.target.files && e.target.files[0];
-      e.target.value = '';
-      if (!f) return;
-      const text = await f.text();
-      if (!window.confirm(`Mount verified script "${f.name}" into the sandboxed preview & timeline?`)) return;
-      try {
-        const res = await apiJson('/api/studio/import-script', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            script: text,
-            handle: $('storyHandleInput')?.value.trim() || '@zuppo.ai4',
-            lang: $('storyLangSelect')?.value || 'english',
-            aspect_ratio: $('storyAspectSelect')?.value || '9:16'
-          })
-        });
-        updateDetectedVideoCharacters(res.story_meta);
-        loadPreviewRun(res);
-        await loadRunsHistory();
-        setStatusLog($('promptStatusLog'), `✓ Imported "${res.title}" (${res.clips_count} scenes)`, 'ok', 4500);
-      } catch (err) {
-        setStatusLog($('promptStatusLog'), `Import failed: ${err.message}`, 'error');
-        showErrorReasonPopup(err.message, { context: 'import' });
-      }
-    };
-  }
   window.addEventListener('message', e => {
     const msg = e.data;
     if (!msg || msg.source !== 'zuppo-studio-preview') return;

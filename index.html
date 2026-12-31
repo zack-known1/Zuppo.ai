@@ -769,6 +769,10 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
             <span>Edit Video Panel</span>
           </button>
+          <button class="actions-popup-item" id="previewDownload720Btn" type="button" disabled>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Download 720p MP4</span>
+          </button>
           <button class="actions-popup-item accent-item" id="previewDownload1080Btn" type="button" disabled>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>Download 1080p MP4</span>
@@ -777,16 +781,6 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>Download 4K MP4</span>
           </button>
-          <div class="actions-popup-sep"></div>
-          <button class="actions-popup-item" id="previewExportUserJsBtn" type="button" disabled>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-            <span>Export Standalone .user.js</span>
-          </button>
-          <button class="actions-popup-item" id="openImportScriptBtn" type="button">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-            <span>Import Script (.user.js)</span>
-          </button>
-          <input type="file" id="importScriptFileInput" accept=".js,.user.js,text/javascript,application/javascript" style="display:none;" />
           <div class="actions-popup-hint" id="actionsPopupHint">Edit and Download unlock once a video is generated.</div>
         </div>
       </div>
@@ -840,6 +834,7 @@
               <div class="composer-dropdowns">
                 <select id="samplePromptSelect" class="mini-select" title="Load a sample story">
                   <option value="">Samples</option>
+                  <option value="railwayChase">3D Railway Station Chase (Boy &amp; Uncle)</option>
                   <option value="horror3dPbr">3D PBR Horror (24fps)</option>
                   <option value="woodcutter">Woodcutter</option>
                   <option value="teaStall">Tea Stall</option>
@@ -887,12 +882,12 @@
               <div class="style-tier-row" id="styleTierRow" role="group" aria-label="Character Style">
                 <span class="style-tier-lbl">Style</span>
                 <div class="style-tier-pills">
-                  <button type="button" class="tier-pill active" id="tierClassicBtn" data-tier="2d_classic" title="2D Classic Cartoon (Free • 5 downloads/day)">
+                  <button type="button" class="tier-pill" id="tierClassicBtn" data-tier="2d_classic" title="Classic Cartoon (Free • 5 downloads/day)">
                     <span>2D Classic</span>
                     <span class="tier-tag free-tag">FREE</span>
                   </button>
-                  <button type="button" class="tier-pill" id="tier3dClayBtn" data-tier="3d_clay" title="3D Clay Horror &amp; Volumetric Characters (Free)">
-                    <span>3D Clay</span>
+                  <button type="button" class="tier-pill active" id="tier3dClayBtn" data-tier="3d_clay" title="3D Cartoon &amp; Volumetric PBR Characters (Free)">
+                    <span>3D Cartoon</span>
                     <span class="tier-tag free-tag">3D</span>
                   </button>
                   <button type="button" class="tier-pill" id="tierPremiumBtn" data-tier="premium" title="Premium Full-Body Characters (10 downloads/day)">

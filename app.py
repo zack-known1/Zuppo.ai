@@ -6,7 +6,7 @@ Features:
    users can authenticate Gemini via Google OAuth token without entering an API key
    (or via server env keys).
 2. Unified model catalog (Gemini, Claude, Arena.ai, Grok, DeepSeek, OpenAI).
-3. Prompt -> edits ONLY according to the Tampermonkey v38 video engine ->
+3. Prompt -> automatic 3D story-to-scene breakdown -> genuine WebGL2 3D cartoon engine ->
    runs inside the isolated Right Preview iframe so the user previews & downloads
    1080p/4K MP4 videos without seeing raw JS code.
 """
@@ -59,7 +59,6 @@ from engine_builder import (
     isolate_broken_scene_in_module,
     merge_scene_renderers_into_story_module,
     normalize_and_validate_spec,
-    parse_imported_tampermonkey_userjs,
     parse_plan_and_script_output,
     strip_js_comments,
     strip_markdown_text,
@@ -1703,7 +1702,7 @@ class GenerateVideoReq(BaseModel):
     use_base_template: bool = False
     reference_ids: list[str] = Field(default_factory=list)
     selected_characters: list[dict[str, Any]] = Field(default_factory=list)
-    style_tier: str = "2d_classic"
+    style_tier: str = "3d_clay"
     mode: str = "auto"
     job_id: Optional[str] = None
     active_run_id: Optional[str] = None
@@ -1733,12 +1732,6 @@ class RestoreSnapshotReq(BaseModel):
     subtitle_enabled: bool = True
     mode: str = "edit"
 
-
-class ImportUserJsReq(BaseModel):
-    script: str = Field(..., min_length=20, max_length=350000)
-    handle: str = "@zuppo.ai4"
-    lang: str = "hinglish"
-    aspect_ratio: str = "9:16"
 
 
 class StudioChatReq(BaseModel):
@@ -8008,16 +8001,50 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
     """Wrap comment-stripped STORY_MODULE inside a closed IIFE with full toolkit helpers for sandbox='allow-scripts'."""
     clean_mod = strip_js_comments(story_module_js)
     toolkit_src = ""
+    c3d_srcs = {"engine": "", "chars": "", "envs": "", "camera": "", "scene": ""}
     try:
         import engine_builder as _eb
         toolkit_src = _eb._get_sandbox_toolkit_js().replace("__TOOLKIT_HANDLE__", "'@zuppo.ai4'")
         pbr_src_json = json.dumps(_eb._load_horror_3d_pbr_src(), ensure_ascii=False)
+        c3d_srcs = _eb._load_cartoon_3d_sources()
     except Exception:
         pbr_src_json = '""'
+    c3d_engine_json = json.dumps(c3d_srcs.get("engine") or "", ensure_ascii=False)
+    c3d_chars_json = json.dumps(c3d_srcs.get("chars") or "", ensure_ascii=False)
+    c3d_envs_json = json.dumps(c3d_srcs.get("envs") or "", ensure_ascii=False)
+    c3d_cam_json = json.dumps(c3d_srcs.get("camera") or "", ensure_ascii=False)
+    c3d_scene_json = json.dumps(c3d_srcs.get("scene") or "", ensure_ascii=False)
     return f"""(function () {{
   'use strict';
   const CHARACTERS_ARG = {{}};
   {toolkit_src}
+  const __c3dEngineSrc = {c3d_engine_json};
+  const __c3dCharsSrc = {c3d_chars_json};
+  const __c3dEnvsSrc = {c3d_envs_json};
+  const __c3dCamSrc = {c3d_cam_json};
+  const __c3dSceneSrc = {c3d_scene_json};
+  const __loadC3DMod = (src) => {{
+    if (typeof src !== 'string' || src.length < 40) return null;
+    try {{
+      const m = {{ exports: {{}} }};
+      (new Function('module', 'exports', 'Cartoon3DEngine', 'Cartoon3DCharacters', 'Cartoon3DEnvironments', 'Cartoon3DCamera', src))(
+        m, m.exports, globalThis.Cartoon3DEngine, globalThis.Cartoon3DCharacters, globalThis.Cartoon3DEnvironments, globalThis.Cartoon3DCamera
+      );
+      return m.exports || null;
+    }} catch (_) {{ return null; }}
+  }};
+  if (__c3dEngineSrc) globalThis.Cartoon3DEngine = __loadC3DMod(__c3dEngineSrc);
+  if (__c3dCharsSrc) globalThis.Cartoon3DCharacters = __loadC3DMod(__c3dCharsSrc);
+  if (__c3dEnvsSrc) globalThis.Cartoon3DEnvironments = __loadC3DMod(__c3dEnvsSrc);
+  if (__c3dCamSrc) globalThis.Cartoon3DCamera = __loadC3DMod(__c3dCamSrc);
+  if (__c3dSceneSrc) globalThis.Cartoon3DScene = __loadC3DMod(__c3dSceneSrc);
+  const render3DCartoonScene = function (c, cfg, ltArg, stArg) {{
+    if (globalThis.Cartoon3DScene && typeof globalThis.Cartoon3DScene.render3DCartoonScene === 'function') {{
+      globalThis.Cartoon3DScene.render3DCartoonScene(c, cfg || {{}}, ltArg || 0, stArg || {{}});
+      return;
+    }}
+    render3DPBRHorrorScene(c, ltArg || 0, cfg || {{}});
+  }};
   const __pbrSrc = {pbr_src_json};
   let __sandboxHorror3DPBR = null;
   if (typeof __pbrSrc === 'string' && __pbrSrc.length > 40) {{
@@ -8071,6 +8098,11 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
     drawLanternGlow: typeof drawLanternGlow === 'function' ? drawLanternGlow : function(){{}},
     drawFootprints: typeof drawFootprints === 'function' ? drawFootprints : function(){{}},
     drawVignette: typeof drawVignette === 'function' ? drawVignette : function(){{}},
+    render3DCartoonScene,
+    Cartoon3DEngine: globalThis.Cartoon3DEngine || null,
+    Cartoon3DCharacters: globalThis.Cartoon3DCharacters || null,
+    Cartoon3DEnvironments: globalThis.Cartoon3DEnvironments || null,
+    Cartoon3DCamera: globalThis.Cartoon3DCamera || null,
     render3DPBRHorrorScene,
     drawHorrorSubtitleHUD,
     Horror3DPBR: __sandboxHorror3DPBR,
@@ -8157,7 +8189,7 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
         if (typeof fn !== 'function') {{
           throw new Error('Missing SCENE_RENDERERS.' + sceneType);
         }}
-        if ((zoom || 1) > 1) {{
+        if ((zoom || 1) > 1 && typeof render3DCartoonScene !== 'function') {{
           targetCtx.translate(180, 320);
           targetCtx.scale(zoom, zoom);
           targetCtx.translate(-180, -320);
@@ -8221,17 +8253,23 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
     }} else if (msg.type === 'RENDER_FRAME') {{
       const reqId = msg.reqId;
       try {{
-        const scale = Math.max(1, Math.min(3, Number(msg.scale) || 1));
-        const cw = Math.round(360 * scale);
-        const ch = Math.round(640 * scale);
+        const scale = Math.max(1, Math.min(6, Number(msg.scale) || 1));
+        const baseW = Number(msg.baseW) || 360;
+        const baseH = Number(msg.baseH) || 640;
+        const cw = Math.round(baseW * scale);
+        const ch = Math.round(baseH * scale);
         if (canvas.width !== cw || canvas.height !== ch) {{ canvas.width = cw; canvas.height = ch; }}
         ctx.setTransform(scale, 0, 0, scale, 0, 0);
-        ctx.clearRect(0, 0, 360, 640);
+        ctx.clearRect(0, 0, baseW, baseH);
         const stateArg = {{
           isSpeaking: Boolean(msg.isSpeaking),
           mouthOpen: Boolean(msg.mouthOpen),
           handle: msg.handle || defaultHandle,
-          overrideCharacter: msg.overrideCharacter || ''
+          overrideCharacter: msg.overrideCharacter || '',
+          aspectRatio: msg.aspectRatio || '9:16',
+          destWidth: cw,
+          destHeight: ch,
+          characters: modChars
         }};
         if (msg.prevScene && msg.transType && msg.transType !== 'cut' && typeof msg.transFrac === 'number' && msg.transFrac < 1) {{
           if (prevCanvas.width !== cw || prevCanvas.height !== ch) {{ prevCanvas.width = cw; prevCanvas.height = ch; }}
@@ -8302,7 +8340,7 @@ def _build_story_module_from_local_spec(spec: dict[str, Any]) -> str:
         "    const fn = SCENE_RENDERERS[sceneType];\n"
         "    if (!fn) throw new Error('Missing SCENE_RENDERERS.' + sceneType);\n"
         "    ctx.save();\n"
-        "    if (zoom && zoom !== 1.0) { ctx.translate(180, 320); ctx.scale(zoom, zoom); ctx.translate(-180, -320); }\n"
+        "    if (zoom && zoom !== 1.0 && !(typeof helpers !== 'undefined' && typeof helpers.render3DCartoonScene === 'function')) { ctx.translate(180, 320); ctx.scale(zoom, zoom); ctx.translate(-180, -320); }\n"
         "    fn(ctx, Math.max(0, lt), Math.max(0.1, clipSrcDur), zoom || 1.0, state || {});\n"
         "    ctx.restore();\n"
         "  }\n"
@@ -8477,7 +8515,7 @@ async def _run_studio_generate_pipeline(
             selected_characters=sel_chars,
         )
         provider_used = "base-template"
-        model_used = "tampermonkey-v40"
+        model_used = "native-3d-cartoon-v1"
     else:
         story_txt = story_txt_raw
         instr_txt = instr_txt_raw
@@ -9549,107 +9587,6 @@ async def api_delete_user_chat(chat_id: str, _user: dict = Depends(require_verif
     _save_user_chats_list(email, kept)
     return {"ok": True, "remaining": len(kept)}
 
-
-@app.post("/api/studio/import-script")
-async def api_import_user_script(req: ImportUserJsReq, user: dict = Depends(require_verified_access)):
-    """Import a standalone Tampermonkey .user.js / STORY_MODULE script into the sandboxed studio after verification."""
-    _require_active_pass_unblocked(user, style_tier="2d_classic")
-    parsed = parse_imported_tampermonkey_userjs(req.script)
-    handle = (req.handle or parsed.get("handle") or "@zuppo.ai4").strip() or "@zuppo.ai4"
-    lang = req.lang if req.lang in {"english", "hinglish", "hindi"} else "english"
-    aspect_ratio = req.aspect_ratio if req.aspect_ratio in {"9:16", "16:9", "1:1", "4:5"} else str(parsed.get("aspectRatio") or "9:16")
-
-    if "STORY_MODULE" in req.script:
-        raw_mod = req.script
-    else:
-        run_id_tmp = f"imp_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
-        story_obj = {
-            "title": parsed.get("title") or "Imported Story",
-            "handle": handle,
-            "totalDuration": parsed.get("totalDuration") or 12.0,
-            "fps": 30,
-            "clips": parsed.get("clips") or [],
-            "beats": parsed.get("beats") or [],
-            "sfx": parsed.get("sfx") or [],
-        }
-        r_entries = [f"{k}: {v}" for k, v in (parsed.get("sceneRenderersMap") or {}).items()]
-        raw_mod = (
-            "const STORY_MODULE = (function () {\n  'use strict';\n"
-            "  function drawArm(ctx,sx,sy,ex,ey,hx,hy,sc,sk,o){o=o||{};ctx.save();ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle=o.outline||'#14100c';ctx.lineWidth=(o.width||9)+3.6;ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(ex,ey);ctx.lineTo(hx,hy);ctx.stroke();ctx.strokeStyle=sc;ctx.lineWidth=o.width||9;ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(ex,ey);ctx.lineTo(hx,hy);ctx.stroke();ctx.fillStyle=sk;ctx.beginPath();ctx.arc(hx,hy,5,0,Math.PI*2);ctx.fill();ctx.restore();}\n"
-            f"  const CHARACTERS = {json.dumps(parsed.get('characters') or {}, ensure_ascii=False)};\n"
-            f"  const STORY = {json.dumps(story_obj, ensure_ascii=False)};\n"
-            f"  const SCENE_HELPERS = Object.assign({{ drawArm }}, ({parsed.get('sceneHelpersSource') or '{}'}));\n"
-            "  const SCENE_RENDERERS = {\n" + ",\n".join(r_entries) + "\n  };\n"
-            "  function renderScene(ctx,st,lt,d,z,s){const fn=SCENE_RENDERERS[st];if(!fn)throw new Error('Missing '+st);fn(ctx,lt,d,z,s||{});}\n"
-            "  return { CHARACTERS, STORY, SCENE_HELPERS, SCENE_RENDERERS, renderScene };\n})();\n"
-        )
-    raw_mod = inject_handle_and_clean_story_in_module(raw_mod, handle)
-    ver = await asyncio.to_thread(inspect_and_verify_story_module, raw_mod, handle, True, "2d_classic")
-    if not ver.get("ok") or not ver.get("extracted"):
-        raise HTTPException(status_code=400, detail=f"Imported script validation failed: {' | '.join(ver.get('errors') or ['Invalid script'])}")
-
-    run_id = f"imp_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
-    story_meta = build_sanitized_story_meta(
-        ver["extracted"], run_id=run_id, lang=lang, handle=handle, aspect_ratio=aspect_ratio, mode="new",
-    )
-    compiled_js = compile_runner_js(story_meta, hide_script_in_runner=True)
-    rdir = PROJECTS_DIR / run_id
-    rdir.mkdir(parents=True, exist_ok=True)
-    (rdir / "runner.js").write_text(compiled_js, encoding="utf-8")
-    _save_hidden_job_state(
-        rdir,
-        plan_text="Imported .user.js module",
-        script_source=raw_mod,
-        story_meta=story_meta,
-        history=[{"plan": "Imported .user.js module", "scriptSource": raw_mod, "storyMeta": story_meta, "createdAt": datetime.now().isoformat(timespec="seconds")}],
-        history_index=0,
-    )
-    meta = {
-        "run_id": run_id, "title": story_meta["title"], "mode": "new", "handle": handle, "lang": lang,
-        "aspect_ratio": aspect_ratio, "duration": story_meta["duration"],
-        "clips_count": len(story_meta["clips"]), "beats_count": len(story_meta["beats"]),
-        "provider": "imported", "model": "tampermonkey-userjs", "owner": user["email"],
-        "created_at": datetime.now().isoformat(timespec="seconds"),
-    }
-    (rdir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {
-        "run_id": run_id, "title": meta["title"], "duration": meta["duration"],
-        "clips_count": meta["clips_count"], "preview_url": f"/preview/{run_id}", "story_meta": story_meta,
-    }
-
-
-@app.get("/api/studio/runs/{run_id}/export-userscript")
-async def api_export_standalone_userjs(run_id: str, user: dict = Depends(require_verified_access)):
-    """Download standalone Tampermonkey .user.js bundle for an owned run."""
-    rdir = safe_run_dir(run_id)
-    meta = verify_dir_owner(rdir, "meta.json", user)
-    job_state = _load_hidden_job_state(rdir)
-    story_meta = dict(job_state.get("story_meta") or {})
-    if not story_meta:
-        raise HTTPException(status_code=404, detail="Run metadata not found.")
-    script_src = str(job_state.get("script_source") or "")
-    if script_src:
-        story_meta["stage2ModuleJs"] = strip_js_comments(script_src)
-    runner_body = compile_runner_js(story_meta, hide_script_in_runner=False)
-    safe_title = strip_markdown_text(meta.get("title") or "Zuppo Story Video")[:60]
-    header = (
-        "// ==UserScript==\n"
-        f"// @name         {safe_title} — Zuppo AI Studio\n"
-        "// @namespace    https://zuppo.studio\n"
-        "// @version      1.0\n"
-        "// @description  Standalone 9:16 Canvas 2D Story Engine\n"
-        "// @match        *://*/*\n"
-        "// @grant        none\n"
-        "// ==/UserScript==\n\n"
-    )
-    return Response(
-        content=header + runner_body,
-        media_type="application/javascript; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="{run_id}.user.js"',
-            "Cache-Control": "no-store, private",
-        },
-    )
 
 
 @app.get("/api/studio/sandbox-module/{run_id}")

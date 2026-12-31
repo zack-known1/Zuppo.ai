@@ -1,6 +1,5 @@
 /**
- * StoryClone Studio Engine (9:16 Animated Story Player + InShot-Style 3-Column Editor + 1080p/4K MP4 Muxer)
- * Works both standalone inside the web dashboard and inside generated Tampermonkey .user.js scripts.
+ * Zuppo Native 3D Studio Engine (Animated Story Player + Multi-Track Editor + MP4 Muxer)
  */
 (function () {
     'use strict';
