@@ -4972,6 +4972,7 @@ const vmHelpers = Object.freeze({
   lerp: (a, b, f) => a + (b - a) * f,
   clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
   smoothstep: (e0, e1, x) => { const u = Math.max(0, Math.min(1, (x - e0) / ((e1 - e0) || 1))); return u * u * (3 - 2 * u); },
+  drawArm: (c, sx, sy, ex, ey, hx, hy, sc, sk, o) => { stubDraw(c, sc || '#1d4ed8', Math.min(sx||0, hx||0), Math.min(sy||0, hy||0), 16, 28); },
   draw3DClayCharacter: (c, ch, o) => { stubDraw(c, '#d89b72', ((o && o.x) || 180) - 24, ((o && o.y) || 450) - 130, 48, 130); },
   draw3DCharacter: (c, ch, o) => { stubDraw(c, '#d89b72', ((o && o.x) || 180) - 24, ((o && o.y) || 450) - 130, 48, 130); },
   drawCharacter: (c, ch, o) => { stubDraw(c, '#e5a773', ((o && o.x) || 180) - 22, ((o && o.y) || 450) - 125, 44, 125); },
@@ -4982,18 +4983,37 @@ const vmHelpers = Object.freeze({
   drawLanternGlow: (c, x, y) => { stubDraw(c, '#fbbf24', (x || 180) - 12, (y || 150) - 14, 24, 28); },
   drawFootprints: (c, x1, y1) => { stubDraw(c, '#0f172a', (x1 || 60), (y1 || 460), 14, 6); },
   drawVignette: (c) => { stubDraw(c, '#020617', 0, 0, 20, 640); },
+  drawAnimal: (c, ch, o) => { stubDraw(c, '#8c5327', ((o && o.x) || 180) - 20, ((o && o.y) || 440) - 90, 40, 90); },
+  drawBird: (c, x, y) => { stubDraw(c, '#38bdf8', (x || 120) - 10, (y || 120) - 8, 20, 16); },
+  drawTree: (c, x, y) => { stubDraw(c, '#15803d', (x || 80) - 25, (y || 380) - 120, 50, 120); },
+  drawPottedPlant: (c, x, y) => { stubDraw(c, '#16a34a', (x || 60) - 14, (y || 420) - 50, 28, 50); },
+  drawCloud: (c, x, y) => { stubDraw(c, '#f8fafc', (x || 90) - 25, (y || 90) - 12, 50, 24); },
+  drawBadge: (c, txt, x, y) => { stubDraw(c, '#facc15', (x || 120), (y || 50), 110, 28); },
+  drawHeart: (c, x, y) => { stubDraw(c, '#ef4444', (x || 180) - 10, (y || 200) - 10, 20, 20); },
+  drawFlame: (c, x, y) => { stubDraw(c, '#f97316', (x || 180) - 12, (y || 300) - 24, 24, 30); },
+  drawLightning: (c, x, y) => { stubDraw(c, '#fde047', (x || 180), 0, 14, 220); },
+  drawWatermark: (c) => { stubDraw(c, '#e2e8f0', 140, 610, 80, 12); },
+  drawSpeechBubble: () => {},
+  drawTypedSpeechBubble: () => {},
   render3DCartoonScene: (c, cfg, lt, st) => {
-    const scIdx = Number((cfg && (cfg.sceneNumber || cfg.sceneIndex)) || 1);
-    const env = String((cfg && (cfg.env || cfg.location)) || 'railway_station');
-    const colA = '#' + (((scIdx * 53 + env.length * 19) % 150) + 40).toString(16).padStart(2,'0') + '4a8e';
-    const colB = '#' + (((scIdx * 97 + 60) % 150) + 50).toString(16).padStart(2,'0') + '7c44';
+    const rawKey = JSON.stringify(cfg || {}) + '|' + String((st && st.overrideCharacter) || '');
+    let h = 2166136261;
+    for (let i = 0; i < rawKey.length; i++) { h ^= rawKey.charCodeAt(i); h = Math.imul(h, 16777619); }
+    const u = h >>> 0;
+    const colA = '#' + (((u >> 16) & 127) + 40).toString(16).padStart(2,'0') + (((u >> 8) & 127) + 40).toString(16).padStart(2,'0') + '9e';
+    const colB = '#' + (((u >> 4) & 127) + 60).toString(16).padStart(2,'0') + '7c44';
     stubDraw(c, colA, 0, 0, 360, 380);
     stubDraw(c, '#334155', 0, 380, 360, 260);
-    stubDraw(c, colB, 40 + (scIdx * 23) % 180, 180, 80, 210);
-    stubDraw(c, '#e89c65', 140 + (scIdx * 17) % 80, 210, 64, 150);
+    stubDraw(c, colB, 30 + (u % 190), 170, 84, 215);
+    stubDraw(c, '#e89c65', 110 + ((u >> 5) % 120), 205, 68, 155);
   },
+  Cartoon3DEngine: null,
+  Cartoon3DCharacters: null,
+  Cartoon3DEnvironments: null,
+  Cartoon3DCamera: null,
   render3DPBRHorrorScene: (c) => { stubDraw(c, '#5A433A', 0, 0, 360, 380); stubDraw(c, '#144A8E', 120, 76, 120, 240); stubDraw(c, '#1E3563', 55, 220, 60, 220); stubDraw(c, '#4E235C', 150, 220, 60, 220); stubDraw(c, '#1E3563', 245, 220, 60, 220); },
-  drawHorrorSubtitleHUD: (c) => { stubDraw(c, '#F5C518', 80, 520, 200, 36); }
+  drawHorrorSubtitleHUD: (c) => { stubDraw(c, '#F5C518', 80, 520, 200, 36); },
+  Horror3DPBR: null
 });
 
 let mod;
