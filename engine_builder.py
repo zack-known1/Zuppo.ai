@@ -2817,9 +2817,15 @@ def build_local_stage2_module_for_clips(
     ctx.strokeText(txt, w * 0.5, 616); ctx.fillText(txt, w * 0.5, 616); ctx.restore();
   }},
   render3DSceneOrFallback(ctx, sceneCfg, lt, state) {{
-    if (typeof helpers !== 'undefined' && typeof helpers.render3DCartoonScene === 'function') {{
-      helpers.render3DCartoonScene(ctx, sceneCfg, lt, state);
-      return;
+    if (typeof helpers !== 'undefined') {{
+      if (typeof helpers.renderVolumetricCartoonScene === 'function' && !(sceneCfg && sceneCfg.useWebGL3D)) {{
+        helpers.renderVolumetricCartoonScene(ctx, sceneCfg, lt, state);
+        return;
+      }}
+      if (typeof helpers.render3DCartoonScene === 'function') {{
+        helpers.render3DCartoonScene(ctx, sceneCfg, lt, state);
+        return;
+      }}
     }}
     const g = ctx.createLinearGradient(0, 0, 0, 640);
     g.addColorStop(0, '#0c1c3e'); g.addColorStop(1, '#334155');
@@ -3557,6 +3563,7 @@ def _load_cartoon_3d_sources() -> dict[str, str]:
         "envs": _load_static_js("cartoon_3d_environments.js"),
         "camera": _load_static_js("cartoon_3d_camera.js"),
         "scene": _load_static_js("cartoon_3d_scene.js"),
+        "metro": _load_static_js("metro_cartoon_engine.js"),
     }
 
 
@@ -3590,6 +3597,7 @@ def _replace_horror_and_fps(out: str, spec: dict[str, Any]) -> str:
     out = out.replace("__CARTOON_3D_ENVS_JSON__", json.dumps(c3d["envs"], ensure_ascii=False))
     out = out.replace("__CARTOON_3D_CAMERA_JSON__", json.dumps(c3d["camera"], ensure_ascii=False))
     out = out.replace("__CARTOON_3D_SCENE_JSON__", json.dumps(c3d["scene"], ensure_ascii=False))
+    out = out.replace("__METRO_CARTOON_ENGINE_JSON__", json.dumps(c3d["metro"], ensure_ascii=False))
     return out
 
 
@@ -4478,7 +4486,7 @@ def _build_style_tier_spec_block(style_tier: str) -> str:
     eff = _normalize_style_tier(style_tier)
     cartoon_3d_core = (
         "\nGENUINE 3D CARTOON RENDERING ENGINE (MANDATORY FOR ALL SCENES):\n"
-        "- NEVER draw flat 2D stick figures or flat room boxes! Render EVERY scene in `SCENE_RENDERERS` using `helpers.render3DCartoonScene(ctx, sceneCfg, lt, state)` (real WebGL2 PBR geometry, cast shadows, subsurface wrap skin, rim lights, hierarchical skeletal rigs, facial expressions, lip-sync, and 3D environments).\n"
+        "- NEVER draw flat 2D stick figures or flat room boxes! Render EVERY scene in `SCENE_RENDERERS` using `helpers.render3DCartoonScene(ctx, sceneCfg, lt, state)` (or `helpers.renderVolumetricCartoonScene(ctx, sceneCfg, lt, state)`) so EVERY video renders the exact volumetric 3D cartoon Indian characters (`drawChaiBoy`, `drawUncle`, leather/sneaker footwear, kulhad chai props, metro coaches, dynamic floor cast shadows, FK skeletal walk/run kinematics, and rich multi-depth shaded environments).\n"
         "- Lock EVERY character ONCE in `CHARACTERS` with: `id`, `name`, `archetype` (`'boy_hoodie'` | `'uncle_sweater'` | `'girl'` | `'custom'`), `species`, `appearance`, `clothing`, `proportions`, `face`, `palette`, `materials`, `traits`, `voice`, `animationPresets`.\n"
         "- Default cute Indian cartoon boy (`archetype: 'boy_hoodie'`): ~13yo, slightly chubby round face, large expressive brown eyes, thick black eyebrows, small rounded nose, short dark navy-black hair, royal-blue hoodie (`#1d4ed8`) with white drawstrings, dark grey trousers (`#334155`), red & white sneakers (`#dc2626`).\n"
         "- Supported 3D `env` values: `'railway_station'`, `'moving_train'`, `'street'`, `'tea_stall'`, `'house'`, `'school'`, `'restaurant'`, `'shopping_mall'`, `'hospital'`, `'park'`, `'forest'`, `'mountains'`, `'village'`, `'city'`, `'office'`, `'haveli_courtyard'`.\n"
@@ -4811,8 +4819,9 @@ def isolate_broken_scene_in_module(
             f"      endPos: [i === 0 ? 0.1 : 0.5, 0, i === 0 ? 0.8 : -0.4],\n"
             f"      pose: i === 0 ? 'talk' : 'idle', emotion: 'happy', isSpeaker: i === 0\n"
             f"    }}));\n"
-            f"    if (typeof helpers !== 'undefined' && typeof helpers.render3DCartoonScene === 'function') {{\n"
-            f"      helpers.render3DCartoonScene(ctx, {{\n"
+            f"    const drawFn = (typeof helpers !== 'undefined' && (helpers.renderVolumetricCartoonScene || helpers.render3DCartoonScene));\n"
+            f"    if (typeof drawFn === 'function') {{\n"
+            f"      drawFn(ctx, {{\n"
             f"        sceneNumber: {idx}, duration: clipSrcDur || 4.0,\n"
             f"        env: {json.dumps(clean_st)}, timeOfDay: 'night', cameraAngle: 'medium', cameraMove: 'dollyIn',\n"
             f"        actors\n"
@@ -5028,6 +5037,19 @@ const vmHelpers = Object.freeze({
   drawWatermark: (c) => { stubDraw(c, '#e2e8f0', 140, 610, 80, 12); },
   drawSpeechBubble: () => {},
   drawTypedSpeechBubble: () => {},
+  renderVolumetricCartoonScene: (c, cfg, lt, st) => {
+    const rawKey = JSON.stringify(cfg || {}) + '|' + String((st && st.overrideCharacter) || '');
+    let h = 2166136261;
+    for (let i = 0; i < rawKey.length; i++) { h ^= rawKey.charCodeAt(i); h = Math.imul(h, 16777619); }
+    const u = h >>> 0;
+    const colA = '#' + (((u >> 16) & 127) + 40).toString(16).padStart(2,'0') + (((u >> 8) & 127) + 40).toString(16).padStart(2,'0') + '9e';
+    const colB = '#' + (((u >> 4) & 127) + 60).toString(16).padStart(2,'0') + '7c44';
+    stubDraw(c, colA, 0, 0, 360, 380);
+    stubDraw(c, '#334155', 0, 380, 360, 260);
+    stubDraw(c, colB, 30 + (u % 190), 170, 84, 215);
+    stubDraw(c, '#e89c65', 110 + ((u >> 5) % 120), 205, 68, 155);
+  },
+  MetroCartoon: null,
   render3DCartoonScene: (c, cfg, lt, st) => {
     const rawKey = JSON.stringify(cfg || {}) + '|' + String((st && st.overrideCharacter) || '');
     let h = 2166136261;

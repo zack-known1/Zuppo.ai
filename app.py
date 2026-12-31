@@ -8001,7 +8001,7 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
     """Wrap comment-stripped STORY_MODULE inside a closed IIFE with full toolkit helpers for sandbox='allow-scripts'."""
     clean_mod = strip_js_comments(story_module_js)
     toolkit_src = ""
-    c3d_srcs = {"engine": "", "chars": "", "envs": "", "camera": "", "scene": ""}
+    c3d_srcs = {"engine": "", "chars": "", "envs": "", "camera": "", "scene": "", "metro": ""}
     try:
         import engine_builder as _eb
         toolkit_src = _eb._get_sandbox_toolkit_js().replace("__TOOLKIT_HANDLE__", "'@zuppo.ai4'")
@@ -8014,6 +8014,7 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
     c3d_envs_json = json.dumps(c3d_srcs.get("envs") or "", ensure_ascii=False)
     c3d_cam_json = json.dumps(c3d_srcs.get("camera") or "", ensure_ascii=False)
     c3d_scene_json = json.dumps(c3d_srcs.get("scene") or "", ensure_ascii=False)
+    metro_src_json = json.dumps(c3d_srcs.get("metro") or "", ensure_ascii=False)
     return f"""(function () {{
   'use strict';
   const CHARACTERS_ARG = {{}};
@@ -8023,6 +8024,7 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
   const __c3dEnvsSrc = {c3d_envs_json};
   const __c3dCamSrc = {c3d_cam_json};
   const __c3dSceneSrc = {c3d_scene_json};
+  const __metroCartoonSrc = {metro_src_json};
   const __loadC3DMod = (src) => {{
     if (typeof src !== 'string' || src.length < 40) return null;
     try {{
@@ -8038,12 +8040,29 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
   if (__c3dEnvsSrc) globalThis.Cartoon3DEnvironments = __loadC3DMod(__c3dEnvsSrc);
   if (__c3dCamSrc) globalThis.Cartoon3DCamera = __loadC3DMod(__c3dCamSrc);
   if (__c3dSceneSrc) globalThis.Cartoon3DScene = __loadC3DMod(__c3dSceneSrc);
-  const render3DCartoonScene = function (c, cfg, ltArg, stArg) {{
+  if (__metroCartoonSrc) globalThis.MetroCartoon = __loadC3DMod(__metroCartoonSrc);
+  const renderVolumetricCartoonScene = function (c, cfg, ltArg, stArg) {{
+    if (globalThis.MetroCartoon && typeof globalThis.MetroCartoon.renderVolumetricCartoonScene === 'function') {{
+      globalThis.MetroCartoon.renderVolumetricCartoonScene(c, cfg || {{}}, ltArg || 0, stArg || {{}});
+      return;
+    }}
     if (globalThis.Cartoon3DScene && typeof globalThis.Cartoon3DScene.render3DCartoonScene === 'function') {{
       globalThis.Cartoon3DScene.render3DCartoonScene(c, cfg || {{}}, ltArg || 0, stArg || {{}});
       return;
     }}
     render3DPBRHorrorScene(c, ltArg || 0, cfg || {{}});
+  }};
+  const render3DCartoonScene = function (c, cfg, ltArg, stArg) {{
+    const conf = cfg || {{}};
+    if (!conf.useWebGL3D && globalThis.MetroCartoon && typeof globalThis.MetroCartoon.renderVolumetricCartoonScene === 'function') {{
+      globalThis.MetroCartoon.renderVolumetricCartoonScene(c, conf, ltArg || 0, stArg || {{}});
+      return;
+    }}
+    if (globalThis.Cartoon3DScene && typeof globalThis.Cartoon3DScene.render3DCartoonScene === 'function') {{
+      globalThis.Cartoon3DScene.render3DCartoonScene(c, conf, ltArg || 0, stArg || {{}});
+      return;
+    }}
+    render3DPBRHorrorScene(c, ltArg || 0, conf);
   }};
   const __pbrSrc = {pbr_src_json};
   let __sandboxHorror3DPBR = null;
@@ -8098,7 +8117,9 @@ def _wrap_story_module_for_sandbox(story_module_js: str) -> str:
     drawLanternGlow: typeof drawLanternGlow === 'function' ? drawLanternGlow : function(){{}},
     drawFootprints: typeof drawFootprints === 'function' ? drawFootprints : function(){{}},
     drawVignette: typeof drawVignette === 'function' ? drawVignette : function(){{}},
+    renderVolumetricCartoonScene,
     render3DCartoonScene,
+    MetroCartoon: globalThis.MetroCartoon || null,
     Cartoon3DEngine: globalThis.Cartoon3DEngine || null,
     Cartoon3DCharacters: globalThis.Cartoon3DCharacters || null,
     Cartoon3DEnvironments: globalThis.Cartoon3DEnvironments || null,

@@ -27,6 +27,7 @@
     const CARTOON_3D_ENVS_SRC = __CARTOON_3D_ENVS_JSON__;
     const CARTOON_3D_CAMERA_SRC = __CARTOON_3D_CAMERA_JSON__;
     const CARTOON_3D_SCENE_SRC = __CARTOON_3D_SCENE_JSON__;
+    const METRO_CARTOON_SRC = __METRO_CARTOON_ENGINE_JSON__;
 
     function loadHorror3DPBREngine() {
         if (typeof HORROR_3D_PBR_SRC !== 'string' || HORROR_3D_PBR_SRC.length < 40) return null;
@@ -2572,18 +2573,37 @@
                         if (msg.cartoon3dEnvsSrc) globalThis.Cartoon3DEnvironments = __loadC3D(msg.cartoon3dEnvsSrc);
                         if (msg.cartoon3dCameraSrc) globalThis.Cartoon3DCamera = __loadC3D(msg.cartoon3dCameraSrc);
                         if (msg.cartoon3dSceneSrc) globalThis.Cartoon3DScene = __loadC3D(msg.cartoon3dSceneSrc);
-                        const render3DCartoonScene = function(c, cfg, ltArg, stArg) {
+                        if (msg.metroCartoonSrc) globalThis.MetroCartoon = __loadC3D(msg.metroCartoonSrc);
+                        const renderVolumetricCartoonScene = function(c, cfg, ltArg, stArg) {
+                            if (globalThis.MetroCartoon && typeof globalThis.MetroCartoon.renderVolumetricCartoonScene === 'function') {
+                                globalThis.MetroCartoon.renderVolumetricCartoonScene(c, cfg || {}, ltArg || 0, stArg || {});
+                                return;
+                            }
                             if (globalThis.Cartoon3DScene && typeof globalThis.Cartoon3DScene.render3DCartoonScene === 'function') {
                                 globalThis.Cartoon3DScene.render3DCartoonScene(c, cfg || {}, ltArg || 0, stArg || {});
                                 return;
                             }
                             render3DPBRHorrorScene(c, ltArg || 0, cfg || {});
                         };
+                        const render3DCartoonScene = function(c, cfg, ltArg, stArg) {
+                            const conf = cfg || {};
+                            if (!conf.useWebGL3D && globalThis.MetroCartoon && typeof globalThis.MetroCartoon.renderVolumetricCartoonScene === 'function') {
+                                globalThis.MetroCartoon.renderVolumetricCartoonScene(c, conf, ltArg || 0, stArg || {});
+                                return;
+                            }
+                            if (globalThis.Cartoon3DScene && typeof globalThis.Cartoon3DScene.render3DCartoonScene === 'function') {
+                                globalThis.Cartoon3DScene.render3DCartoonScene(c, conf, ltArg || 0, stArg || {});
+                                return;
+                            }
+                            render3DPBRHorrorScene(c, ltArg || 0, conf);
+                        };
                         helpersObj = Object.freeze({
                             lerp, clamp, smoothstep, drawCharacter, draw3DClayCharacter, draw3DCharacter: draw3DClayCharacter,
                             draw3DHaveliCourtyard, draw3DMistyNightForest, drawRain, drawFog, drawLanternGlow, drawFootprints, drawVignette,
                             render3DPBRHorrorScene, drawHorrorSubtitleHUD, Horror3DPBR: sandboxHorror3DPBR,
+                            renderVolumetricCartoonScene,
                             render3DCartoonScene,
+                            MetroCartoon: globalThis.MetroCartoon || null,
                             Cartoon3DEngine: globalThis.Cartoon3DEngine || null,
                             Cartoon3DCharacters: globalThis.Cartoon3DCharacters || null,
                             Cartoon3DEnvironments: globalThis.Cartoon3DEnvironments || null,
@@ -2731,6 +2751,7 @@
                     cartoon3dEnvsSrc: typeof CARTOON_3D_ENVS_SRC === 'string' ? CARTOON_3D_ENVS_SRC : '',
                     cartoon3dCameraSrc: typeof CARTOON_3D_CAMERA_SRC === 'string' ? CARTOON_3D_CAMERA_SRC : '',
                     cartoon3dSceneSrc: typeof CARTOON_3D_SCENE_SRC === 'string' ? CARTOON_3D_SCENE_SRC : '',
+                    metroCartoonSrc: typeof METRO_CARTOON_SRC === 'string' ? METRO_CARTOON_SRC : '',
                     characters: CHARACTERS,
                     handle: STORY.handle || '@zuppo.ai4',
                     clips: STORY.clips
@@ -2906,6 +2927,34 @@
     function renderProceduralEmergencyFallback(ctx, sceneType, lt = 0, clipSrcDur = 4.0) {
         const low = String(sceneType || '').toLowerCase();
         ctx.save();
+        if (typeof METRO_CARTOON_SRC === 'string' && METRO_CARTOON_SRC.length > 40) {
+            try {
+                if (!globalThis.__MetroCartoonHost) {
+                    const m = { exports: {} };
+                    (new Function('module', 'exports', METRO_CARTOON_SRC))(m, m.exports);
+                    globalThis.__MetroCartoonHost = m.exports || null;
+                }
+                if (globalThis.__MetroCartoonHost && typeof globalThis.__MetroCartoonHost.renderVolumetricCartoonScene === 'function') {
+                    const chVals = Object.values(CHARACTERS || {});
+                    globalThis.__MetroCartoonHost.renderVolumetricCartoonScene(ctx, {
+                        environment: /train|metro|station|railway/.test(low) ? 'railway_station' : (/street|road/.test(low) ? 'street' : 'railway_station'),
+                        duration: clipSrcDur || 4.0,
+                        actors: chVals.slice(0, 2).map((ch, i) => ({
+                            id: ch.id || ('c' + i),
+                            charDef: ch,
+                            startPos: [i === 0 ? -0.4 : 0.7, 0, 0.2],
+                            endPos: [i === 0 ? 0.3 : 0.5, 0, 0.6],
+                            pose: i === 0 ? 'runWithTray' : 'chase',
+                            emotion: i === 0 ? 'scared' : 'angry',
+                            isSpeaker: i === 0
+                        }))
+                    }, lt || 0, { characters: CHARACTERS });
+                    drawZuppoWatermark(ctx, 180, 612);
+                    ctx.restore();
+                    return;
+                }
+            } catch (_) {}
+        }
         if (/forest|jungle|woods|snow|night|road|outside|outdoor/.test(low)) {
             draw3DMistyNightForest(ctx, lt, { w: 360, h: 640, rain: true, footprints: true });
         } else {
